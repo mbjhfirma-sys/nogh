@@ -22,6 +22,7 @@ export async function requestMaterial(
   const [request] = await db
     .insert(materialRequests)
     .values({
+      organizationId: session.user.organizationId,
       projectId,
       requestedBy: session.user.id,
       item: data.item,
@@ -49,7 +50,7 @@ export async function listProjectMaterialRequests(session: AppSession, projectId
     })
     .from(materialRequests)
     .innerJoin(users, eq(materialRequests.requestedBy, users.id))
-    .where(eq(materialRequests.projectId, projectId))
+    .where(and(eq(materialRequests.projectId, projectId), eq(materialRequests.organizationId, session.user.organizationId)))
     .orderBy(desc(materialRequests.createdAt));
 }
 
@@ -74,7 +75,7 @@ export async function getMyMaterialRequests(session: AppSession): Promise<Materi
     .from(materialRequests)
     .innerJoin(projects, eq(materialRequests.projectId, projects.id))
     .innerJoin(users, eq(materialRequests.requestedBy, users.id))
-    .where(eq(materialRequests.requestedBy, session.user.id))
+    .where(and(eq(materialRequests.requestedBy, session.user.id), eq(materialRequests.organizationId, session.user.organizationId)))
     .orderBy(desc(materialRequests.createdAt));
 }
 
@@ -82,7 +83,8 @@ export async function listMaterialRequests(session: AppSession, statusFilter?: S
   requireOwner(session);
   const requester = users;
 
-  const conditions = statusFilter ? [eq(materialRequests.status, statusFilter)] : [];
+  const conditions = [eq(materialRequests.organizationId, session.user.organizationId)];
+  if (statusFilter) conditions.push(eq(materialRequests.status, statusFilter));
 
   return db
     .select({
@@ -101,7 +103,7 @@ export async function listMaterialRequests(session: AppSession, statusFilter?: S
     .from(materialRequests)
     .innerJoin(projects, eq(materialRequests.projectId, projects.id))
     .innerJoin(requester, eq(materialRequests.requestedBy, requester.id))
-    .where(conditions.length > 0 ? and(...conditions) : undefined)
+    .where(and(...conditions))
     .orderBy(desc(materialRequests.createdAt));
 }
 
@@ -120,7 +122,7 @@ export async function updateMaterialRequest(
       ...(data.urgency !== undefined ? { urgency: data.urgency } : {}),
       ...(data.note !== undefined ? { note: data.note } : {}),
     })
-    .where(eq(materialRequests.id, requestId))
+    .where(and(eq(materialRequests.id, requestId), eq(materialRequests.organizationId, session.user.organizationId)))
     .returning();
   if (!request) throw new Error("Request not found");
   return request;
@@ -128,7 +130,10 @@ export async function updateMaterialRequest(
 
 export async function deleteMaterialRequest(session: AppSession, requestId: number) {
   requireOwner(session);
-  const [request] = await db.delete(materialRequests).where(eq(materialRequests.id, requestId)).returning();
+  const [request] = await db
+    .delete(materialRequests)
+    .where(and(eq(materialRequests.id, requestId), eq(materialRequests.organizationId, session.user.organizationId)))
+    .returning();
   if (!request) throw new Error("Request not found");
   return request;
 }
@@ -138,7 +143,13 @@ export async function decideMaterialRequest(session: AppSession, requestId: numb
   const [request] = await db
     .update(materialRequests)
     .set({ status: decision, decidedBy: session.user.id, decidedAt: new Date() })
-    .where(and(eq(materialRequests.id, requestId), eq(materialRequests.status, "pending")))
+    .where(
+      and(
+        eq(materialRequests.id, requestId),
+        eq(materialRequests.status, "pending"),
+        eq(materialRequests.organizationId, session.user.organizationId)
+      )
+    )
     .returning();
   if (!request) throw new Error("Request not found or already decided");
   return request;
@@ -149,7 +160,13 @@ export async function markMaterialRequestFulfilled(session: AppSession, requestI
   const [request] = await db
     .update(materialRequests)
     .set({ status: "fulfilled" })
-    .where(and(eq(materialRequests.id, requestId), eq(materialRequests.status, "approved")))
+    .where(
+      and(
+        eq(materialRequests.id, requestId),
+        eq(materialRequests.status, "approved"),
+        eq(materialRequests.organizationId, session.user.organizationId)
+      )
+    )
     .returning();
   if (!request) throw new Error("Request not found or not approved yet");
   return request;
@@ -160,7 +177,7 @@ export async function getPendingMaterialRequestCount(session: AppSession): Promi
   const [row] = await db
     .select({ count: sql<number>`count(*)`.mapWith(Number) })
     .from(materialRequests)
-    .where(eq(materialRequests.status, "pending"));
+    .where(and(eq(materialRequests.status, "pending"), eq(materialRequests.organizationId, session.user.organizationId)));
   return row?.count ?? 0;
 }
 
@@ -179,11 +196,11 @@ export async function getMaterialRequestStats(session: AppSession) {
     db
       .select({ urgency: materialRequests.urgency })
       .from(materialRequests)
-      .where(eq(materialRequests.status, "pending")),
+      .where(and(eq(materialRequests.status, "pending"), eq(materialRequests.organizationId, session.user.organizationId))),
     db
       .select({ createdAt: materialRequests.createdAt, decidedAt: materialRequests.decidedAt })
       .from(materialRequests)
-      .where(gte(materialRequests.decidedAt, sevenDaysAgo)),
+      .where(and(gte(materialRequests.decidedAt, sevenDaysAgo), eq(materialRequests.organizationId, session.user.organizationId))),
   ]);
 
   const pendingCount = pendingRows.length;
