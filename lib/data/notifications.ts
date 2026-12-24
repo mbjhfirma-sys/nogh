@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { users } from "@/db/schema";
 import { getMissingRegistrations } from "./time-entries";
@@ -31,14 +31,17 @@ async function getReadCutoff(session: AppSession): Promise<Date> {
   const [row] = await db
     .select({ notificationsReadAt: users.notificationsReadAt })
     .from(users)
-    .where(eq(users.id, session.user.id))
+    .where(and(eq(users.id, session.user.id), eq(users.organizationId, session.user.organizationId)))
     .limit(1);
   return row?.notificationsReadAt ?? new Date(0);
 }
 
 /** Marks every current notification as read, for either role. */
 export async function markNotificationsRead(session: AppSession) {
-  await db.update(users).set({ notificationsReadAt: new Date() }).where(eq(users.id, session.user.id));
+  await db
+    .update(users)
+    .set({ notificationsReadAt: new Date() })
+    .where(and(eq(users.id, session.user.id), eq(users.organizationId, session.user.organizationId)));
 }
 
 function withReadState(items: Omit<Notification, "read">[], readCutoff: Date): Notification[] {
