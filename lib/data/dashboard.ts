@@ -37,7 +37,7 @@ export async function getRecentActivity(session: AppSession, limit = 6): Promise
       .innerJoin(users, eq(timeEntries.userId, users.id))
       .innerJoin(projects, eq(timeEntries.projectId, projects.id))
       .leftJoin(extraWorkCases, eq(timeEntries.extraWorkCaseId, extraWorkCases.id))
-      .where(eq(timeEntries.type, "work"))
+      .where(and(eq(timeEntries.type, "work"), eq(projects.organizationId, session.user.organizationId)))
       .orderBy(desc(timeEntries.startedAt))
       .limit(limit),
     db
@@ -49,6 +49,7 @@ export async function getRecentActivity(session: AppSession, limit = 6): Promise
       .from(projectPhotos)
       .innerJoin(users, eq(projectPhotos.userId, users.id))
       .innerJoin(projects, eq(projectPhotos.projectId, projects.id))
+      .where(eq(projects.organizationId, session.user.organizationId))
       .orderBy(desc(projectPhotos.createdAt))
       .limit(limit),
     db
@@ -60,6 +61,7 @@ export async function getRecentActivity(session: AppSession, limit = 6): Promise
       .from(projectNotes)
       .innerJoin(users, eq(projectNotes.userId, users.id))
       .innerJoin(projects, eq(projectNotes.projectId, projects.id))
+      .where(eq(projects.organizationId, session.user.organizationId))
       .orderBy(desc(projectNotes.createdAt))
       .limit(limit),
   ]);
@@ -111,7 +113,7 @@ export async function getActiveProjectsWithProgress(session: AppSession): Promis
     })
     .from(projects)
     .leftJoin(tasks, eq(tasks.projectId, projects.id))
-    .where(eq(projects.status, "active"))
+    .where(and(eq(projects.status, "active"), eq(projects.organizationId, session.user.organizationId)))
     .groupBy(projects.id, projects.name, projects.address);
 
   return rows.map((r) => ({
