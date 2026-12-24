@@ -101,6 +101,7 @@ export async function createExtraWorkCase(
   if (!project) throw new Error("Projekt findes ikke");
 
   const values = {
+    organizationId: session.user.organizationId,
     projectId: data.projectId,
     title: data.title.trim(),
     description: data.description?.trim() || undefined,
@@ -123,7 +124,9 @@ export async function createExtraWorkCase(
   const id = Number(reserved.rows[0].nextval);
   const [[created]] = await db.batch([
     db.insert(extraWorkCases).values({ id, ...values }).returning(),
-    db.insert(extraWorkCaseTags).values(tagIds.map((projectId) => ({ extraWorkCaseId: id, projectId }))),
+    db.insert(extraWorkCaseTags).values(
+      tagIds.map((projectId) => ({ organizationId: session.user.organizationId, extraWorkCaseId: id, projectId }))
+    ),
   ]);
   return created;
 }

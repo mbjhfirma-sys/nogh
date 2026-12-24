@@ -63,6 +63,7 @@ function logActivity(
   entry: { projectId: number; userId: number; date: string; startTime: string; endTime: string }
 ) {
   return db.insert(scheduleActivity).values({
+    organizationId: session.user.organizationId,
     action,
     actorUserId: session.user.id,
     targetUserId: entry.userId,
@@ -78,7 +79,10 @@ export async function createScheduleEntry(
   data: { projectId: number; userId: number; date: string; startTime: string; endTime: string }
 ) {
   requireOwner(session);
-  const [entry] = await db.insert(scheduleEntries).values(data).returning();
+  const [entry] = await db
+    .insert(scheduleEntries)
+    .values({ ...data, organizationId: session.user.organizationId })
+    .returning();
   await ensureProjectAssignment(session, entry.projectId, entry.userId);
   await logActivity(session, "created", entry);
   return entry;
