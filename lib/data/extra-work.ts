@@ -13,6 +13,25 @@ function requireOwner(session: AppSession) {
 type ProjectNode = { id: number; parentProjectId: number | null };
 
 /**
+ * dedupeTagProjectIds only removes the primary project id and duplicates -
+ * it never checks organization membership, so every caller-supplied tag id
+ * needs this before it reaches extraWorkCaseTags. Without it, a foreign
+ * project id creates a cross-org tag row, and deleteProject's cascade
+ * delete on extraWorkCaseTags (scoped by projectId, not organizationId)
+ * could then delete another organization's tag row outright.
+ */
+async function requireProjectsInOrganization(projectIds: number[], organizationId: number): Promise<void> {
+  if (projectIds.length === 0) return;
+  const found = await db
+    .select({ id: projects.id })
+    .from(projects)
+    .where(and(inArray(projects.id, projectIds), eq(projects.organizationId, organizationId)));
+  if (found.length !== projectIds.length) {
+    throw new Error("Projekt findes ikke");
+  }
+}
+
+/**
  * The whole project list in one round trip - this app's scale (a small
  * carpentry firm's project list) makes an in-memory walk cheaper and far
  * fewer network round trips than resolving tree relationships one row at a
@@ -125,6 +144,7 @@ export async function createExtraWorkCase(
   };
 
   const tagIds = dedupeTagProjectIds(data.projectId, data.tagProjectIds);
+  await requireProjectsInOrganization(tagIds, session.user.organizationId);
   if (tagIds.length === 0) {
     const [created] = await db.insert(extraWorkCases).values(values).returning();
     return created;
@@ -335,6 +355,7 @@ export async function updateExtraWorkCaseLocation(
   if (!project) throw new Error("Projekt findes ikke");
 
   const tagIds = dedupeTagProjectIds(newProjectId, tagProjectIds);
+  await requireProjectsInOrganization(tagIds, session.user.organizationId);
 
   if (tagIds.length > 0) {
     const [updatedRows] = await db.batch([

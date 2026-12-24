@@ -520,6 +520,55 @@ describe("organization boundary", () => {
     }
   });
 
+  it("createExtraWorkCase rejects a tagProjectIds entry that belongs to another organization, and creates no row", async () => {
+    const ownerA = await createTestUser({ role: "owner" });
+    cleanupUsers.push(ownerA.id);
+    const projectA = await createTestProject();
+    cleanupProjects.push(projectA.id);
+    const { projectB, caseB } = await createOrgBFixtures();
+    const title = "Should not be created - foreign tag";
+
+    try {
+      await expect(
+        createExtraWorkCase(sessionFor(ownerA), { projectId: projectA.id, title, tagProjectIds: [projectB.id] })
+      ).rejects.toThrow("Projekt findes ikke");
+
+      const orphaned = await db.select().from(extraWorkCases).where(eq(extraWorkCases.title, title));
+      expect(orphaned).toHaveLength(0);
+    } finally {
+      await db.delete(extraWorkCases).where(eq(extraWorkCases.id, caseB.id));
+    }
+  });
+
+  it("updateExtraWorkCaseLocation rejects a tagProjectIds entry that belongs to another organization, leaving existing tags untouched", async () => {
+    const ownerA = await createTestUser({ role: "owner" });
+    cleanupUsers.push(ownerA.id);
+    const projectA = await createTestProject();
+    cleanupProjects.push(projectA.id);
+    const otherProjectA = await createTestProject({ name: "Other Org A Project" });
+    cleanupProjects.push(otherProjectA.id);
+    const { projectB, caseB } = await createOrgBFixtures();
+
+    const [caseA] = await db
+      .insert(extraWorkCases)
+      .values({ organizationId: ownerA.organizationId, projectId: projectA.id, title: "Org A case", createdBy: ownerA.id })
+      .returning();
+    await db.insert(extraWorkCaseTags).values({ organizationId: ownerA.organizationId, extraWorkCaseId: caseA.id, projectId: otherProjectA.id });
+
+    try {
+      await expect(
+        updateExtraWorkCaseLocation(sessionFor(ownerA), caseA.id, projectA.id, [projectB.id])
+      ).rejects.toThrow("Projekt findes ikke");
+
+      const tags = await db.select().from(extraWorkCaseTags).where(eq(extraWorkCaseTags.extraWorkCaseId, caseA.id));
+      expect(tags.map((t) => t.projectId)).toEqual([otherProjectA.id]);
+    } finally {
+      await db.delete(extraWorkCases).where(eq(extraWorkCases.id, caseB.id));
+      await db.delete(extraWorkCaseTags).where(eq(extraWorkCaseTags.extraWorkCaseId, caseA.id));
+      await db.delete(extraWorkCases).where(eq(extraWorkCases.id, caseA.id));
+    }
+  });
+
   it("canLogExtraWork never honors another organization's assignment, even for a real one", async () => {
     const ownerA = await createTestUser({ role: "owner" });
     cleanupUsers.push(ownerA.id);

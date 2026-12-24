@@ -229,4 +229,56 @@ describe("organization isolation", () => {
     const stillThereForB = await getWeekSchedule(ownerSession(ownerB), entryB.date);
     expect(stillThereForB.some((e) => e.id === entryB.id)).toBe(true);
   });
+
+  it("createScheduleEntry rejects another organization's project or carpenter, and never creates the row", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const carpenter = await createTestUser({ role: "carpenter" });
+    cleanupUsers.push(carpenter.id);
+    const project = await createTestProject();
+    cleanupProjects.push(project.id);
+    const session = ownerSession(owner);
+
+    const { projectB, carpenterB } = await createOrgBFixtures();
+
+    await expect(
+      createScheduleEntry(session, { projectId: projectB.id, userId: carpenter.id, date: "2026-09-10", startTime: "07:00", endTime: "15:00" })
+    ).rejects.toThrow("Not authorized");
+    await expect(
+      createScheduleEntry(session, { projectId: project.id, userId: carpenterB.id, date: "2026-09-10", startTime: "07:00", endTime: "15:00" })
+    ).rejects.toThrow("Not authorized");
+
+    const leakedByProject = await db.select().from(scheduleEntries).where(eq(scheduleEntries.projectId, projectB.id));
+    expect(leakedByProject.some((e) => e.organizationId === session.user.organizationId)).toBe(false);
+    const leakedByUser = await db.select().from(scheduleEntries).where(eq(scheduleEntries.userId, carpenterB.id));
+    expect(leakedByUser.some((e) => e.organizationId === session.user.organizationId)).toBe(false);
+  });
+
+  it("moveScheduleEntry rejects moving an entry to reference another organization's project or carpenter", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const carpenter = await createTestUser({ role: "carpenter" });
+    cleanupUsers.push(carpenter.id);
+    const project = await createTestProject();
+    cleanupProjects.push(project.id);
+    const session = ownerSession(owner);
+
+    const entry = await createScheduleEntry(session, {
+      projectId: project.id,
+      userId: carpenter.id,
+      date: "2026-09-11",
+      startTime: "07:00",
+      endTime: "15:00",
+    });
+    cleanupEntryIds.push(entry.id);
+
+    const { projectB, carpenterB } = await createOrgBFixtures();
+
+    await expect(moveScheduleEntry(session, entry.id, { projectId: projectB.id })).rejects.toThrow("Not authorized");
+    await expect(moveScheduleEntry(session, entry.id, { userId: carpenterB.id })).rejects.toThrow("Not authorized");
+
+    const [unchanged] = await db.select().from(scheduleEntries).where(eq(scheduleEntries.id, entry.id));
+    expect(unchanged.projectId).toBe(project.id);
+    expect(unchanged.userId).toBe(carpenter.id);
+  });
 });

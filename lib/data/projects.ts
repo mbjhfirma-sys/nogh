@@ -41,6 +41,23 @@ async function requireProjectInOrganization(projectId: number, organizationId: n
   if (!project) throw new Error("Project not found");
 }
 
+/**
+ * Same risk as requireProjectInOrganization but for the other id these
+ * mutations take as-is: a caller-supplied userId with no join to check it.
+ * Without this, assigning a foreign user stamps a project_assignments row
+ * with the caller's organizationId while userId points at a different
+ * organization's user - same "Not authorized" a cross-org id already gets
+ * elsewhere (createTimeEntry is the existing pattern this copies).
+ */
+async function requireUserInOrganization(userId: number, organizationId: number): Promise<void> {
+  const [user] = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(and(eq(users.id, userId), eq(users.organizationId, organizationId)))
+    .limit(1);
+  if (!user) throw new Error("Not authorized");
+}
+
 /** Postgres foreign_key_violation (23503). The driver wraps the raw pg error under `.cause`, so check both levels. */
 function isForeignKeyViolation(err: unknown): boolean {
   if (!err || typeof err !== "object") return false;
@@ -932,6 +949,7 @@ export async function getProjectAssignees(session: AppSession, projectId: number
 export async function ensureProjectAssignment(session: AppSession, projectId: number, userId: number) {
   requireOwner(session);
   await requireProjectInOrganization(projectId, session.user.organizationId);
+  await requireUserInOrganization(userId, session.user.organizationId);
   const [existing] = await db
     .select({ id: projectAssignments.id })
     .from(projectAssignments)
@@ -945,6 +963,7 @@ export async function ensureProjectAssignment(session: AppSession, projectId: nu
 export async function assignEmployeeToProject(session: AppSession, projectId: number, userId: number): Promise<void> {
   requireOwner(session);
   await requireProjectInOrganization(projectId, session.user.organizationId);
+  await requireUserInOrganization(userId, session.user.organizationId);
   const [existing] = await db
     .select({ id: projectAssignments.id })
     .from(projectAssignments)
@@ -1173,8 +1192,17 @@ export async function deleteProject(session: AppSession, projectId: number) {
   // Only the secondary tag link - an extra-work case's own primary project
   // (extraWorkCases.projectId) referencing the project being deleted is a
   // separate, pre-existing gap this function already had before tags
-  // existed, left alone here.
-  await db.delete(extraWorkCaseTags).where(eq(extraWorkCaseTags.projectId, projectId));
+  // existed, left alone here. organizationId is also filtered here (unlike
+  // the deletes above, where projectId alone is safe because every one of
+  // those tables' own creation paths already validates the project's org):
+  // extraWorkCaseTags.projectId is the *tagged* project, a second,
+  // independently caller-supplied id - this filter is what stops deleting
+  // this project from also deleting another organization's tag row, should
+  // one ever exist despite createExtraWorkCase/updateExtraWorkCaseLocation
+  // validating it up front.
+  await db
+    .delete(extraWorkCaseTags)
+    .where(and(eq(extraWorkCaseTags.projectId, projectId), eq(extraWorkCaseTags.organizationId, session.user.organizationId)));
 
   const [deleted] = await db
     .delete(projects)

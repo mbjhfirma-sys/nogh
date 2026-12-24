@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from "vitest";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import {
   createTestUser,
   createTestProject,
@@ -43,6 +43,8 @@ import {
   deleteProject,
   listAllProjectNodesForComparison,
   assignEmployeeToProject,
+  ensureProjectAssignment,
+  bulkAssignEmployeesToProject,
 } from "./projects";
 import { createExtraWorkCase } from "./extra-work";
 import type { AppSession } from "./session";
@@ -892,5 +894,51 @@ describe("organization boundary", () => {
     await expect(assignEmployeeToProject(sessionFor(ownerA), orgBProject.id, carpenterA.id)).rejects.toThrow(
       "Project not found"
     );
+  });
+
+  it("refuses to assign another organization's user to an in-organization project", async () => {
+    const ownerA = await createTestUser({ role: "owner" });
+    cleanupUsers.push(ownerA.id);
+    const projectA = await createTestProject();
+    cleanupProjects.push(projectA.id);
+    const { ownerB } = await createOrgBFixtures();
+
+    await expect(assignEmployeeToProject(sessionFor(ownerA), projectA.id, ownerB.id)).rejects.toThrow("Not authorized");
+
+    const leaked = await db
+      .select()
+      .from(projectAssignments)
+      .where(and(eq(projectAssignments.projectId, projectA.id), eq(projectAssignments.userId, ownerB.id)));
+    expect(leaked).toHaveLength(0);
+  });
+
+  it("refuses bulk-assigning another organization's user to an in-organization project", async () => {
+    const ownerA = await createTestUser({ role: "owner" });
+    cleanupUsers.push(ownerA.id);
+    const carpenterA = await createTestUser({ role: "carpenter" });
+    cleanupUsers.push(carpenterA.id);
+    const projectA = await createTestProject();
+    cleanupProjects.push(projectA.id);
+    const { ownerB } = await createOrgBFixtures();
+
+    await expect(
+      bulkAssignEmployeesToProject(sessionFor(ownerA), projectA.id, [carpenterA.id, ownerB.id])
+    ).rejects.toThrow("Not authorized");
+  });
+
+  it("ensureProjectAssignment refuses another organization's user for an in-organization project", async () => {
+    const ownerA = await createTestUser({ role: "owner" });
+    cleanupUsers.push(ownerA.id);
+    const projectA = await createTestProject();
+    cleanupProjects.push(projectA.id);
+    const { ownerB } = await createOrgBFixtures();
+
+    await expect(ensureProjectAssignment(sessionFor(ownerA), projectA.id, ownerB.id)).rejects.toThrow("Not authorized");
+
+    const leaked = await db
+      .select()
+      .from(projectAssignments)
+      .where(and(eq(projectAssignments.projectId, projectA.id), eq(projectAssignments.userId, ownerB.id)));
+    expect(leaked).toHaveLength(0);
   });
 });

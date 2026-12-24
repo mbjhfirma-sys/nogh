@@ -17,6 +17,24 @@ function requireOwner(session: AppSession) {
   }
 }
 
+/**
+ * Validated up front, before any write - mirrors createTimeEntry's pattern
+ * in time-entries.ts. ensureProjectAssignment also checks both ids, but it
+ * only runs after createScheduleEntry/moveScheduleEntry's own insert/update
+ * has already committed, which would leave a schedule_entries row pointing
+ * at a foreign organization's project or user if this ran first.
+ */
+async function requireSameOrgProjectAndUser(organizationId: number, projectId: number, userId: number): Promise<void> {
+  const [project] = await db.select({ organizationId: projects.organizationId }).from(projects).where(eq(projects.id, projectId)).limit(1);
+  if (!project || project.organizationId !== organizationId) {
+    throw new Error("Not authorized");
+  }
+  const [user] = await db.select({ organizationId: users.organizationId }).from(users).where(eq(users.id, userId)).limit(1);
+  if (!user || user.organizationId !== organizationId) {
+    throw new Error("Not authorized");
+  }
+}
+
 export async function getWeekSchedule(session: AppSession, weekStart: string) {
   requireOwner(session);
   const weekEnd = addDays(weekStart, 6);
@@ -90,6 +108,7 @@ export async function createScheduleEntry(
   data: { projectId: number; userId: number; date: string; startTime: string; endTime: string }
 ) {
   requireOwner(session);
+  await requireSameOrgProjectAndUser(session.user.organizationId, data.projectId, data.userId);
   const [entry] = await db
     .insert(scheduleEntries)
     .values({ ...data, organizationId: session.user.organizationId })
@@ -105,6 +124,18 @@ export async function moveScheduleEntry(
   changes: Partial<{ projectId: number; userId: number; date: string; startTime: string; endTime: string }>
 ) {
   requireOwner(session);
+  const [current] = await db
+    .select({ projectId: scheduleEntries.projectId, userId: scheduleEntries.userId })
+    .from(scheduleEntries)
+    .where(and(eq(scheduleEntries.id, entryId), eq(scheduleEntries.organizationId, session.user.organizationId)))
+    .limit(1);
+  if (!current) throw new Error("Schedule entry not found");
+  await requireSameOrgProjectAndUser(
+    session.user.organizationId,
+    changes.projectId ?? current.projectId,
+    changes.userId ?? current.userId
+  );
+
   const [entry] = await db
     .update(scheduleEntries)
     .set(changes)

@@ -149,12 +149,11 @@ export type ActiveProjectsBonusOverview = {
  * including those descendants here too, if they separately carry their own
  * target, would double-count the same logged minutes in both rows.
  *
- * Hours only, no kroner conversion - lib/data/settings.ts's bonus-rate functions
- * reference a `companySettings` table that no longer exists in db/schema.ts (a
- * pre-existing gap from the organizations migration, unrelated to this function),
- * so computeBonusAmount's kr figure isn't reachable today without that fix landing
- * first. TimeTargetCard already treats kr as secondary to the hours figure, so
- * omitting it here doesn't lose the primary signal.
+ * Hours only, no kroner conversion - lib/data/settings.ts's getBonusRatePerHour
+ * already reads organizations.bonusRatePerHour and could feed computeBonusAmount
+ * a kr figure, but nothing here calls either yet; this is an unimplemented
+ * feature, not a blocked one. TimeTargetCard already treats kr as secondary to
+ * the hours figure, so omitting it here doesn't lose the primary signal.
  *
  * One getProjectTimeTargetSplit call per active top-level project - no single
  * aggregate query exists for this - which is fine at this app's dashboard
