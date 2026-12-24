@@ -1,4 +1,4 @@
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { projectNotes, users } from "@/db/schema";
 import type { AppSession } from "./session";
@@ -16,12 +16,15 @@ export async function listProjectNotes(session: AppSession, projectId: number) {
     })
     .from(projectNotes)
     .innerJoin(users, eq(projectNotes.userId, users.id))
-    .where(eq(projectNotes.projectId, projectId))
+    .where(and(eq(projectNotes.projectId, projectId), eq(projectNotes.organizationId, session.user.organizationId)))
     .orderBy(desc(projectNotes.createdAt));
 }
 
 export async function createProjectNote(session: AppSession, projectId: number, body: string) {
   await getProjectDetail(session, projectId);
-  const [note] = await db.insert(projectNotes).values({ projectId, userId: session.user.id, body }).returning();
+  const [note] = await db
+    .insert(projectNotes)
+    .values({ organizationId: session.user.organizationId, projectId, userId: session.user.id, body })
+    .returning();
   return note;
 }

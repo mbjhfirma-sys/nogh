@@ -18,7 +18,7 @@ export type PhotoFilter = {
 export async function listProjectPhotos(session: AppSession, projectId: number, filters: PhotoFilter = {}) {
   await getProjectDetail(session, projectId);
 
-  const conditions = [eq(projectPhotos.projectId, projectId)];
+  const conditions = [eq(projectPhotos.projectId, projectId), eq(projectPhotos.organizationId, session.user.organizationId)];
   if (filters.taskId != null) conditions.push(eq(projectPhotos.taskId, filters.taskId));
   if (filters.extraWorkCaseId != null) conditions.push(eq(projectPhotos.extraWorkCaseId, filters.extraWorkCaseId));
   if (filters.uploaderId != null) conditions.push(eq(projectPhotos.userId, filters.uploaderId));
@@ -63,7 +63,13 @@ export async function createProjectPhoto(
     const [task] = await db
       .select({ id: tasks.id })
       .from(tasks)
-      .where(and(eq(tasks.id, data.taskId), eq(tasks.projectId, projectId)))
+      .where(
+        and(
+          eq(tasks.id, data.taskId),
+          eq(tasks.projectId, projectId),
+          eq(tasks.organizationId, session.user.organizationId)
+        )
+      )
       .limit(1);
     if (!task) throw new Error("Opgave findes ikke på dette projekt");
   }
@@ -81,6 +87,7 @@ export async function createProjectPhoto(
   const [photo] = await db
     .insert(projectPhotos)
     .values({
+      organizationId: session.user.organizationId,
       projectId,
       userId: session.user.id,
       blobUrl: data.blobUrl,
