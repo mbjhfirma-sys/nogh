@@ -14,23 +14,36 @@ import { getNotifications, getCarpenterNotifications, markNotificationsRead } fr
 import { createScheduleEntry, deleteScheduleEntry } from "./schedule";
 import { sendMessage, getOwnerContact } from "./messages";
 import { eq } from "drizzle-orm";
-import { messages } from "@/db/schema";
+import { messages, organizations, users, projects } from "@/db/schema";
+import { copenhagenDateString } from "@/lib/time";
 import type { AppSession } from "./session";
 
 const cleanupUsers: number[] = [];
 const cleanupProjects: number[] = [];
+const cleanupOrgs: number[] = [];
 
 afterEach(async () => {
   const projectIds = cleanupProjects.splice(0);
   const userIds = cleanupUsers.splice(0);
+  const orgIds = cleanupOrgs.splice(0);
   await Promise.all(projectIds.map(deleteAllMaterialRequestsForProject));
   await Promise.all(projectIds.map(deleteAllAssignmentsForProject));
   await Promise.all(projectIds.map(deleteTestProject));
   await Promise.all(userIds.map(deleteTestUser));
+  // Orgs last: users/projects above still reference their organization_id
+  // row until their own deletes above have committed.
+  await Promise.all(orgIds.map((id) => db.delete(organizations).where(eq(organizations.id, id))));
 });
 
-function sessionFor(user: { id: number; role: "owner" | "carpenter" }): AppSession {
-  return { user: { id: user.id, role: user.role } };
+function sessionFor(user: { id: number; role: "owner" | "carpenter"; organizationId: number }): AppSession {
+  return { user: { id: user.id, role: user.role, organizationId: user.organizationId } };
+}
+
+/** Mirrors notifications.ts's own private tomorrowISO so tests agree with it on what "tomorrow" means. */
+function tomorrowDateString(): string {
+  const d = new Date(copenhagenDateString(new Date()) + "T00:00:00Z");
+  d.setUTCDate(d.getUTCDate() + 1);
+  return d.toISOString().slice(0, 10);
 }
 
 describe("getNotifications", () => {
@@ -41,7 +54,7 @@ describe("getNotifications", () => {
     cleanupUsers.push(carpenter.id);
     const project = await createTestProject();
     cleanupProjects.push(project.id);
-    await db.insert(projectAssignments).values({ projectId: project.id, userId: carpenter.id });
+    await db.insert(projectAssignments).values({ projectId: project.id, userId: carpenter.id, organizationId: project.organizationId });
 
     const request = await requestMaterial(sessionFor(carpenter), project.id, {
       item: "Skruer",
@@ -70,7 +83,7 @@ describe("getNotifications", () => {
     cleanupUsers.push(carpenter.id);
     const project = await createTestProject();
     cleanupProjects.push(project.id);
-    await db.insert(projectAssignments).values({ projectId: project.id, userId: carpenter.id });
+    await db.insert(projectAssignments).values({ projectId: project.id, userId: carpenter.id, organizationId: project.organizationId });
 
     const request = await requestMaterial(sessionFor(carpenter), project.id, { item: "Søm", quantity: "1 kasse" });
     const session = sessionFor(owner);
@@ -97,9 +110,13 @@ describe("getCarpenterNotifications", () => {
     const ownerContact = await getOwnerContact(sessionFor(carpenter));
     expect(ownerContact).not.toBeNull();
     const owner = ownerContact!;
+    // getOwnerContact's return type carries no organizationId - look up the
+    // resolved owner's real row so the session below reflects whichever
+    // organization that owner actually belongs to.
+    const [ownerRow] = await db.select({ organizationId: users.organizationId }).from(users).where(eq(users.id, owner.id));
 
     const fromOwner = await sendMessage(
-      { user: { id: owner.id, role: "owner" } },
+      { user: { id: owner.id, role: "owner", organizationId: ownerRow.organizationId } },
       { type: "direct", recipientUserId: carpenter.id, body: "Husk værktøj" }
     );
     const fromCarpenter = await sendMessage(sessionFor(carpenter), { type: "direct", recipientUserId: owner.id, body: "Okay!" });
@@ -124,7 +141,7 @@ describe("getCarpenterNotifications", () => {
     cleanupUsers.push(carpenter.id);
     const project = await createTestProject();
     cleanupProjects.push(project.id);
-    await db.insert(projectAssignments).values({ projectId: project.id, userId: carpenter.id });
+    await db.insert(projectAssignments).values({ projectId: project.id, userId: carpenter.id, organizationId: project.organizationId });
 
     const request = await requestMaterial(sessionFor(carpenter), project.id, { item: "Hammer", quantity: "1 stk" });
 
@@ -165,5 +182,48 @@ describe("getCarpenterNotifications", () => {
     expect(note!.href).toBe("/mit-kalender");
 
     await deleteScheduleEntry(sessionFor(owner), entry.id);
+  });
+});
+
+describe("organization boundary", () => {
+  it("never surfaces another organization's project-starting notification in getNotifications", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+
+    const [orgB] = await db.insert(organizations).values({ name: "Org B (notifications.test)" }).returning();
+    cleanupOrgs.push(orgB.id);
+    // Inserted directly via db (not createTestProject, which has no
+    // startDate override) so this test proves lib/data enforces the
+    // boundary rather than depending on the fixture helper.
+    const [projectB] = await db
+      .insert(projects)
+      .values({
+        organizationId: orgB.id,
+        name: "Org B Starting Project",
+        address: "Org B Address 1",
+        startDate: tomorrowDateString(),
+      })
+      .returning();
+    cleanupProjects.push(projectB.id);
+
+    const notifications = await getNotifications(sessionFor(owner));
+    expect(notifications.find((n) => n.id === `starting-${projectB.id}`)).toBeUndefined();
+  });
+
+  it("markNotificationsRead only ever touches the caller's own row, even with another organization's user in play", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+
+    const [orgB] = await db.insert(organizations).values({ name: "Org B (notifications.test)" }).returning();
+    cleanupOrgs.push(orgB.id);
+    const ownerB = await createTestUser({ role: "owner", organizationId: orgB.id });
+    cleanupUsers.push(ownerB.id);
+
+    await markNotificationsRead(sessionFor(owner));
+
+    const [rowA] = await db.select().from(users).where(eq(users.id, owner.id));
+    const [rowB] = await db.select().from(users).where(eq(users.id, ownerB.id));
+    expect(rowA.notificationsReadAt).not.toBeNull();
+    expect(rowB.notificationsReadAt).toBeNull();
   });
 });
