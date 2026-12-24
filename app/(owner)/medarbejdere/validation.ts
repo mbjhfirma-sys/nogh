@@ -9,6 +9,7 @@ export const createCarpenterSchema = z.object({
     .min(3, "Brugernavn skal være mindst 3 tegn")
     .max(30, "Brugernavn må højst være 30 tegn")
     .regex(/^[a-z0-9_]+$/, "Brugernavn må kun indeholde bogstaver, tal og understreg"),
+  email: z.string().trim().toLowerCase().min(1, "E-mail er påkrævet").email("Ugyldig e-mailadresse"),
   password: z.string().min(6, "Adgangskode skal være mindst 6 tegn"),
 });
 
@@ -16,6 +17,7 @@ export function parseCreateCarpenterInput(formData: FormData) {
   return createCarpenterSchema.safeParse({
     name: formData.get("name"),
     username: formData.get("username"),
+    email: formData.get("email"),
     password: formData.get("password"),
   });
 }

@@ -1,6 +1,7 @@
 import { db } from "./index";
 import { organizations, users, projects, projectAssignments, scheduleEntries, timeEntries, tasks } from "./schema";
 import { hashPassword } from "@/lib/password";
+import { normalizeEmail } from "@/lib/username";
 
 async function main() {
   console.log("Seeding database...");
@@ -27,7 +28,7 @@ async function main() {
       organizationId: organization.id,
       name: "Micheal",
       username: "micheal",
-      email: "martin@normann-hansen.dk",
+      email: normalizeEmail("martin@normann-hansen.dk"),
       passwordHash: ownerPasswordHash,
       role: "owner",
     })
@@ -50,7 +51,7 @@ async function main() {
         organizationId: organization.id,
         name: c.name,
         username: c.username,
-        email: c.email,
+        email: normalizeEmail(c.email),
         passwordHash: carpenterPasswordHash,
         role: "carpenter",
       })

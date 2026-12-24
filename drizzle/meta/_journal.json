@@ -176,6 +176,13 @@
       "when": 1798112995221,
       "tag": "0024_mysterious_genesis",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1798131258179,
+      "tag": "0025_fat_firelord",
+      "breakpoints": true
     }
   ]
 }

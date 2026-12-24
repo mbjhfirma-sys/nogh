@@ -40,7 +40,7 @@ async function getDefaultOrganizationId(): Promise<number> {
 }
 
 export async function createTestUser(
-  overrides: Partial<{ name: string; username: string; role: "owner" | "carpenter"; organizationId: number }> = {}
+  overrides: Partial<{ name: string; username: string; email: string; role: "owner" | "carpenter"; organizationId: number }> = {}
 ) {
   const suffix = Math.random().toString(36).slice(2, 10);
   const organizationId = overrides.organizationId ?? (await getDefaultOrganizationId());
@@ -50,7 +50,7 @@ export async function createTestUser(
       organizationId,
       name: overrides.name ?? `Test User ${suffix}`,
       username: overrides.username ?? `test_${suffix}`,
-      email: `test-${suffix}@example.com`,
+      email: overrides.email ?? `test-${suffix}@example.com`,
       passwordHash: await hashPassword("test-password"),
       role: overrides.role ?? "carpenter",
     })

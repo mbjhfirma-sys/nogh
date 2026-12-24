@@ -2,7 +2,7 @@ import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { organizations, users } from "@/db/schema";
 import { hashPassword, verifyPassword } from "@/lib/password";
-import { normalizeUsername, isValidUsername } from "@/lib/username";
+import { normalizeUsername, isValidUsername, normalizeEmail } from "@/lib/username";
 import type { AppSession } from "./session";
 
 function requireOwner(session: AppSession) {
@@ -97,7 +97,8 @@ export async function updateOwnProfile(
   session: AppSession,
   data: { name: string; email: string; phone?: string; username?: string }
 ) {
-  const [existingEmail] = await db.select({ id: users.id }).from(users).where(eq(users.email, data.email)).limit(1);
+  const email = normalizeEmail(data.email);
+  const [existingEmail] = await db.select({ id: users.id }).from(users).where(eq(users.email, email)).limit(1);
   if (existingEmail && existingEmail.id !== session.user.id) {
     throw new Error("E-mailadressen er allerede i brug");
   }
@@ -120,7 +121,7 @@ export async function updateOwnProfile(
 
   const [updated] = await db
     .update(users)
-    .set({ name: data.name, email: data.email, phone: data.phone, ...(username !== undefined ? { username } : {}) })
+    .set({ name: data.name, email, phone: data.phone, ...(username !== undefined ? { username } : {}) })
     .where(and(eq(users.id, session.user.id), eq(users.organizationId, session.user.organizationId)))
     .returning({ id: users.id, name: users.name, username: users.username, email: users.email, phone: users.phone });
   return updated;

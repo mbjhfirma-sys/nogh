@@ -251,6 +251,32 @@ describe("own profile", () => {
     );
   });
 
+  it("normalizes a newly-saved email to lowercase, so the owner isn't locked out of login on the next sign-in", async () => {
+    const org = await createOrg("Own Profile Org Email Case");
+    const owner = await createTestUser({ role: "owner", organizationId: org.id });
+    cleanupUsers.push(owner.id);
+    const mixedCaseEmail = `Mixed.Case.${Date.now()}@Example.DK`;
+
+    const updated = await updateOwnProfile(ownerSession(owner), { name: "X", email: mixedCaseEmail });
+    expect(updated.email).toBe(mixedCaseEmail.trim().toLowerCase());
+
+    const [row] = await db.select({ email: users.email }).from(users).where(eq(users.id, owner.id));
+    expect(row.email).toBe(mixedCaseEmail.trim().toLowerCase());
+  });
+
+  it("rejects a duplicate email that only differs by case from another user's", async () => {
+    const orgA = await createOrg("Own Profile Org Email Case Dup A");
+    const owner = await createTestUser({ role: "owner", organizationId: orgA.id });
+    cleanupUsers.push(owner.id);
+    const orgB = await createOrg("Own Profile Org Email Case Dup B");
+    const other = await createTestUser({ role: "carpenter", organizationId: orgB.id, email: `case.dup.${Date.now()}@example.dk` });
+    cleanupUsers.push(other.id);
+
+    await expect(
+      updateOwnProfile(ownerSession(owner), { name: "X", email: other.email!.toUpperCase() })
+    ).rejects.toThrow("E-mailadressen er allerede i brug");
+  });
+
   it("changes the caller's own username, normalized to lowercase", async () => {
     const org = await createOrg("Own Profile Org D");
     const owner = await createTestUser({ role: "owner", organizationId: org.id, username: "old_username" });

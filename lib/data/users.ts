@@ -2,7 +2,7 @@ import { and, eq, gte, isNull, lt } from "drizzle-orm";
 import { db } from "@/db";
 import { users, timeEntries, projectAssignments, projects } from "@/db/schema";
 import { hashPassword } from "@/lib/password";
-import { normalizeUsername, isValidUsername } from "@/lib/username";
+import { normalizeUsername, isValidUsername, normalizeEmail } from "@/lib/username";
 import { copenhagenDateTimeToUTC, copenhagenDateString } from "@/lib/time";
 import { addWeeks, fullWeekDates } from "@/lib/calendar-week";
 import type { AppSession } from "./session";
@@ -46,28 +46,37 @@ export async function setCarpenterArchived(session: AppSession, userId: number, 
 
 export async function createCarpenter(
   session: AppSession,
-  data: { name: string; username: string; password: string }
+  data: { name: string; username: string; email: string; password: string }
 ) {
   requireOwner(session);
   const username = normalizeUsername(data.username);
   if (!isValidUsername(username)) {
     throw new Error("Brugernavn skal være 3-30 tegn (kun bogstaver, tal og understreg)");
   }
+  const email = normalizeEmail(data.email);
+  if (!email) {
+    throw new Error("E-mail er påkrævet");
+  }
 
-  const [existing] = await db
+  const [existingUsername] = await db
     .select({ id: users.id })
     .from(users)
     .where(and(eq(users.username, username), eq(users.organizationId, session.user.organizationId)))
     .limit(1);
-  if (existing) {
+  if (existingUsername) {
     throw new Error("Brugernavn er allerede i brug");
+  }
+
+  const [existingEmail] = await db.select({ id: users.id }).from(users).where(eq(users.email, email)).limit(1);
+  if (existingEmail) {
+    throw new Error("E-mailadressen er allerede i brug");
   }
 
   const passwordHash = await hashPassword(data.password);
   const [carpenter] = await db
     .insert(users)
-    .values({ organizationId: session.user.organizationId, name: data.name, username, passwordHash, role: "carpenter" })
-    .returning({ id: users.id, name: users.name, username: users.username, role: users.role });
+    .values({ organizationId: session.user.organizationId, name: data.name, username, email, passwordHash, role: "carpenter" })
+    .returning({ id: users.id, name: users.name, username: users.username, email: users.email, role: users.role });
   return carpenter;
 }
 

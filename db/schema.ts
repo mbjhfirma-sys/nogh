@@ -57,10 +57,11 @@ export const users = pgTable(
     // not globally - see the composite unique index below.
     username: text("username").notNull(),
     // The login identifier (see auth.ts's Credentials provider), globally
-    // unique rather than scoped per organization like username. Still
-    // nullable at the DB level - every seeded/created user has one in
-    // practice, but this column predates login using it.
-    email: text("email").unique(),
+    // unique rather than scoped per organization like username. Every write
+    // path (createCarpenter, updateOwnProfile, db/seed.ts) normalizes via
+    // lib/username.ts's normalizeEmail before storing, so this plain unique
+    // constraint is effectively case-insensitive in practice.
+    email: text("email").notNull().unique(),
     passwordHash: text("password_hash").notNull(),
     role: roleEnum("role").notNull(),
     avatarUrl: text("avatar_url"),

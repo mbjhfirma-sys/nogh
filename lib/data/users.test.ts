@@ -74,12 +74,14 @@ describe("createCarpenter", () => {
     const created = await createCarpenter(ownerSession(owner), {
       name: "Ny Tømrer",
       username,
+      email: `${username}@example.dk`,
       password: "startpassword",
     });
     cleanupUsers.push(created.id);
 
     expect(created.role).toBe("carpenter");
     expect(created.username).toBe(username);
+    expect(created.email).toBe(`${username}@example.dk`);
     expect(created).not.toHaveProperty("passwordHash");
 
     const [row] = await db.select().from(users).where(eq(users.id, created.id));
@@ -92,12 +94,22 @@ describe("createCarpenter", () => {
     cleanupUsers.push(owner.id);
     const base = `dup_${Date.now()}`;
 
-    const first = await createCarpenter(ownerSession(owner), { name: "First", username: `  ${base.toUpperCase()}  `, password: "password1" });
+    const first = await createCarpenter(ownerSession(owner), {
+      name: "First",
+      username: `  ${base.toUpperCase()}  `,
+      email: `${base}@example.dk`,
+      password: "password1",
+    });
     cleanupUsers.push(first.id);
     expect(first.username).toBe(base);
 
     await expect(
-      createCarpenter(ownerSession(owner), { name: "Second", username: base.toUpperCase(), password: "password2" })
+      createCarpenter(ownerSession(owner), {
+        name: "Second",
+        username: base.toUpperCase(),
+        email: `second_${base}@example.dk`,
+        password: "password2",
+      })
     ).rejects.toThrow("Brugernavn er allerede i brug");
   });
 
@@ -106,11 +118,44 @@ describe("createCarpenter", () => {
     cleanupUsers.push(owner.id);
 
     await expect(
-      createCarpenter(ownerSession(owner), { name: "X", username: "ab", password: "password" })
+      createCarpenter(ownerSession(owner), { name: "X", username: "ab", email: `invalid1_${Date.now()}@example.dk`, password: "password" })
     ).rejects.toThrow();
     await expect(
-      createCarpenter(ownerSession(owner), { name: "X", username: "has space", password: "password" })
+      createCarpenter(ownerSession(owner), { name: "X", username: "has space", email: `invalid2_${Date.now()}@example.dk`, password: "password" })
     ).rejects.toThrow();
+  });
+
+  it("requires an email, so the new carpenter can actually log in", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+
+    await expect(
+      createCarpenter(ownerSession(owner), { name: "X", username: `noemail_${Date.now()}`, email: "", password: "password" })
+    ).rejects.toThrow();
+  });
+
+  it("normalizes the email (trimmed, lowercased) and rejects a duplicate, even differing only by case", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const base = `email_dup_${Date.now()}`;
+
+    const first = await createCarpenter(ownerSession(owner), {
+      name: "First",
+      username: `${base}_a`,
+      email: `  ${base.toUpperCase()}@Example.DK  `,
+      password: "password1",
+    });
+    cleanupUsers.push(first.id);
+    expect(first.email).toBe(`${base}@example.dk`);
+
+    await expect(
+      createCarpenter(ownerSession(owner), {
+        name: "Second",
+        username: `${base}_b`,
+        email: `${base}@EXAMPLE.dk`,
+        password: "password2",
+      })
+    ).rejects.toThrow("allerede i brug");
   });
 
   it("rejects a carpenter session", async () => {
@@ -121,6 +166,7 @@ describe("createCarpenter", () => {
       createCarpenter(carpenterSession(carpenter), {
         name: "X",
         username: `x_${Date.now()}`,
+        email: `x_${Date.now()}@example.dk`,
         password: "password",
       })
     ).rejects.toThrow("Not authorized");
@@ -483,16 +529,16 @@ describe("organization boundary", () => {
     const { ownerB } = await createOrgBFixtures();
     const username = `cross_org_${Date.now()}`;
 
-    const carpA = await createCarpenter(ownerSession(ownerA), { name: "A", username, password: "password1" });
+    const carpA = await createCarpenter(ownerSession(ownerA), { name: "A", username, email: `${username}_a@example.dk`, password: "password1" });
     cleanupUsers.push(carpA.id);
-    const carpB = await createCarpenter(ownerSession(ownerB), { name: "B", username, password: "password2" });
+    const carpB = await createCarpenter(ownerSession(ownerB), { name: "B", username, email: `${username}_b@example.dk`, password: "password2" });
     cleanupUsers.push(carpB.id);
     expect(carpA.username).toBe(username);
     expect(carpB.username).toBe(username);
 
-    await expect(createCarpenter(ownerSession(ownerA), { name: "A2", username, password: "password3" })).rejects.toThrow(
-      "Brugernavn er allerede i brug"
-    );
+    await expect(
+      createCarpenter(ownerSession(ownerA), { name: "A2", username, email: `${username}_a2@example.dk`, password: "password3" })
+    ).rejects.toThrow("Brugernavn er allerede i brug");
   });
 
   it("allows updateCarpenterUsername to rename into a username already used by a carpenter in a different organization", async () => {
@@ -502,7 +548,12 @@ describe("organization boundary", () => {
     cleanupUsers.push(carpenterA.id);
     const { ownerB } = await createOrgBFixtures();
     const sharedUsername = `cross_org_rename_${Date.now()}`;
-    const carpB = await createCarpenter(ownerSession(ownerB), { name: "B", username: sharedUsername, password: "password" });
+    const carpB = await createCarpenter(ownerSession(ownerB), {
+      name: "B",
+      username: sharedUsername,
+      email: `${sharedUsername}@example.dk`,
+      password: "password",
+    });
     cleanupUsers.push(carpB.id);
 
     const updated = await updateCarpenterUsername(ownerSession(ownerA), carpenterA.id, sharedUsername);
