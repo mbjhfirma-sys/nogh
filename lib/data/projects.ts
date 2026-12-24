@@ -436,7 +436,10 @@ export async function getHistoricalHoursComparison(
     .select()
     .from(projects)
     .where(and(inArray(projects.id, projectIds), eq(projects.organizationId, session.user.organizationId)));
-  const hoursById = await getOwnHoursByProjectFiltered(projectIds, filters);
+  const hoursById = await getOwnHoursByProjectFiltered(
+    rows.map((row) => row.id),
+    filters
+  );
 
   return rows.map((row) => ({
     projectId: row.id,
