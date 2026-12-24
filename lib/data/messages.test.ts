@@ -1,4 +1,7 @@
 import { describe, it, expect, afterEach } from "vitest";
+import { eq } from "drizzle-orm";
+import { db } from "@/db";
+import { organizations } from "@/db/schema";
 import { createTestUser, deleteTestUser } from "@/db/test-helpers";
 import {
   sendMessage,
@@ -17,11 +20,11 @@ afterEach(async () => {
   for (const id of cleanupUsers.splice(0)) await deleteTestUser(id);
 });
 
-function ownerSession(id: number): AppSession {
-  return { user: { id, role: "owner" } };
+function ownerSession(user: { id: number; organizationId: number }): AppSession {
+  return { user: { id: user.id, role: "owner", organizationId: user.organizationId } };
 }
-function carpenterSession(id: number): AppSession {
-  return { user: { id, role: "carpenter" } };
+function carpenterSession(user: { id: number; organizationId: number }): AppSession {
+  return { user: { id: user.id, role: "carpenter", organizationId: user.organizationId } };
 }
 
 describe("sendMessage / getBroadcastMessages", () => {
@@ -31,10 +34,10 @@ describe("sendMessage / getBroadcastMessages", () => {
     const carpenter = await createTestUser({ role: "carpenter" });
     cleanupUsers.push(carpenter.id);
 
-    await sendMessage(ownerSession(owner.id), { type: "broadcast", body: "Godmorgen alle sammen" });
+    await sendMessage(ownerSession(owner), { type: "broadcast", body: "Godmorgen alle sammen" });
 
-    const asOwner = await getBroadcastMessages(ownerSession(owner.id));
-    const asCarpenter = await getBroadcastMessages(carpenterSession(carpenter.id));
+    const asOwner = await getBroadcastMessages(ownerSession(owner));
+    const asCarpenter = await getBroadcastMessages(carpenterSession(carpenter));
     expect(asOwner.some((m) => m.body === "Godmorgen alle sammen" && m.senderName === "Test Owner")).toBe(true);
     expect(asCarpenter.some((m) => m.body === "Godmorgen alle sammen")).toBe(true);
   });
@@ -43,7 +46,7 @@ describe("sendMessage / getBroadcastMessages", () => {
     const carpenter = await createTestUser({ role: "carpenter" });
     cleanupUsers.push(carpenter.id);
 
-    await expect(sendMessage(carpenterSession(carpenter.id), { type: "broadcast", body: "Hej" })).rejects.toThrow(
+    await expect(sendMessage(carpenterSession(carpenter), { type: "broadcast", body: "Hej" })).rejects.toThrow(
       "Not authorized"
     );
   });
@@ -52,7 +55,7 @@ describe("sendMessage / getBroadcastMessages", () => {
     const owner = await createTestUser({ role: "owner" });
     cleanupUsers.push(owner.id);
 
-    await expect(sendMessage(ownerSession(owner.id), { type: "broadcast" })).rejects.toThrow(
+    await expect(sendMessage(ownerSession(owner), { type: "broadcast" })).rejects.toThrow(
       "Skriv en besked eller vedhæft en fil"
     );
   });
@@ -61,13 +64,13 @@ describe("sendMessage / getBroadcastMessages", () => {
     const owner = await createTestUser({ role: "owner" });
     cleanupUsers.push(owner.id);
 
-    await sendMessage(ownerSession(owner.id), {
+    await sendMessage(ownerSession(owner), {
       type: "broadcast",
       body: "Se tegningen",
       attachments: [{ blobUrl: "https://example.com/plan.pdf", filename: "plan.pdf", contentType: "application/pdf" }],
     });
 
-    const messages = await getBroadcastMessages(ownerSession(owner.id));
+    const messages = await getBroadcastMessages(ownerSession(owner));
     const found = messages.find((m) => m.body === "Se tegningen");
     expect(found?.attachments).toEqual([
       expect.objectContaining({ filename: "plan.pdf", contentType: "application/pdf", blobUrl: "https://example.com/plan.pdf" }),
@@ -82,11 +85,11 @@ describe("sendMessage / getDirectMessages (direct)", () => {
     const carpenter = await createTestUser({ role: "carpenter" });
     cleanupUsers.push(carpenter.id);
 
-    await sendMessage(ownerSession(owner.id), { type: "direct", recipientUserId: carpenter.id, body: "Kan du møde kl 7?" });
-    await sendMessage(carpenterSession(carpenter.id), { type: "direct", recipientUserId: owner.id, body: "Ja, det kan jeg" });
+    await sendMessage(ownerSession(owner), { type: "direct", recipientUserId: carpenter.id, body: "Kan du møde kl 7?" });
+    await sendMessage(carpenterSession(carpenter), { type: "direct", recipientUserId: owner.id, body: "Ja, det kan jeg" });
 
-    const fromOwnerView = await getDirectMessages(ownerSession(owner.id), carpenter.id);
-    const fromCarpenterView = await getDirectMessages(carpenterSession(carpenter.id), owner.id);
+    const fromOwnerView = await getDirectMessages(ownerSession(owner), carpenter.id);
+    const fromCarpenterView = await getDirectMessages(carpenterSession(carpenter), owner.id);
 
     expect(fromOwnerView.map((m) => m.body)).toEqual(["Kan du møde kl 7?", "Ja, det kan jeg"]);
     expect(fromCarpenterView.map((m) => m.body)).toEqual(["Kan du møde kl 7?", "Ja, det kan jeg"]);
@@ -98,9 +101,9 @@ describe("sendMessage / getDirectMessages (direct)", () => {
     const carpenterB = await createTestUser({ role: "carpenter" });
     cleanupUsers.push(carpenterB.id);
 
-    await expect(getDirectMessages(carpenterSession(carpenterA.id), carpenterB.id)).rejects.toThrow("Not authorized");
+    await expect(getDirectMessages(carpenterSession(carpenterA), carpenterB.id)).rejects.toThrow("Not authorized");
     await expect(
-      sendMessage(carpenterSession(carpenterA.id), { type: "direct", recipientUserId: carpenterB.id, body: "Hej" })
+      sendMessage(carpenterSession(carpenterA), { type: "direct", recipientUserId: carpenterB.id, body: "Hej" })
     ).rejects.toThrow("Not authorized");
   });
 
@@ -112,11 +115,11 @@ describe("sendMessage / getDirectMessages (direct)", () => {
     const carpenterB = await createTestUser({ role: "carpenter" });
     cleanupUsers.push(carpenterB.id);
 
-    await sendMessage(ownerSession(owner.id), { type: "direct", recipientUserId: carpenterA.id, body: "Til A" });
-    await sendMessage(ownerSession(owner.id), { type: "direct", recipientUserId: carpenterB.id, body: "Til B" });
+    await sendMessage(ownerSession(owner), { type: "direct", recipientUserId: carpenterA.id, body: "Til A" });
+    await sendMessage(ownerSession(owner), { type: "direct", recipientUserId: carpenterB.id, body: "Til B" });
 
-    const threadA = await getDirectMessages(ownerSession(owner.id), carpenterA.id);
-    const threadB = await getDirectMessages(ownerSession(owner.id), carpenterB.id);
+    const threadA = await getDirectMessages(ownerSession(owner), carpenterA.id);
+    const threadB = await getDirectMessages(ownerSession(owner), carpenterB.id);
     expect(threadA.map((m) => m.body)).toEqual(["Til A"]);
     expect(threadB.map((m) => m.body)).toEqual(["Til B"]);
   });
@@ -131,10 +134,10 @@ describe("listConversationsForOwner", () => {
     const carpenterB = await createTestUser({ role: "carpenter", name: "Carpenter B" });
     cleanupUsers.push(carpenterB.id);
 
-    await sendMessage(ownerSession(owner.id), { type: "direct", recipientUserId: carpenterA.id, body: "Første" });
-    await sendMessage(carpenterSession(carpenterB.id), { type: "direct", recipientUserId: owner.id, body: "Anden, nyere" });
+    await sendMessage(ownerSession(owner), { type: "direct", recipientUserId: carpenterA.id, body: "Første" });
+    await sendMessage(carpenterSession(carpenterB), { type: "direct", recipientUserId: owner.id, body: "Anden, nyere" });
 
-    const conversations = await listConversationsForOwner(ownerSession(owner.id));
+    const conversations = await listConversationsForOwner(ownerSession(owner));
     const a = conversations.find((c) => c.userId === carpenterA.id)!;
     const b = conversations.find((c) => c.userId === carpenterB.id)!;
     expect(a.lastMessage).toBe("Første");
@@ -151,7 +154,7 @@ describe("listConversationsForOwner", () => {
     const carpenter = await createTestUser({ role: "carpenter" });
     cleanupUsers.push(carpenter.id);
 
-    await expect(listConversationsForOwner(carpenterSession(carpenter.id))).rejects.toThrow("Not authorized");
+    await expect(listConversationsForOwner(carpenterSession(carpenter))).rejects.toThrow("Not authorized");
   });
 });
 
@@ -165,7 +168,7 @@ describe("getOwnerContact", () => {
     const carpenter = await createTestUser({ role: "carpenter" });
     cleanupUsers.push(carpenter.id);
 
-    const contact = await getOwnerContact(carpenterSession(carpenter.id));
+    const contact = await getOwnerContact(carpenterSession(carpenter));
     expect(contact).not.toBeNull();
     expect(typeof contact?.id).toBe("number");
   });
@@ -174,7 +177,7 @@ describe("getOwnerContact", () => {
     const owner = await createTestUser({ role: "owner" });
     cleanupUsers.push(owner.id);
 
-    await expect(getOwnerContact(ownerSession(owner.id))).rejects.toThrow("Not authorized");
+    await expect(getOwnerContact(ownerSession(owner))).rejects.toThrow("Not authorized");
   });
 });
 
@@ -185,15 +188,15 @@ describe("markThreadRead / getUnreadSummary", () => {
     const carpenter = await createTestUser({ role: "carpenter" });
     cleanupUsers.push(carpenter.id);
 
-    await sendMessage(ownerSession(owner.id), { type: "direct", recipientUserId: carpenter.id, body: "Hej" });
+    await sendMessage(ownerSession(owner), { type: "direct", recipientUserId: carpenter.id, body: "Hej" });
 
-    const beforeRead = await getUnreadSummary(carpenterSession(carpenter.id));
+    const beforeRead = await getUnreadSummary(carpenterSession(carpenter));
     expect(beforeRead.directUnreadByUserId[owner.id]).toBe(1);
     expect(beforeRead.totalUnreadCount).toBeGreaterThanOrEqual(1);
 
-    await markThreadRead(carpenterSession(carpenter.id), owner.id);
+    await markThreadRead(carpenterSession(carpenter), owner.id);
 
-    const afterRead = await getUnreadSummary(carpenterSession(carpenter.id));
+    const afterRead = await getUnreadSummary(carpenterSession(carpenter));
     expect(afterRead.directUnreadByUserId[owner.id] ?? 0).toBe(0);
   });
 
@@ -203,9 +206,9 @@ describe("markThreadRead / getUnreadSummary", () => {
     const carpenter = await createTestUser({ role: "carpenter" });
     cleanupUsers.push(carpenter.id);
 
-    await sendMessage(ownerSession(owner.id), { type: "direct", recipientUserId: carpenter.id, body: "Fra mig" });
+    await sendMessage(ownerSession(owner), { type: "direct", recipientUserId: carpenter.id, body: "Fra mig" });
 
-    const ownerSummary = await getUnreadSummary(ownerSession(owner.id));
+    const ownerSummary = await getUnreadSummary(ownerSession(owner));
     expect(ownerSummary.directUnreadByUserId[carpenter.id] ?? 0).toBe(0);
   });
 
@@ -215,13 +218,13 @@ describe("markThreadRead / getUnreadSummary", () => {
     const carpenter = await createTestUser({ role: "carpenter" });
     cleanupUsers.push(carpenter.id);
 
-    const before = await getUnreadSummary(carpenterSession(carpenter.id));
-    await sendMessage(ownerSession(owner.id), { type: "broadcast", body: "Nyt opslag" });
-    const afterSend = await getUnreadSummary(carpenterSession(carpenter.id));
+    const before = await getUnreadSummary(carpenterSession(carpenter));
+    await sendMessage(ownerSession(owner), { type: "broadcast", body: "Nyt opslag" });
+    const afterSend = await getUnreadSummary(carpenterSession(carpenter));
     expect(afterSend.broadcastUnreadCount).toBe(before.broadcastUnreadCount + 1);
 
-    await markThreadRead(carpenterSession(carpenter.id), null);
-    const afterRead = await getUnreadSummary(carpenterSession(carpenter.id));
+    await markThreadRead(carpenterSession(carpenter), null);
+    const afterRead = await getUnreadSummary(carpenterSession(carpenter));
     expect(afterRead.broadcastUnreadCount).toBe(0);
   });
 
@@ -233,13 +236,90 @@ describe("markThreadRead / getUnreadSummary", () => {
     const carpenterB = await createTestUser({ role: "carpenter" });
     cleanupUsers.push(carpenterB.id);
 
-    await sendMessage(carpenterSession(carpenterA.id), { type: "direct", recipientUserId: owner.id, body: "Fra A" });
-    await sendMessage(carpenterSession(carpenterB.id), { type: "direct", recipientUserId: owner.id, body: "Fra B" });
+    await sendMessage(carpenterSession(carpenterA), { type: "direct", recipientUserId: owner.id, body: "Fra A" });
+    await sendMessage(carpenterSession(carpenterB), { type: "direct", recipientUserId: owner.id, body: "Fra B" });
 
-    await markThreadRead(ownerSession(owner.id), carpenterA.id);
+    await markThreadRead(ownerSession(owner), carpenterA.id);
 
-    const summary = await getUnreadSummary(ownerSession(owner.id));
+    const summary = await getUnreadSummary(ownerSession(owner));
     expect(summary.directUnreadByUserId[carpenterA.id] ?? 0).toBe(0);
     expect(summary.directUnreadByUserId[carpenterB.id]).toBe(1);
+  });
+});
+
+describe("organization isolation", () => {
+  const cleanupUsers: number[] = [];
+  const cleanupOrgs: number[] = [];
+
+  afterEach(async () => {
+    const userIds = cleanupUsers.splice(0);
+    const orgIds = cleanupOrgs.splice(0);
+    await Promise.all(userIds.map(deleteTestUser));
+    // Orgs last: the users above still reference their organization_id row
+    // until their own deletes above have committed.
+    await Promise.all(orgIds.map((id) => db.delete(organizations).where(eq(organizations.id, id))));
+  });
+
+  async function createOrgBFixtures() {
+    const [orgB] = await db.insert(organizations).values({ name: "Org B (messages.test)" }).returning();
+    cleanupOrgs.push(orgB.id);
+    const ownerB = await createTestUser({ role: "owner", organizationId: orgB.id });
+    cleanupUsers.push(ownerB.id);
+    const carpenterB = await createTestUser({ role: "carpenter", name: "Org B Carpenter", organizationId: orgB.id });
+    cleanupUsers.push(carpenterB.id);
+    return { orgB, ownerB, carpenterB };
+  }
+
+  it("never lets a direct message or its attachment leak across organizations, even when the other organization's id is guessed", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const carpenter = await createTestUser({ role: "carpenter" });
+    cleanupUsers.push(carpenter.id);
+    const { ownerB, carpenterB } = await createOrgBFixtures();
+
+    await sendMessage(ownerSession(owner), {
+      type: "direct",
+      recipientUserId: carpenter.id,
+      body: "Kun til mit team",
+      attachments: [{ blobUrl: "https://example.com/a.pdf", filename: "a.pdf", contentType: "application/pdf" }],
+    });
+
+    // Org B's owner guessing org A's carpenter's id must look exactly like a
+    // nonexistent user - not "exists, but the thread happens to be empty".
+    await expect(getDirectMessages(ownerSession(ownerB), carpenter.id)).rejects.toThrow("Bruger findes ikke");
+
+    // Even opening a thread with org B's own (real) carpenter never surfaces
+    // org A's message body or its attachment.
+    const orgBOwnThread = await getDirectMessages(ownerSession(ownerB), carpenterB.id);
+    expect(orgBOwnThread.some((m) => m.body === "Kun til mit team")).toBe(false);
+    expect(orgBOwnThread.flatMap((m) => m.attachments).some((a) => a.filename === "a.pdf")).toBe(false);
+  });
+
+  it("rejects sendMessage to a recipient id from another organization as if the recipient didn't exist", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const { carpenterB } = await createOrgBFixtures();
+
+    await expect(sendMessage(ownerSession(owner), { type: "direct", recipientUserId: carpenterB.id, body: "Hej" })).rejects.toThrow(
+      "Modtager findes ikke"
+    );
+  });
+
+  it("never surfaces another organization's broadcasts, carpenters, or owner contact", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const carpenter = await createTestUser({ role: "carpenter" });
+    cleanupUsers.push(carpenter.id);
+    const { ownerB, carpenterB } = await createOrgBFixtures();
+
+    await sendMessage(ownerSession(ownerB), { type: "broadcast", body: "Kun til Org B" });
+    const broadcasts = await getBroadcastMessages(ownerSession(owner));
+    expect(broadcasts.some((m) => m.body === "Kun til Org B")).toBe(false);
+
+    const conversations = await listConversationsForOwner(ownerSession(owner));
+    expect(conversations.some((c) => c.userId === carpenterB.id)).toBe(false);
+
+    const contact = await getOwnerContact(carpenterSession(carpenter));
+    expect(contact?.id).not.toBe(ownerB.id);
   });
 });

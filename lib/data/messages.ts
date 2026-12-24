@@ -45,7 +45,7 @@ export async function getBroadcastMessages(session: AppSession): Promise<Message
     })
     .from(messages)
     .innerJoin(users, eq(messages.senderUserId, users.id))
-    .where(eq(messages.type, "broadcast"))
+    .where(and(eq(messages.organizationId, session.user.organizationId), eq(messages.type, "broadcast")))
     .orderBy(asc(messages.createdAt));
   return attachAttachments(rows);
 }
@@ -57,7 +57,11 @@ export async function getBroadcastMessages(session: AppSession): Promise<Message
  * be messaged by them.
  */
 export async function getDirectMessages(session: AppSession, otherUserId: number): Promise<MessageItem[]> {
-  const [other] = await db.select({ role: users.role }).from(users).where(eq(users.id, otherUserId)).limit(1);
+  const [other] = await db
+    .select({ role: users.role })
+    .from(users)
+    .where(and(eq(users.id, otherUserId), eq(users.organizationId, session.user.organizationId)))
+    .limit(1);
   if (!other) throw new Error("Bruger findes ikke");
   if (other.role === session.user.role) throw new Error("Not authorized");
 
@@ -76,6 +80,7 @@ export async function getDirectMessages(session: AppSession, otherUserId: number
     .innerJoin(users, eq(messages.senderUserId, users.id))
     .where(
       and(
+        eq(messages.organizationId, session.user.organizationId),
         eq(messages.type, "direct"),
         or(
           and(eq(messages.senderUserId, session.user.id), eq(messages.recipientUserId, otherUserId)),
@@ -106,7 +111,11 @@ export async function sendMessage(
     if (session.user.role !== "owner") throw new Error("Not authorized");
   } else {
     if (!data.recipientUserId) throw new Error("Vælg en modtager");
-    const [recipient] = await db.select({ role: users.role }).from(users).where(eq(users.id, data.recipientUserId)).limit(1);
+    const [recipient] = await db
+      .select({ role: users.role })
+      .from(users)
+      .where(and(eq(users.id, data.recipientUserId), eq(users.organizationId, session.user.organizationId)))
+      .limit(1);
     if (!recipient) throw new Error("Modtager findes ikke");
     if (recipient.role === session.user.role) throw new Error("Not authorized");
   }
@@ -114,6 +123,7 @@ export async function sendMessage(
   const [message] = await db
     .insert(messages)
     .values({
+      organizationId: session.user.organizationId,
       type: data.type,
       senderUserId: session.user.id,
       recipientUserId: data.type === "broadcast" ? null : data.recipientUserId,
@@ -144,7 +154,7 @@ export async function listConversationsForOwner(session: AppSession): Promise<Co
   const carpenters = await db
     .select({ id: users.id, name: users.name, avatarUrl: users.avatarUrl })
     .from(users)
-    .where(eq(users.role, "carpenter"));
+    .where(and(eq(users.role, "carpenter"), eq(users.organizationId, session.user.organizationId)));
 
   const directRows = await db
     .select({
@@ -154,7 +164,13 @@ export async function listConversationsForOwner(session: AppSession): Promise<Co
       createdAt: messages.createdAt,
     })
     .from(messages)
-    .where(and(eq(messages.type, "direct"), or(eq(messages.senderUserId, session.user.id), eq(messages.recipientUserId, session.user.id))))
+    .where(
+      and(
+        eq(messages.organizationId, session.user.organizationId),
+        eq(messages.type, "direct"),
+        or(eq(messages.senderUserId, session.user.id), eq(messages.recipientUserId, session.user.id))
+      )
+    )
     .orderBy(desc(messages.createdAt));
 
   const lastByCarpenter = new Map<number, { body: string | null; createdAt: Date; fromMe: boolean }>();
@@ -183,7 +199,11 @@ export async function listConversationsForOwner(session: AppSession): Promise<Co
 /** The person a carpenter's direct-message tab talks to — the (single) owner. */
 export async function getOwnerContact(session: AppSession): Promise<{ id: number; name: string } | null> {
   if (session.user.role !== "carpenter") throw new Error("Not authorized");
-  const [owner] = await db.select({ id: users.id, name: users.name }).from(users).where(eq(users.role, "owner")).limit(1);
+  const [owner] = await db
+    .select({ id: users.id, name: users.name })
+    .from(users)
+    .where(and(eq(users.role, "owner"), eq(users.organizationId, session.user.organizationId)))
+    .limit(1);
   return owner ?? null;
 }
 
@@ -221,7 +241,7 @@ export async function getUnreadSummary(session: AppSession): Promise<UnreadSumma
   const broadcastRows = await db
     .select({ senderUserId: messages.senderUserId, createdAt: messages.createdAt })
     .from(messages)
-    .where(eq(messages.type, "broadcast"));
+    .where(and(eq(messages.organizationId, session.user.organizationId), eq(messages.type, "broadcast")));
   const broadcastUnreadCount = broadcastRows.filter(
     (m) => m.senderUserId !== session.user.id && (!broadcastCursor || m.createdAt > broadcastCursor)
   ).length;
@@ -229,7 +249,13 @@ export async function getUnreadSummary(session: AppSession): Promise<UnreadSumma
   const directRows = await db
     .select({ senderUserId: messages.senderUserId, createdAt: messages.createdAt })
     .from(messages)
-    .where(and(eq(messages.type, "direct"), eq(messages.recipientUserId, session.user.id)));
+    .where(
+      and(
+        eq(messages.organizationId, session.user.organizationId),
+        eq(messages.type, "direct"),
+        eq(messages.recipientUserId, session.user.id)
+      )
+    );
 
   const directUnreadByUserId: Record<number, number> = {};
   for (const row of directRows) {
