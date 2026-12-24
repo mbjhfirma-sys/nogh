@@ -147,10 +147,12 @@ describe("organization boundary", () => {
 describe("getActiveProjectsBonusOverview", () => {
   const cleanupUsers: number[] = [];
   const cleanupProjects: number[] = [];
+  const cleanupOrgs: number[] = [];
 
   afterEach(async () => {
     for (const id of cleanupProjects.splice(0)) await deleteTestProject(id);
     for (const id of cleanupUsers.splice(0)) await deleteTestUser(id);
+    for (const id of cleanupOrgs.splice(0)) await db.delete(organizations).where(eq(organizations.id, id));
   });
 
   it("rejects a carpenter session", async () => {
@@ -160,18 +162,26 @@ describe("getActiveProjectsBonusOverview", () => {
   });
 
   it("includes only active top-level projects with a target set, split into on-track vs over-target by logged production minutes", async () => {
-    const owner = await createTestUser({ role: "owner" });
+    // A dedicated org: getActiveProjectsBonusOverview scans every active,
+    // top-level, targeted project in the caller's org and then looks each
+    // one up again by id. On the shared default org, another concurrently
+    // running test's own active+targeted fixture can be created and deleted
+    // by its own cleanup in the gap between those two queries, surfacing
+    // here as "Project not found" for a project this test never created.
+    const [org] = await db.insert(organizations).values({ name: "Org (dashboard bonus-overview.test)" }).returning();
+    cleanupOrgs.push(org.id);
+    const owner = await createTestUser({ role: "owner", organizationId: org.id });
     cleanupUsers.push(owner.id);
-    const carpenter = await createTestUser({ role: "carpenter" });
+    const carpenter = await createTestUser({ role: "carpenter", organizationId: org.id });
     cleanupUsers.push(carpenter.id);
 
-    const onTrack = await createTestProject({ name: "Bonus Test On-Track" });
+    const onTrack = await createTestProject({ name: "Bonus Test On-Track", organizationId: org.id });
     cleanupProjects.push(onTrack.id);
-    const overTarget = await createTestProject({ name: "Bonus Test Over" });
+    const overTarget = await createTestProject({ name: "Bonus Test Over", organizationId: org.id });
     cleanupProjects.push(overTarget.id);
-    const untracked = await createTestProject({ name: "Bonus Test Untracked" });
+    const untracked = await createTestProject({ name: "Bonus Test Untracked", organizationId: org.id });
     cleanupProjects.push(untracked.id);
-    const notActive = await createTestProject({ name: "Bonus Test Planned", status: "planned" });
+    const notActive = await createTestProject({ name: "Bonus Test Planned", status: "planned", organizationId: org.id });
     cleanupProjects.push(notActive.id);
 
     await updateProjectTarget(sessionFor(owner), onTrack.id, 600); // 10t target
