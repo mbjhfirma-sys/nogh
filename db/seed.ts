@@ -1,5 +1,5 @@
 import { db } from "./index";
-import { users, projects, projectAssignments, scheduleEntries, timeEntries, tasks } from "./schema";
+import { organizations, users, projects, projectAssignments, scheduleEntries, timeEntries, tasks } from "./schema";
 import { hashPassword } from "@/lib/password";
 
 async function main() {
@@ -11,13 +11,26 @@ async function main() {
   await db.delete(projectAssignments);
   await db.delete(projects);
   await db.delete(users);
+  await db.delete(organizations);
+
+  const [organization] = await db
+    .insert(organizations)
+    .values({ name: "Normann & Hansen (dev)" })
+    .returning();
 
   const ownerPasswordHash = await hashPassword("Micheal123");
   const carpenterPasswordHash = await hashPassword("carpenter123");
 
   const [martin] = await db
     .insert(users)
-    .values({ name: "Micheal", username: "micheal", email: "martin@normann-hansen.dk", passwordHash: ownerPasswordHash, role: "owner" })
+    .values({
+      organizationId: organization.id,
+      name: "Micheal",
+      username: "micheal",
+      email: "martin@normann-hansen.dk",
+      passwordHash: ownerPasswordHash,
+      role: "owner",
+    })
     .returning();
 
   const carpentersData = [
@@ -33,7 +46,14 @@ async function main() {
   for (const c of carpentersData) {
     const [row] = await db
       .insert(users)
-      .values({ name: c.name, username: c.username, email: c.email, passwordHash: carpenterPasswordHash, role: "carpenter" })
+      .values({
+        organizationId: organization.id,
+        name: c.name,
+        username: c.username,
+        email: c.email,
+        passwordHash: carpenterPasswordHash,
+        role: "carpenter",
+      })
       .returning();
     carpenters.push(row);
   }
@@ -41,32 +61,52 @@ async function main() {
 
   const [strandvej] = await db
     .insert(projects)
-    .values({ name: "Nyt tag", address: "Strandvej 42, 2100 København", status: "active", startDate: "2026-08-24", endDate: "2026-09-04" })
+    .values({
+      organizationId: organization.id,
+      name: "Nyt tag",
+      address: "Strandvej 42, 2100 København",
+      status: "active",
+      startDate: "2026-08-24",
+      endDate: "2026-09-04",
+    })
     .returning();
   const [koegevej] = await db
     .insert(projects)
-    .values({ name: "Ny terrasse", address: "Køgevej 18, 2100 København", status: "active", startDate: "2026-08-20", endDate: "2026-08-29" })
+    .values({
+      organizationId: organization.id,
+      name: "Ny terrasse",
+      address: "Køgevej 18, 2100 København",
+      status: "active",
+      startDate: "2026-08-20",
+      endDate: "2026-08-29",
+    })
     .returning();
   const [industrivej] = await db
     .insert(projects)
-    .values({ name: "Service", address: "Industrivej 7, 2100 København", status: "planned", startDate: "2026-09-01" })
+    .values({
+      organizationId: organization.id,
+      name: "Service",
+      address: "Industrivej 7, 2100 København",
+      status: "planned",
+      startDate: "2026-09-01",
+    })
     .returning();
 
   await db.insert(projectAssignments).values([
-    { projectId: strandvej.id, userId: mads.id },
-    { projectId: strandvej.id, userId: jonas.id },
-    { projectId: koegevej.id, userId: peter.id },
-    { projectId: koegevej.id, userId: anders.id },
-    { projectId: industrivej.id, userId: thomas.id },
-    { projectId: industrivej.id, userId: lars.id },
+    { organizationId: organization.id, projectId: strandvej.id, userId: mads.id },
+    { organizationId: organization.id, projectId: strandvej.id, userId: jonas.id },
+    { organizationId: organization.id, projectId: koegevej.id, userId: peter.id },
+    { organizationId: organization.id, projectId: koegevej.id, userId: anders.id },
+    { organizationId: organization.id, projectId: industrivej.id, userId: thomas.id },
+    { organizationId: organization.id, projectId: industrivej.id, userId: lars.id },
   ]);
 
   const today = new Date().toISOString().slice(0, 10);
   await db.insert(scheduleEntries).values([
-    { projectId: strandvej.id, userId: mads.id, date: today, startTime: "07:00", endTime: "15:00" },
-    { projectId: strandvej.id, userId: jonas.id, date: today, startTime: "07:00", endTime: "15:00" },
-    { projectId: koegevej.id, userId: peter.id, date: today, startTime: "07:00", endTime: "15:00" },
-    { projectId: koegevej.id, userId: anders.id, date: today, startTime: "07:00", endTime: "15:00" },
+    { organizationId: organization.id, projectId: strandvej.id, userId: mads.id, date: today, startTime: "07:00", endTime: "15:00" },
+    { organizationId: organization.id, projectId: strandvej.id, userId: jonas.id, date: today, startTime: "07:00", endTime: "15:00" },
+    { organizationId: organization.id, projectId: koegevej.id, userId: peter.id, date: today, startTime: "07:00", endTime: "15:00" },
+    { organizationId: organization.id, projectId: koegevej.id, userId: anders.id, date: today, startTime: "07:00", endTime: "15:00" },
   ]);
 
   const now = new Date();
@@ -75,8 +115,8 @@ async function main() {
   const sixFiftyEight = new Date(now);
   sixFiftyEight.setHours(6, 58, 0, 0);
   await db.insert(timeEntries).values([
-    { userId: mads.id, projectId: strandvej.id, type: "work", startedAt: sevenOhTwo },
-    { userId: peter.id, projectId: koegevej.id, type: "work", startedAt: sixFiftyEight },
+    { organizationId: organization.id, userId: mads.id, projectId: strandvej.id, type: "work", startedAt: sevenOhTwo },
+    { organizationId: organization.id, userId: peter.id, projectId: koegevej.id, type: "work", startedAt: sixFiftyEight },
   ]);
 
   const jonasStart = new Date(now);
@@ -84,16 +124,16 @@ async function main() {
   const jonasBreakStart = new Date(now);
   jonasBreakStart.setHours(10, 0, 0, 0);
   await db.insert(timeEntries).values([
-    { userId: jonas.id, projectId: strandvej.id, type: "work", startedAt: jonasStart, endedAt: jonasBreakStart },
-    { userId: jonas.id, projectId: strandvej.id, type: "break", startedAt: jonasBreakStart },
+    { organizationId: organization.id, userId: jonas.id, projectId: strandvej.id, type: "work", startedAt: jonasStart, endedAt: jonasBreakStart },
+    { organizationId: organization.id, userId: jonas.id, projectId: strandvej.id, type: "break", startedAt: jonasBreakStart },
   ]);
 
   await db.insert(tasks).values([
-    { projectId: strandvej.id, title: "Demonter eksisterende tag", status: "completed", position: 0 },
-    { projectId: strandvej.id, title: "Monter undertag", status: "in_progress", position: 1 },
-    { projectId: strandvej.id, title: "Monter afstandslister", status: "not_started", position: 2 },
-    { projectId: strandvej.id, title: "Lægt tag", status: "not_started", position: 3 },
-    { projectId: strandvej.id, title: "Monter tagsten", status: "not_started", position: 4 },
+    { organizationId: organization.id, projectId: strandvej.id, title: "Demonter eksisterende tag", status: "completed", position: 0 },
+    { organizationId: organization.id, projectId: strandvej.id, title: "Monter undertag", status: "in_progress", position: 1 },
+    { organizationId: organization.id, projectId: strandvej.id, title: "Monter afstandslister", status: "not_started", position: 2 },
+    { organizationId: organization.id, projectId: strandvej.id, title: "Lægt tag", status: "not_started", position: 3 },
+    { organizationId: organization.id, projectId: strandvej.id, title: "Monter tagsten", status: "not_started", position: 4 },
   ]);
 
   console.log("Seed complete.");

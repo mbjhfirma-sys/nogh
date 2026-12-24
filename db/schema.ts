@@ -25,37 +25,66 @@ export const materialRequestStatusEnum = pgEnum("material_request_status", ["pen
 export const materialRequestUrgencyEnum = pgEnum("material_request_urgency", ["normal", "urgent"]);
 export const extraWorkStatusEnum = pgEnum("extra_work_status", ["open", "completed"]);
 
-export const users = pgTable("users", {
+// The tenant root - one row per firm using the platform. Every tenant-owned
+// table below carries its own organizationId (denormalized, not derived via
+// joins - see CLAUDE.md) pointing back here. Columns and defaults mirror the
+// single-row company_settings table this replaces (see the migration that
+// backfills from it).
+export const organizations = pgTable("organizations", {
   id: serial("id").primaryKey(),
   name: text("name").notNull(),
-  // Login identity. Stored pre-normalized (trimmed, lowercased) so uniqueness
-  // and lookup are both plain equality - see lib/username.ts.
-  username: text("username").notNull().unique(),
-  // No longer used for login; kept nullable for contact info that predates
-  // the username system (e.g. the owner's own profile in Indstillinger).
-  email: text("email").unique(),
-  passwordHash: text("password_hash").notNull(),
-  role: roleEnum("role").notNull(),
-  avatarUrl: text("avatar_url"),
-  phone: text("phone"),
-  // Everything with createdAt after this is "unread" in the notification bell.
-  // A single cursor (not per-notification-id) - same simple pattern as
-  // messageReadCursors, sized to what the bell actually needs.
-  notificationsReadAt: timestamp("notifications_read_at"),
-  // Null until the user dismisses the one-time welcome dialog shown on their
-  // first login after it shipped - set once, never cleared.
-  welcomeSeenAt: timestamp("welcome_seen_at"),
-  // Null = active. Set when the owner archives a carpenter who has left the
-  // firm - excludes them from "all active employees" pickers (new-project
-  // default assignment, the Kalender shift dialog's carpenter list) without
-  // touching their login, history, or past time entries. Never set on an
-  // owner account - there is only ever one.
-  archivedAt: timestamp("archived_at"),
+  cvr: text("cvr"),
+  address: text("address"),
+  logoUrl: text("logo_url"),
+  // 37 = the real work week (Mon-Thu 07:00-15:00 + Fri 07:00-12:00).
+  weeklyHoursTarget: integer("weekly_hours_target").notNull().default(37),
+  // Kroner paid per potential-bonus hour on the Project/Etape/Blok time-target
+  // feature (see lib/time-balance.ts computeBonusAmount) - a real, not an
+  // integer, since a per-hour rate is a normal place for a non-whole number.
+  bonusRatePerHour: real("bonus_rate_per_hour").notNull().default(25),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
+export const users = pgTable(
+  "users",
+  {
+    id: serial("id").primaryKey(),
+    organizationId: integer("organization_id").notNull().references(() => organizations.id),
+    name: text("name").notNull(),
+    // Login identity. Stored pre-normalized (trimmed, lowercased) so uniqueness
+    // and lookup are both plain equality - see lib/username.ts. Unique per
+    // organization, not globally - see the composite unique index below.
+    username: text("username").notNull(),
+    // No longer used for login; kept nullable for contact info that predates
+    // the username system (e.g. the owner's own profile in Indstillinger).
+    email: text("email").unique(),
+    passwordHash: text("password_hash").notNull(),
+    role: roleEnum("role").notNull(),
+    avatarUrl: text("avatar_url"),
+    phone: text("phone"),
+    // Everything with createdAt after this is "unread" in the notification bell.
+    // A single cursor (not per-notification-id) - same simple pattern as
+    // messageReadCursors, sized to what the bell actually needs.
+    notificationsReadAt: timestamp("notifications_read_at"),
+    // Null until the user dismisses the one-time welcome dialog shown on their
+    // first login after it shipped - set once, never cleared.
+    welcomeSeenAt: timestamp("welcome_seen_at"),
+    // Null = active. Set when the owner archives a carpenter who has left the
+    // firm - excludes them from "all active employees" pickers (new-project
+    // default assignment, the Kalender shift dialog's carpenter list) without
+    // touching their login, history, or past time entries. Never set on an
+    // owner account - there is only ever one.
+    archivedAt: timestamp("archived_at"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => ({
+    uniq: unique().on(t.organizationId, t.username),
+  })
+);
+
 export const projects = pgTable("projects", {
   id: serial("id").primaryKey(),
+  organizationId: integer("organization_id").notNull().references(() => organizations.id),
   name: text("name").notNull(),
   address: text("address").notNull(),
   description: text("description"),
@@ -80,6 +109,7 @@ export const projects = pgTable("projects", {
 
 export const projectAssignments = pgTable("project_assignments", {
   id: serial("id").primaryKey(),
+  organizationId: integer("organization_id").notNull().references(() => organizations.id),
   projectId: integer("project_id").notNull().references(() => projects.id),
   userId: integer("user_id").notNull().references(() => users.id),
   // Null = currently assigned. Set when the owner removes this carpenter from
@@ -96,6 +126,7 @@ export const projectAssignments = pgTable("project_assignments", {
 
 export const scheduleEntries = pgTable("schedule_entries", {
   id: serial("id").primaryKey(),
+  organizationId: integer("organization_id").notNull().references(() => organizations.id),
   projectId: integer("project_id").notNull().references(() => projects.id),
   userId: integer("user_id").notNull().references(() => users.id),
   date: date("date").notNull(),
@@ -105,6 +136,7 @@ export const scheduleEntries = pgTable("schedule_entries", {
 
 export const scheduleActivity = pgTable("schedule_activity", {
   id: serial("id").primaryKey(),
+  organizationId: integer("organization_id").notNull().references(() => organizations.id),
   action: scheduleActivityActionEnum("action").notNull(),
   actorUserId: integer("actor_user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
   targetUserId: integer("target_user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
@@ -122,6 +154,7 @@ export const scheduleActivity = pgTable("schedule_activity", {
 // here, no separate stage/block column needed on the case itself.
 export const extraWorkCases = pgTable("extra_work_cases", {
   id: serial("id").primaryKey(),
+  organizationId: integer("organization_id").notNull().references(() => organizations.id),
   projectId: integer("project_id").notNull().references(() => projects.id),
   title: text("title").notNull(),
   description: text("description"),
@@ -144,6 +177,7 @@ export const extraWorkCaseTags = pgTable(
   "extra_work_case_tags",
   {
     id: serial("id").primaryKey(),
+    organizationId: integer("organization_id").notNull().references(() => organizations.id),
     extraWorkCaseId: integer("extra_work_case_id")
       .notNull()
       .references(() => extraWorkCases.id, { onDelete: "cascade" }),
@@ -156,6 +190,7 @@ export const extraWorkCaseTags = pgTable(
 
 export const timeEntries = pgTable("time_entries", {
   id: serial("id").primaryKey(),
+  organizationId: integer("organization_id").notNull().references(() => organizations.id),
   userId: integer("user_id").notNull().references(() => users.id),
   // For a normal entry, whichever project-tree level the work was logged
   // against (a plain project, an Etape, or a Blok). For an extra-work entry,
@@ -184,6 +219,7 @@ export const timeEntries = pgTable("time_entries", {
 
 export const timeEntryActivity = pgTable("time_entry_activity", {
   id: serial("id").primaryKey(),
+  organizationId: integer("organization_id").notNull().references(() => organizations.id),
   action: timeEntryActivityActionEnum("action").notNull(),
   actorUserId: integer("actor_user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
   targetUserId: integer("target_user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
@@ -194,6 +230,7 @@ export const timeEntryActivity = pgTable("time_entry_activity", {
 
 export const tasks = pgTable("tasks", {
   id: serial("id").primaryKey(),
+  organizationId: integer("organization_id").notNull().references(() => organizations.id),
   projectId: integer("project_id").notNull().references(() => projects.id),
   title: text("title").notNull(),
   status: taskStatusEnum("status").notNull().default("not_started"),
@@ -203,6 +240,7 @@ export const tasks = pgTable("tasks", {
 
 export const projectPhotos = pgTable("project_photos", {
   id: serial("id").primaryKey(),
+  organizationId: integer("organization_id").notNull().references(() => organizations.id),
   projectId: integer("project_id").notNull().references(() => projects.id),
   userId: integer("user_id").notNull().references(() => users.id),
   blobUrl: text("blob_url").notNull(),
@@ -221,6 +259,7 @@ export const projectPhotos = pgTable("project_photos", {
 
 export const projectDocuments = pgTable("project_documents", {
   id: serial("id").primaryKey(),
+  organizationId: integer("organization_id").notNull().references(() => organizations.id),
   projectId: integer("project_id").notNull().references(() => projects.id),
   uploadedBy: integer("uploaded_by").notNull().references(() => users.id),
   blobUrl: text("blob_url").notNull(),
@@ -230,6 +269,7 @@ export const projectDocuments = pgTable("project_documents", {
 
 export const projectNotes = pgTable("project_notes", {
   id: serial("id").primaryKey(),
+  organizationId: integer("organization_id").notNull().references(() => organizations.id),
   projectId: integer("project_id").notNull().references(() => projects.id),
   userId: integer("user_id").notNull().references(() => users.id),
   body: text("body").notNull(),
@@ -238,6 +278,7 @@ export const projectNotes = pgTable("project_notes", {
 
 export const messages = pgTable("messages", {
   id: serial("id").primaryKey(),
+  organizationId: integer("organization_id").notNull().references(() => organizations.id),
   type: messageTypeEnum("type").notNull(),
   senderUserId: integer("sender_user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
   // The other party of a direct message. Null for a broadcast — its recipient is everyone.
@@ -257,9 +298,9 @@ export const messageAttachments = pgTable("message_attachments", {
 // Tracks, per viewer and per thread, the last time that thread was opened —
 // used to compute unread counts. One row per (userId, otherUserId) pair;
 // otherUserId null means "the broadcast feed". Upserted in application code
-// (see markThreadRead) rather than a DB unique constraint, the same way
-// company_settings' single row is maintained — Postgres treats every NULL as
-// distinct under a unique index, which would let broadcast rows duplicate.
+// (see markThreadRead) rather than a DB unique constraint — Postgres treats
+// every NULL as distinct under a unique index, which would let broadcast
+// rows duplicate.
 export const messageReadCursors = pgTable("message_read_cursors", {
   id: serial("id").primaryKey(),
   userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
@@ -269,6 +310,7 @@ export const messageReadCursors = pgTable("message_read_cursors", {
 
 export const materialRequests = pgTable("material_requests", {
   id: serial("id").primaryKey(),
+  organizationId: integer("organization_id").notNull().references(() => organizations.id),
   projectId: integer("project_id").notNull().references(() => projects.id, { onDelete: "cascade" }),
   requestedBy: integer("requested_by").notNull().references(() => users.id, { onDelete: "cascade" }),
   item: text("item").notNull(),
@@ -281,25 +323,12 @@ export const materialRequests = pgTable("material_requests", {
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
-export const companySettings = pgTable("company_settings", {
-  id: serial("id").primaryKey(),
-  name: text("name").notNull(),
-  cvr: text("cvr"),
-  address: text("address"),
-  logoUrl: text("logo_url"),
-  // 37 = the real work week (Mon-Thu 07:00-15:00 + Fri 07:00-12:00).
-  weeklyHoursTarget: integer("weekly_hours_target").notNull().default(37),
-  // Kroner paid per potential-bonus hour on the Project/Etape/Blok time-target
-  // feature (see lib/time-balance.ts computeBonusAmount) - a real, not an
-  // integer, since a per-hour rate is a normal place for a non-whole number.
-  bonusRatePerHour: real("bonus_rate_per_hour").notNull().default(25),
-});
-
 // People carpenters may need to call (e.g. a building caretaker) who aren't
 // app users - no login, no role, just a name/title/phone for the Kontakter
 // page. Owner-managed from Indstillinger.
 export const externalContacts = pgTable("external_contacts", {
   id: serial("id").primaryKey(),
+  organizationId: integer("organization_id").notNull().references(() => organizations.id),
   name: text("name").notNull(),
   title: text("title"),
   phone: text("phone"),

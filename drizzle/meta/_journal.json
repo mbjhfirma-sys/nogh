@@ -169,6 +169,13 @@
       "when": 1797810665928,
       "tag": "0023_luxuriant_thunderball",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1798112995221,
+      "tag": "0024_mysterious_genesis",
+      "breakpoints": true
     }
   ]
 }

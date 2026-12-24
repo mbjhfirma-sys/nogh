@@ -10,16 +10,30 @@ import {
   projectAssignments,
   companySettings,
   materialRequests,
+  organizations,
 } from "./schema";
 import { hashPassword } from "@/lib/password";
 
+// Shared by createTestUser/createTestProject when no organizationId override
+// is given: reuse the first organization if one exists (the common case -
+// db/seed.ts already created one), otherwise create a minimal one so tests
+// never depend on seeding having run first.
+async function getDefaultOrganizationId(): Promise<number> {
+  const [existing] = await db.select().from(organizations).limit(1);
+  if (existing) return existing.id;
+  const [created] = await db.insert(organizations).values({ name: "Test Org" }).returning();
+  return created.id;
+}
+
 export async function createTestUser(
-  overrides: Partial<{ name: string; username: string; role: "owner" | "carpenter" }> = {}
+  overrides: Partial<{ name: string; username: string; role: "owner" | "carpenter"; organizationId: number }> = {}
 ) {
   const suffix = Math.random().toString(36).slice(2, 10);
+  const organizationId = overrides.organizationId ?? (await getDefaultOrganizationId());
   const [user] = await db
     .insert(users)
     .values({
+      organizationId,
       name: overrides.name ?? `Test User ${suffix}`,
       username: overrides.username ?? `test_${suffix}`,
       email: `test-${suffix}@example.com`,
@@ -37,11 +51,14 @@ export async function createTestProject(
     status: "planned" | "active" | "completed";
     endDate: string;
     parentProjectId: number;
+    organizationId: number;
   }> = {}
 ) {
+  const organizationId = overrides.organizationId ?? (await getDefaultOrganizationId());
   const [project] = await db
     .insert(projects)
     .values({
+      organizationId,
       name: overrides.name ?? "Test Project",
       address: overrides.address ?? "Test Address 1",
       status: overrides.status ?? "active",
