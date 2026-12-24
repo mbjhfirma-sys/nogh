@@ -21,14 +21,22 @@ const CARPENTER_PREFIXES = [
   "/mine-kontakter",
   "/mine-indstillinger",
 ];
+// Public marketing pages - no session required. "/" is exact (the landing
+// page itself redirects an already-logged-in visitor onward), "/priser" has
+// no sub-routes, "/opret-konto" is a prefix in case the signup flow grows
+// into multiple steps (e.g. /opret-konto/bekraeft).
+const PUBLIC_PATHS = ["/", "/priser"];
+const PUBLIC_PREFIXES = ["/opret-konto"];
 
 export default auth((req) => {
   const { pathname } = req.nextUrl;
   const isOwnerRoute = OWNER_PREFIXES.some((p) => pathname.startsWith(p));
   const isCarpenterRoute = CARPENTER_PREFIXES.some((p) => pathname.startsWith(p));
+  const isPublicRoute =
+    pathname === "/login" || PUBLIC_PATHS.includes(pathname) || PUBLIC_PREFIXES.some((p) => pathname.startsWith(p));
 
   if (!req.auth) {
-    if (pathname === "/login") return NextResponse.next();
+    if (isPublicRoute) return NextResponse.next();
     return NextResponse.redirect(new URL("/login", req.url));
   }
 
