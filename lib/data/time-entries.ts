@@ -43,7 +43,13 @@ export async function getMyDayStatus(session: AppSession, date?: string) {
     })
     .from(scheduleEntries)
     .innerJoin(projects, eq(scheduleEntries.projectId, projects.id))
-    .where(and(eq(scheduleEntries.userId, session.user.id), eq(scheduleEntries.date, targetDate)));
+    .where(
+      and(
+        eq(scheduleEntries.userId, session.user.id),
+        eq(scheduleEntries.date, targetDate),
+        eq(scheduleEntries.organizationId, session.user.organizationId)
+      )
+    );
 
   const earliestStart = todaySchedule.length > 0 ? [...todaySchedule.map((s) => s.startTime)].sort()[0] : null;
 
@@ -66,6 +72,7 @@ export async function getMyDayStatus(session: AppSession, date?: string) {
       and(
         eq(timeEntries.userId, session.user.id),
         eq(timeEntries.type, "work"),
+        eq(timeEntries.organizationId, session.user.organizationId),
         isNotNull(timeEntries.endedAt),
         gte(timeEntries.startedAt, dayStart),
         lte(timeEntries.startedAt, dayEnd)
@@ -129,6 +136,7 @@ export async function saveMyDayEntries(session: AppSession, date: string, items:
       and(
         eq(timeEntries.userId, session.user.id),
         eq(timeEntries.type, "work"),
+        eq(timeEntries.organizationId, session.user.organizationId),
         isNotNull(timeEntries.endedAt),
         gte(timeEntries.startedAt, dayStart),
         lte(timeEntries.startedAt, dayEnd)
@@ -167,6 +175,7 @@ export async function saveMyDayEntries(session: AppSession, date: string, items:
           and(
             eq(projectAssignments.projectId, item.projectId),
             eq(projectAssignments.userId, session.user.id),
+            eq(projectAssignments.organizationId, session.user.organizationId),
             isNull(projectAssignments.removedAt)
           )
         )
@@ -188,6 +197,7 @@ export async function saveMyDayEntries(session: AppSession, date: string, items:
       await db.update(timeEntries).set({ startedAt, endedAt }).where(eq(timeEntries.id, existingRow.id));
     } else {
       await db.insert(timeEntries).values({
+        organizationId: session.user.organizationId,
         userId: session.user.id,
         projectId: resolvedProjectId,
         type: "work",
@@ -233,7 +243,10 @@ export async function getTodayTeamStatus(session: AppSession) {
   const today = startOfToday();
   const now = new Date();
 
-  const carpenters = await db.select().from(users).where(eq(users.role, "carpenter"));
+  const carpenters = await db
+    .select()
+    .from(users)
+    .where(and(eq(users.role, "carpenter"), eq(users.organizationId, session.user.organizationId)));
 
   const todaySchedule = await db
     .select({
@@ -244,7 +257,7 @@ export async function getTodayTeamStatus(session: AppSession) {
     })
     .from(scheduleEntries)
     .innerJoin(projects, eq(scheduleEntries.projectId, projects.id))
-    .where(eq(scheduleEntries.date, today));
+    .where(and(eq(scheduleEntries.date, today), eq(scheduleEntries.organizationId, session.user.organizationId)));
 
   const todayStart = new Date(today + "T00:00:00");
   const todayEnd = new Date(today + "T23:59:59");
@@ -262,7 +275,14 @@ export async function getTodayTeamStatus(session: AppSession) {
     .from(timeEntries)
     .leftJoin(projects, eq(timeEntries.projectId, projects.id))
     .leftJoin(extraWorkCases, eq(timeEntries.extraWorkCaseId, extraWorkCases.id))
-    .where(and(eq(timeEntries.type, "work"), gte(timeEntries.startedAt, todayStart), lte(timeEntries.startedAt, todayEnd)));
+    .where(
+      and(
+        eq(timeEntries.type, "work"),
+        eq(timeEntries.organizationId, session.user.organizationId),
+        gte(timeEntries.startedAt, todayStart),
+        lte(timeEntries.startedAt, todayEnd)
+      )
+    );
 
   return carpenters.map((carpenter) => {
     const schedule = todaySchedule.find((s) => s.userId === carpenter.id);
@@ -288,6 +308,15 @@ export async function getTodayTeamStatus(session: AppSession) {
 }
 
 export async function getProjectHours(session: AppSession, projectId: number, weekStart?: string) {
+  const [project] = await db
+    .select({ organizationId: projects.organizationId })
+    .from(projects)
+    .where(eq(projects.id, projectId))
+    .limit(1);
+  if (!project || project.organizationId !== session.user.organizationId) {
+    throw new Error("Not authorized");
+  }
+
   if (session.user.role !== "owner") {
     const [assignment] = await db
       .select()
@@ -303,13 +332,25 @@ export async function getProjectHours(session: AppSession, projectId: number, we
   // is almost always logged at the leaf (Blok) level. Scoping this to just
   // the exact node made the weekly summary look nearly empty even when the
   // tree below it (via getProjectHoursTree) clearly showed real hours.
-  const children = await db.select({ id: projects.id }).from(projects).where(eq(projects.parentProjectId, projectId));
+  const children = await db
+    .select({ id: projects.id })
+    .from(projects)
+    .where(and(eq(projects.parentProjectId, projectId), eq(projects.organizationId, session.user.organizationId)));
   const childIds = children.map((c) => c.id);
   const grandchildren =
-    childIds.length > 0 ? await db.select({ id: projects.id }).from(projects).where(inArray(projects.parentProjectId, childIds)) : [];
+    childIds.length > 0
+      ? await db
+          .select({ id: projects.id })
+          .from(projects)
+          .where(and(inArray(projects.parentProjectId, childIds), eq(projects.organizationId, session.user.organizationId)))
+      : [];
   const allIds = [projectId, ...childIds, ...grandchildren.map((g) => g.id)];
 
-  const conditions = [inArray(timeEntries.projectId, allIds), eq(timeEntries.type, "work")];
+  const conditions = [
+    inArray(timeEntries.projectId, allIds),
+    eq(timeEntries.type, "work"),
+    eq(timeEntries.organizationId, session.user.organizationId),
+  ];
   let windowEnd: Date | undefined;
   if (weekStart) {
     // weekStart is a Copenhagen-local calendar date - resolving the query
@@ -399,7 +440,14 @@ export async function getTodayTotalMinutes(session: AppSession): Promise<number>
   const entries = await db
     .select()
     .from(timeEntries)
-    .where(and(eq(timeEntries.type, "work"), gte(timeEntries.startedAt, todayStart), lte(timeEntries.startedAt, todayEnd)));
+    .where(
+      and(
+        eq(timeEntries.type, "work"),
+        eq(timeEntries.organizationId, session.user.organizationId),
+        gte(timeEntries.startedAt, todayStart),
+        lte(timeEntries.startedAt, todayEnd)
+      )
+    );
 
   const now = new Date();
   return entries.reduce((sum, e) => sum + ((e.endedAt ?? now).getTime() - e.startedAt.getTime()) / 60000, 0);
@@ -413,7 +461,7 @@ export async function getMissingRegistrations(session: AppSession) {
     .select({ userId: scheduleEntries.userId, userName: users.name })
     .from(scheduleEntries)
     .innerJoin(users, eq(scheduleEntries.userId, users.id))
-    .where(eq(scheduleEntries.date, yesterday));
+    .where(and(eq(scheduleEntries.date, yesterday), eq(scheduleEntries.organizationId, session.user.organizationId)));
 
   const uniqueScheduled = [...new Map(scheduled.map((s) => [s.userId, s])).values()];
   if (uniqueScheduled.length === 0) return [];
@@ -423,7 +471,13 @@ export async function getMissingRegistrations(session: AppSession) {
   const entries = await db
     .select({ userId: timeEntries.userId })
     .from(timeEntries)
-    .where(and(gte(timeEntries.startedAt, yStart), lte(timeEntries.startedAt, yEnd)));
+    .where(
+      and(
+        gte(timeEntries.startedAt, yStart),
+        lte(timeEntries.startedAt, yEnd),
+        eq(timeEntries.organizationId, session.user.organizationId)
+      )
+    );
   const registeredUserIds = new Set(entries.map((e) => e.userId));
 
   return uniqueScheduled.filter((s) => !registeredUserIds.has(s.userId));
@@ -465,7 +519,14 @@ export async function getWeekActualTimeEntries(session: AppSession, weekStart: s
     })
     .from(timeEntries)
     .innerJoin(projects, eq(timeEntries.projectId, projects.id))
-    .where(and(eq(timeEntries.type, "work"), gte(timeEntries.startedAt, start), lt(timeEntries.startedAt, end)));
+    .where(
+      and(
+        eq(timeEntries.type, "work"),
+        eq(timeEntries.organizationId, session.user.organizationId),
+        gte(timeEntries.startedAt, start),
+        lt(timeEntries.startedAt, end)
+      )
+    );
 
   const now = new Date();
   return rows.map((row) => ({
@@ -487,6 +548,7 @@ function logTimeEntryActivity(
   entry: { userId: number; projectId: number; startedAt: Date }
 ) {
   return db.insert(timeEntryActivity).values({
+    organizationId: session.user.organizationId,
     action,
     actorUserId: session.user.id,
     targetUserId: entry.userId,
@@ -527,7 +589,7 @@ export async function updateTimeEntry(
   const [entry] = await db
     .update(timeEntries)
     .set({ startedAt, endedAt, activity: changes.activity, ...classification })
-    .where(eq(timeEntries.id, entryId))
+    .where(and(eq(timeEntries.id, entryId), eq(timeEntries.organizationId, session.user.organizationId)))
     .returning();
   if (!entry) throw new Error("Time entry not found");
   await logTimeEntryActivity(session, "updated", entry);
@@ -536,7 +598,10 @@ export async function updateTimeEntry(
 
 export async function deleteTimeEntry(session: AppSession, entryId: number) {
   requireOwner(session);
-  const [entry] = await db.delete(timeEntries).where(eq(timeEntries.id, entryId)).returning();
+  const [entry] = await db
+    .delete(timeEntries)
+    .where(and(eq(timeEntries.id, entryId), eq(timeEntries.organizationId, session.user.organizationId)))
+    .returning();
   if (!entry) throw new Error("Time entry not found");
   await logTimeEntryActivity(session, "deleted", entry);
   return entry;
@@ -559,13 +624,41 @@ export async function createTimeEntry(
     projectId: data.projectId,
     ...(await resolveExtraWork(data.extraWorkCaseId)),
   };
+
+  const [targetUser] = await db
+    .select({ organizationId: users.organizationId })
+    .from(users)
+    .where(eq(users.id, data.userId))
+    .limit(1);
+  if (!targetUser || targetUser.organizationId !== session.user.organizationId) {
+    throw new Error("Not authorized");
+  }
+  const [targetProject] = await db
+    .select({ organizationId: projects.organizationId })
+    .from(projects)
+    .where(eq(projects.id, projectId))
+    .limit(1);
+  if (!targetProject || targetProject.organizationId !== session.user.organizationId) {
+    throw new Error("Not authorized");
+  }
+
   const startedAt = copenhagenDateTimeToUTC(data.date, data.startTime);
   const endedAt = copenhagenDateTimeToUTC(data.date, data.endTime);
   if (endedAt <= startedAt) throw new Error("Sluttidspunkt skal være efter starttidspunkt");
 
   const [entry] = await db
     .insert(timeEntries)
-    .values({ userId: data.userId, projectId, type: "work", startedAt, endedAt, activity: data.activity, extraWorkCaseId, bonusEligible })
+    .values({
+      organizationId: session.user.organizationId,
+      userId: data.userId,
+      projectId,
+      type: "work",
+      startedAt,
+      endedAt,
+      activity: data.activity,
+      extraWorkCaseId,
+      bonusEligible,
+    })
     .returning();
   await logTimeEntryActivity(session, "created", entry);
   return entry;
@@ -605,6 +698,7 @@ export async function listWeekTimeEntriesForReview(session: AppSession, weekStar
     .where(
       and(
         eq(timeEntries.type, "work"),
+        eq(timeEntries.organizationId, session.user.organizationId),
         isNotNull(timeEntries.endedAt),
         gte(timeEntries.startedAt, start),
         lte(timeEntries.startedAt, end)
@@ -619,7 +713,7 @@ export async function approveTimeEntries(session: AppSession, entryIds: number[]
   const approved = await db
     .update(timeEntries)
     .set({ approvalStatus: "approved" })
-    .where(inArray(timeEntries.id, entryIds))
+    .where(and(inArray(timeEntries.id, entryIds), eq(timeEntries.organizationId, session.user.organizationId)))
     .returning();
   await Promise.all(approved.map((entry) => logTimeEntryActivity(session, "approved", entry)));
 }
@@ -643,6 +737,7 @@ export async function getRecentTimeEntryActivity(session: AppSession, limit = 8)
     .innerJoin(actorUsers, eq(timeEntryActivity.actorUserId, actorUsers.id))
     .innerJoin(targetUsers, eq(timeEntryActivity.targetUserId, targetUsers.id))
     .innerJoin(projects, eq(timeEntryActivity.projectId, projects.id))
+    .where(eq(timeEntryActivity.organizationId, session.user.organizationId))
     .orderBy(desc(timeEntryActivity.createdAt))
     .limit(limit);
 }

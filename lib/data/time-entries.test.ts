@@ -27,13 +27,13 @@ import { createScheduleEntry, deleteScheduleEntry } from "./schedule";
 import { createExtraWorkCase, getExtraWorkCaseHours } from "./extra-work";
 import { createProject } from "./projects";
 import { db } from "@/db";
-import { timeEntries, projectAssignments, extraWorkCases } from "@/db/schema";
+import { timeEntries, projectAssignments, extraWorkCases, organizations } from "@/db/schema";
 import type { AppSession } from "./session";
 import { copenhagenDateString, copenhagenDateTimeToUTC } from "@/lib/time";
 import { getMondayOf } from "@/lib/calendar-week";
 
-function ownerSession(id: number): AppSession {
-  return { user: { id, role: "owner" } };
+function ownerSession(user: { id: number; organizationId: number }): AppSession {
+  return { user: { id: user.id, role: "owner", organizationId: user.organizationId } };
 }
 
 function assertTestDatabase() {
@@ -78,7 +78,7 @@ describe("getMyDayStatus", () => {
   it("is not_started with nothing saved and nothing scheduled", async () => {
     const carpenter = await createTestUser({ role: "carpenter" });
     cleanupUsers.push(carpenter.id);
-    const session = carpenterSessionFor(carpenter.id);
+    const session = carpenterSessionFor(carpenter);
 
     const result = await getMyDayStatus(session);
     expect(result.status).toBe("not_started");
@@ -96,9 +96,16 @@ describe("getMyDayStatus", () => {
     const today = copenhagenDateString(new Date());
     const startedAt = copenhagenDateTimeToUTC(today, "07:00");
     const endedAt = new Date(startedAt.getTime() + 4 * 3600000);
-    await db.insert(timeEntries).values({ userId: carpenter.id, projectId: project.id, type: "work", startedAt, endedAt });
+    await db.insert(timeEntries).values({
+      organizationId: project.organizationId,
+      userId: carpenter.id,
+      projectId: project.id,
+      type: "work",
+      startedAt,
+      endedAt,
+    });
 
-    const result = await getMyDayStatus(carpenterSessionFor(carpenter.id));
+    const result = await getMyDayStatus(carpenterSessionFor(carpenter));
     expect(result.status).toBe("logged");
     expect(result.entries).toEqual([{ projectId: project.id, extraWorkCaseId: null, name: "Villavej 12", hours: 4 }]);
     expect(result.totalMinutesToday).toBe(240);
@@ -115,9 +122,17 @@ describe("getMyDayStatus", () => {
     const endedAt = new Date(startedAt.getTime() + 2 * 3600000);
     await db
       .insert(timeEntries)
-      .values({ userId: carpenter.id, projectId: project.id, type: "work", startedAt, endedAt, approvalStatus: "approved" });
+      .values({
+        organizationId: project.organizationId,
+        userId: carpenter.id,
+        projectId: project.id,
+        type: "work",
+        startedAt,
+        endedAt,
+        approvalStatus: "approved",
+      });
 
-    const result = await getMyDayStatus(carpenterSessionFor(carpenter.id));
+    const result = await getMyDayStatus(carpenterSessionFor(carpenter));
     expect(result.approved).toBe(true);
   });
 });
@@ -141,8 +156,8 @@ describe("saveMyDayEntries", () => {
     cleanupUsers.push(carpenter.id);
     const project = await createTestProject();
     cleanupProjects.push(project.id);
-    await db.insert(projectAssignments).values({ projectId: project.id, userId: carpenter.id });
-    const session = carpenterSessionFor(carpenter.id);
+    await db.insert(projectAssignments).values({ projectId: project.id, userId: carpenter.id, organizationId: project.organizationId });
+    const session = carpenterSessionFor(carpenter);
     const today = copenhagenDateString(new Date());
 
     await saveMyDayEntries(session, today, [{ projectId: project.id, hours: 4 }]);
@@ -156,8 +171,8 @@ describe("saveMyDayEntries", () => {
     cleanupUsers.push(carpenter.id);
     const project = await createTestProject();
     cleanupProjects.push(project.id);
-    await db.insert(projectAssignments).values({ projectId: project.id, userId: carpenter.id });
-    const session = carpenterSessionFor(carpenter.id);
+    await db.insert(projectAssignments).values({ projectId: project.id, userId: carpenter.id, organizationId: project.organizationId });
+    const session = carpenterSessionFor(carpenter);
     const today = copenhagenDateString(new Date());
 
     await saveMyDayEntries(session, today, [{ projectId: project.id, hours: 4 }]);
@@ -181,7 +196,7 @@ describe("saveMyDayEntries", () => {
     cleanupUsers.push(carpenter.id);
     const project = await createTestProject();
     cleanupProjects.push(project.id);
-    const session = carpenterSessionFor(carpenter.id);
+    const session = carpenterSessionFor(carpenter);
     const today = copenhagenDateString(new Date());
 
     await expect(saveMyDayEntries(session, today, [{ projectId: project.id, hours: 2 }])).rejects.toThrow("Not authorized");
@@ -194,10 +209,10 @@ describe("saveMyDayEntries", () => {
     cleanupUsers.push(carpenter.id);
     const project = await createTestProject();
     cleanupProjects.push(project.id);
-    await db.insert(projectAssignments).values({ projectId: project.id, userId: carpenter.id });
-    const session = carpenterSessionFor(carpenter.id);
+    await db.insert(projectAssignments).values({ projectId: project.id, userId: carpenter.id, organizationId: project.organizationId });
+    const session = carpenterSessionFor(carpenter);
     const today = copenhagenDateString(new Date());
-    const workCase = await createExtraWorkCase(ownerSession(owner.id), { projectId: project.id, title: "Flyt dør" });
+    const workCase = await createExtraWorkCase(ownerSession(owner), { projectId: project.id, title: "Flyt dør" });
 
     try {
       await saveMyDayEntries(session, today, [{ extraWorkCaseId: workCase.id, hours: 3 }]);
@@ -218,9 +233,9 @@ describe("saveMyDayEntries", () => {
     cleanupUsers.push(carpenter.id);
     const project = await createTestProject();
     cleanupProjects.push(project.id);
-    const session = carpenterSessionFor(carpenter.id);
+    const session = carpenterSessionFor(carpenter);
     const today = copenhagenDateString(new Date());
-    const workCase = await createExtraWorkCase(ownerSession(owner.id), { projectId: project.id, title: "Flyt dør" });
+    const workCase = await createExtraWorkCase(ownerSession(owner), { projectId: project.id, title: "Flyt dør" });
 
     try {
       await expect(saveMyDayEntries(session, today, [{ extraWorkCaseId: workCase.id, hours: 2 }])).rejects.toThrow(
@@ -236,8 +251,8 @@ describe("saveMyDayEntries", () => {
     cleanupUsers.push(carpenter.id);
     const project = await createTestProject();
     cleanupProjects.push(project.id);
-    await db.insert(projectAssignments).values({ projectId: project.id, userId: carpenter.id });
-    const session = carpenterSessionFor(carpenter.id);
+    await db.insert(projectAssignments).values({ projectId: project.id, userId: carpenter.id, organizationId: project.organizationId });
+    const session = carpenterSessionFor(carpenter);
     const today = copenhagenDateString(new Date());
 
     await saveMyDayEntries(session, today, [{ projectId: project.id, hours: 4 }]);
@@ -256,10 +271,10 @@ describe("saveMyDayEntries", () => {
     const projectB = await createTestProject({ name: "B" });
     cleanupProjects.push(projectB.id);
     await db.insert(projectAssignments).values([
-      { projectId: projectA.id, userId: carpenter.id },
-      { projectId: projectB.id, userId: carpenter.id },
+      { projectId: projectA.id, userId: carpenter.id, organizationId: projectA.organizationId },
+      { projectId: projectB.id, userId: carpenter.id, organizationId: projectB.organizationId },
     ]);
-    const session = carpenterSessionFor(carpenter.id);
+    const session = carpenterSessionFor(carpenter);
     const today = copenhagenDateString(new Date());
 
     await saveMyDayEntries(session, today, [
@@ -278,8 +293,8 @@ describe("saveMyDayEntries", () => {
     cleanupUsers.push(carpenter.id);
     const project = await createTestProject();
     cleanupProjects.push(project.id);
-    await db.insert(projectAssignments).values({ projectId: project.id, userId: carpenter.id });
-    const session = carpenterSessionFor(carpenter.id);
+    await db.insert(projectAssignments).values({ projectId: project.id, userId: carpenter.id, organizationId: project.organizationId });
+    const session = carpenterSessionFor(carpenter);
     const today = copenhagenDateString(new Date());
 
     await saveMyDayEntries(session, today, [{ projectId: project.id, hours: 4 }]);
@@ -294,8 +309,8 @@ describe("saveMyDayEntries", () => {
     cleanupUsers.push(carpenter.id);
     const project = await createTestProject();
     cleanupProjects.push(project.id);
-    await db.insert(projectAssignments).values({ projectId: project.id, userId: carpenter.id });
-    const session = carpenterSessionFor(carpenter.id);
+    await db.insert(projectAssignments).values({ projectId: project.id, userId: carpenter.id, organizationId: project.organizationId });
+    const session = carpenterSessionFor(carpenter);
     const today = copenhagenDateString(new Date());
 
     await saveMyDayEntries(session, today, [{ projectId: project.id, hours: 4 }]);
@@ -317,8 +332,8 @@ describe("saveMyDayEntries", () => {
     cleanupUsers.push(carpenter.id);
     const project = await createTestProject();
     cleanupProjects.push(project.id);
-    await db.insert(projectAssignments).values({ projectId: project.id, userId: carpenter.id });
-    const session = carpenterSessionFor(carpenter.id);
+    await db.insert(projectAssignments).values({ projectId: project.id, userId: carpenter.id, organizationId: project.organizationId });
+    const session = carpenterSessionFor(carpenter);
     const yesterday = copenhagenDateString(new Date(Date.now() - 86400000));
     const tomorrow = copenhagenDateString(new Date(Date.now() + 86400000));
 
@@ -336,8 +351,8 @@ describe("saveMyDayEntries", () => {
     cleanupUsers.push(carpenter.id);
     const project = await createTestProject();
     cleanupProjects.push(project.id);
-    await db.insert(projectAssignments).values({ projectId: project.id, userId: carpenter.id });
-    const session = carpenterSessionFor(carpenter.id);
+    await db.insert(projectAssignments).values({ projectId: project.id, userId: carpenter.id, organizationId: project.organizationId });
+    const session = carpenterSessionFor(carpenter);
     const today = copenhagenDateString(new Date());
 
     await saveMyDayEntries(session, today, [{ projectId: project.id, hours: 4 }]);
@@ -369,19 +384,19 @@ describe("saveMyDayEntries → owner-facing reads", () => {
     cleanupUsers.push(carpenter.id);
     const project = await createTestProject({ name: "Villavej 12" });
     cleanupProjects.push(project.id);
-    await db.insert(projectAssignments).values({ projectId: project.id, userId: carpenter.id });
+    await db.insert(projectAssignments).values({ projectId: project.id, userId: carpenter.id, organizationId: project.organizationId });
     const today = copenhagenDateString(new Date());
 
-    await saveMyDayEntries(carpenterSessionFor(carpenter.id), today, [{ projectId: project.id, hours: 4 }]);
+    await saveMyDayEntries(carpenterSessionFor(carpenter), today, [{ projectId: project.id, hours: 4 }]);
 
-    const hours = await getProjectHours(ownerSession(owner.id), project.id);
+    const hours = await getProjectHours(ownerSession(owner), project.id);
     const carpenterHours = hours.entries.find((h) => h.userId === carpenter.id);
     expect(carpenterHours?.userName).toBe("Mads Jensen");
     expect(carpenterHours?.totalMinutes).toBe(240);
 
     // Also visible on the owner's company-wide weekly Timer review table.
     const weekStart = getMondayOf(new Date());
-    const weekEntries = await listWeekTimeEntriesForReview(ownerSession(owner.id), weekStart);
+    const weekEntries = await listWeekTimeEntriesForReview(ownerSession(owner), weekStart);
     const reviewRow = weekEntries.find((e) => e.userId === carpenter.id && e.projectId === project.id);
     expect(reviewRow).toBeDefined();
     expect(reviewRow?.userName).toBe("Mads Jensen");
@@ -395,13 +410,14 @@ describe("saveMyDayEntries → owner-facing reads", () => {
     cleanupUsers.push(carpenter.id);
     const top = await createTestProject({ name: "Søndervænget" });
     cleanupProjects.push(top.id);
-    const etape = await createProject(ownerSession(owner.id), { name: "Etape 1", parentProjectId: top.id });
-    const blok = await createProject(ownerSession(owner.id), { name: "Blok A", parentProjectId: etape.id });
-    await db.insert(projectAssignments).values({ projectId: blok.id, userId: carpenter.id });
+    const etape = await createProject(ownerSession(owner), { name: "Etape 1", parentProjectId: top.id });
+    const blok = await createProject(ownerSession(owner), { name: "Blok A", parentProjectId: etape.id });
+    await db.insert(projectAssignments).values({ projectId: blok.id, userId: carpenter.id, organizationId: blok.organizationId });
 
     const [entry] = await db
       .insert(timeEntries)
       .values({
+        organizationId: blok.organizationId,
         userId: carpenter.id,
         projectId: blok.id,
         type: "work",
@@ -416,14 +432,14 @@ describe("saveMyDayEntries → owner-facing reads", () => {
       // even though 240 real minutes were clearly logged two levels down -
       // directly contradicting what getProjectHoursTree shows for the same
       // node on the same page.
-      const etapeHours = await getProjectHours(ownerSession(owner.id), etape.id);
+      const etapeHours = await getProjectHours(ownerSession(owner), etape.id);
       expect(etapeHours.entries.find((h) => h.userId === carpenter.id)?.totalMinutes).toBe(240);
       expect(etapeHours.totalMinutes).toBe(240);
 
-      const topHours = await getProjectHours(ownerSession(owner.id), top.id);
+      const topHours = await getProjectHours(ownerSession(owner), top.id);
       expect(topHours.totalMinutes).toBe(240);
 
-      const blokHours = await getProjectHours(ownerSession(owner.id), blok.id);
+      const blokHours = await getProjectHours(ownerSession(owner), blok.id);
       expect(blokHours.totalMinutes).toBe(240);
     } finally {
       await db.delete(timeEntries).where(eq(timeEntries.id, entry.id));
@@ -440,14 +456,14 @@ describe("saveMyDayEntries → owner-facing reads", () => {
     cleanupUsers.push(carpenter.id);
     const project = await createTestProject();
     cleanupProjects.push(project.id);
-    await db.insert(projectAssignments).values({ projectId: project.id, userId: carpenter.id });
+    await db.insert(projectAssignments).values({ projectId: project.id, userId: carpenter.id, organizationId: project.organizationId });
     const today = copenhagenDateString(new Date());
-    const workCase = await createExtraWorkCase(ownerSession(owner.id), { projectId: project.id, title: "Flyt døråbning" });
+    const workCase = await createExtraWorkCase(ownerSession(owner), { projectId: project.id, title: "Flyt døråbning" });
 
     try {
-      await saveMyDayEntries(carpenterSessionFor(carpenter.id), today, [{ extraWorkCaseId: workCase.id, hours: 2.5 }]);
+      await saveMyDayEntries(carpenterSessionFor(carpenter), today, [{ extraWorkCaseId: workCase.id, hours: 2.5 }]);
 
-      const caseHours = await getExtraWorkCaseHours(ownerSession(owner.id), workCase.id);
+      const caseHours = await getExtraWorkCaseHours(ownerSession(owner), workCase.id);
       const carpenterHours = caseHours.entries.find((h) => h.userId === carpenter.id);
       expect(carpenterHours?.userName).toBe("Peter Hansen");
       expect(carpenterHours?.totalMinutes).toBe(150);
@@ -458,7 +474,7 @@ describe("saveMyDayEntries → owner-facing reads", () => {
       // extra-work included - it's still work done on that project, just a
       // different task within it. getExtraWorkCaseHours above is the
       // narrower, case-specific breakdown of that same time.
-      const projectHours = await getProjectHours(ownerSession(owner.id), project.id);
+      const projectHours = await getProjectHours(ownerSession(owner), project.id);
       expect(projectHours.entries.find((h) => h.userId === carpenter.id)?.totalMinutes).toBe(150);
     } finally {
       await db.delete(timeEntries).where(eq(timeEntries.userId, carpenter.id));
@@ -476,17 +492,17 @@ describe("saveMyDayEntries → owner-facing reads", () => {
     const project = await createTestProject();
     cleanupProjects.push(project.id);
     await db.insert(projectAssignments).values([
-      { projectId: project.id, userId: carpenterA.id },
-      { projectId: project.id, userId: carpenterB.id },
+      { projectId: project.id, userId: carpenterA.id, organizationId: project.organizationId },
+      { projectId: project.id, userId: carpenterB.id, organizationId: project.organizationId },
     ]);
     const today = copenhagenDateString(new Date());
-    const workCase = await createExtraWorkCase(ownerSession(owner.id), { projectId: project.id, title: "Flyt døråbning" });
+    const workCase = await createExtraWorkCase(ownerSession(owner), { projectId: project.id, title: "Flyt døråbning" });
 
     try {
-      await saveMyDayEntries(carpenterSessionFor(carpenterA.id), today, [{ projectId: project.id, hours: 4 }]);
-      await saveMyDayEntries(carpenterSessionFor(carpenterB.id), today, [{ extraWorkCaseId: workCase.id, hours: 2 }]);
+      await saveMyDayEntries(carpenterSessionFor(carpenterA), today, [{ projectId: project.id, hours: 4 }]);
+      await saveMyDayEntries(carpenterSessionFor(carpenterB), today, [{ extraWorkCaseId: workCase.id, hours: 2 }]);
 
-      const hours = await getProjectHours(ownerSession(owner.id), project.id);
+      const hours = await getProjectHours(ownerSession(owner), project.id);
       expect(hours.categories).toHaveLength(2);
 
       const normal = hours.categories.find((c) => c.key === "normal");
@@ -518,6 +534,7 @@ describe("saveMyDayEntries → owner-facing reads", () => {
     const [entry] = await db
       .insert(timeEntries)
       .values({
+        organizationId: project.organizationId,
         userId: carpenter.id,
         projectId: project.id,
         type: "work",
@@ -527,7 +544,7 @@ describe("saveMyDayEntries → owner-facing reads", () => {
       .returning();
 
     try {
-      const hours = await getProjectHours(ownerSession(owner.id), project.id, weekStart);
+      const hours = await getProjectHours(ownerSession(owner), project.id, weekStart);
       expect(hours.totalMinutes).toBe(30);
     } finally {
       await db.delete(timeEntries).where(eq(timeEntries.id, entry.id));
@@ -565,15 +582,15 @@ describe("getTodayTeamStatus", () => {
       const endedAt = new Date();
       const [entry] = await db
         .insert(timeEntries)
-        .values({ userId: carpenter.id, projectId: project.id, type: "work", startedAt, endedAt })
+        .values({ organizationId: project.organizationId, userId: carpenter.id, projectId: project.id, type: "work", startedAt, endedAt })
         .returning();
 
-      const teamStatus = await getTodayTeamStatus(ownerSession(owner.id));
+      const teamStatus = await getTodayTeamStatus(ownerSession(owner));
       const row = teamStatus.find((s) => s.user.id === carpenter.id);
       expect(row?.status).toBe("logged");
       expect(row?.currentProjectName).toBe(project.name);
 
-      const hours = await getProjectHours(ownerSession(owner.id), project.id);
+      const hours = await getProjectHours(ownerSession(owner), project.id);
       const carpenterHours = hours.entries.find((h) => h.userId === carpenter.id);
       expect(carpenterHours?.totalMinutes).toBeGreaterThanOrEqual(239);
     } finally {
@@ -587,7 +604,7 @@ describe("getTodayTeamStatus", () => {
     const carpenter = await createTestUser({ role: "carpenter" });
     cleanupUsers.push(carpenter.id);
 
-    const teamStatus = await getTodayTeamStatus(ownerSession(owner.id));
+    const teamStatus = await getTodayTeamStatus(ownerSession(owner));
     const row = teamStatus.find((s) => s.user.id === carpenter.id);
     expect(row?.status).toBe("not_started");
     expect(row?.currentProjectName).toBeNull();
@@ -600,12 +617,13 @@ describe("getTodayTeamStatus", () => {
     cleanupUsers.push(carpenter.id);
     const project = await createTestProject();
     cleanupProjects.push(project.id);
-    const workCase = await createExtraWorkCase(ownerSession(owner.id), { projectId: project.id, title: "Opretning af tagflade" });
+    const workCase = await createExtraWorkCase(ownerSession(owner), { projectId: project.id, title: "Opretning af tagflade" });
 
     try {
       const startedAt = new Date();
       startedAt.setHours(startedAt.getHours() - 2);
       await db.insert(timeEntries).values({
+        organizationId: project.organizationId,
         userId: carpenter.id,
         projectId: project.id,
         extraWorkCaseId: workCase.id,
@@ -615,7 +633,7 @@ describe("getTodayTeamStatus", () => {
         bonusEligible: false,
       });
 
-      const teamStatus = await getTodayTeamStatus(ownerSession(owner.id));
+      const teamStatus = await getTodayTeamStatus(ownerSession(owner));
       const row = teamStatus.find((s) => s.user.id === carpenter.id);
       expect(row?.isExtraWork).toBe(true);
       expect(row?.currentProjectName).toBe("Opretning af tagflade");
@@ -655,9 +673,15 @@ describe("getTodayTotalMinutes", () => {
 
       const startedAt = new Date();
       startedAt.setHours(startedAt.getHours() - 2);
-      await db.insert(timeEntries).values({ userId: carpenter.id, projectId: project.id, type: "work", startedAt });
+      await db.insert(timeEntries).values({
+        organizationId: project.organizationId,
+        userId: carpenter.id,
+        projectId: project.id,
+        type: "work",
+        startedAt,
+      });
 
-      const total = await getTodayTotalMinutes(ownerSession(owner.id));
+      const total = await getTodayTotalMinutes(ownerSession(owner));
       expect(total).toBeGreaterThanOrEqual(119);
     } finally {
       vi.useRealTimers();
@@ -689,7 +713,7 @@ describe("getMissingRegistrations", () => {
     const project = await createTestProject();
     cleanupProjects.push(project.id);
 
-    const session = ownerSession(owner.id);
+    const session = ownerSession(owner);
     // "yesterday" relative to the Copenhagen calendar day, not raw UTC -
     // toISOString() alone drifts a day near Copenhagen midnight (UTC+1/+2),
     // which getMissingRegistrations (correctly Copenhagen-aware) wouldn't match.
@@ -734,6 +758,7 @@ describe("getWeekActualTimeEntries", () => {
     const [inWeek] = await db
       .insert(timeEntries)
       .values({
+        organizationId: project.organizationId,
         userId: carpenter.id,
         projectId: project.id,
         type: "work",
@@ -745,6 +770,7 @@ describe("getWeekActualTimeEntries", () => {
     const [outOfWeek] = await db
       .insert(timeEntries)
       .values({
+        organizationId: project.organizationId,
         userId: carpenter.id,
         projectId: project.id,
         type: "work",
@@ -754,7 +780,7 @@ describe("getWeekActualTimeEntries", () => {
       .returning();
     cleanupEntryIds.push(outOfWeek.id);
 
-    const result = await getWeekActualTimeEntries(ownerSession(owner.id), "2026-09-07");
+    const result = await getWeekActualTimeEntries(ownerSession(owner), "2026-09-07");
     expect(result.some((r) => r.id === inWeek.id)).toBe(true);
     expect(result.some((r) => r.id === outOfWeek.id)).toBe(false);
     const row = result.find((r) => r.id === inWeek.id)!;
@@ -764,7 +790,7 @@ describe("getWeekActualTimeEntries", () => {
   it("rejects a carpenter session", async () => {
     const carpenter = await createTestUser({ role: "carpenter" });
     cleanupUsers.push(carpenter.id);
-    await expect(getWeekActualTimeEntries(carpenterSessionFor(carpenter.id), "2026-09-07")).rejects.toThrow("Not authorized");
+    await expect(getWeekActualTimeEntries(carpenterSessionFor(carpenter), "2026-09-07")).rejects.toThrow("Not authorized");
   });
 });
 
@@ -786,7 +812,7 @@ describe("listWeekTimeEntriesForReview / createTimeEntry / updateTimeEntry / app
     cleanupUsers.push(carpenter.id);
     const project = await createTestProject();
     cleanupProjects.push(project.id);
-    const session = ownerSession(owner.id);
+    const session = ownerSession(owner);
 
     const created = await createTimeEntry(session, {
       userId: carpenter.id,
@@ -833,7 +859,7 @@ describe("listWeekTimeEntriesForReview / createTimeEntry / updateTimeEntry / app
     cleanupUsers.push(carpenter.id);
     const project = await createTestProject();
     cleanupProjects.push(project.id);
-    const session = ownerSession(owner.id);
+    const session = ownerSession(owner);
 
     const created = await createTimeEntry(session, {
       userId: carpenter.id,
@@ -860,7 +886,7 @@ describe("listWeekTimeEntriesForReview / createTimeEntry / updateTimeEntry / app
     cleanupProjects.push(caseProject.id);
     const otherProject = await createTestProject({ name: "Other Project" });
     cleanupProjects.push(otherProject.id);
-    const session = ownerSession(owner.id);
+    const session = ownerSession(owner);
 
     const workCase = await createExtraWorkCase(session, { projectId: caseProject.id, title: "Ekstra" });
     try {
@@ -897,7 +923,7 @@ describe("listWeekTimeEntriesForReview / createTimeEntry / updateTimeEntry / app
     cleanupUsers.push(carpenter.id);
     const project = await createTestProject();
     cleanupProjects.push(project.id);
-    const session = carpenterSessionFor(carpenter.id);
+    const session = carpenterSessionFor(carpenter);
 
     await expect(listWeekTimeEntriesForReview(session, "2026-09-07")).rejects.toThrow("Not authorized");
     await expect(
@@ -917,7 +943,7 @@ describe("listWeekTimeEntriesForReview / createTimeEntry / updateTimeEntry / app
     cleanupUsers.push(carpenter.id);
     const project = await createTestProject();
     cleanupProjects.push(project.id);
-    const session = ownerSession(owner.id);
+    const session = ownerSession(owner);
 
     await expect(
       createTimeEntry(session, { userId: carpenter.id, projectId: project.id, date: "2026-09-07", startTime: "15:00", endTime: "07:00" })
@@ -934,7 +960,7 @@ describe("listWeekTimeEntriesForReview / createTimeEntry / updateTimeEntry / app
     cleanupUsers.push(carpenter.id);
     const project = await createTestProject();
     cleanupProjects.push(project.id);
-    const session = ownerSession(owner.id);
+    const session = ownerSession(owner);
 
     const created = await createTimeEntry(session, {
       userId: carpenter.id,
@@ -962,7 +988,7 @@ describe("listWeekTimeEntriesForReview / createTimeEntry / updateTimeEntry / app
     cleanupUsers.push(carpenter.id);
     const project = await createTestProject();
     cleanupProjects.push(project.id);
-    const session = ownerSession(owner.id);
+    const session = ownerSession(owner);
 
     const created = await createTimeEntry(session, {
       userId: carpenter.id,
@@ -992,6 +1018,148 @@ describe("listWeekTimeEntriesForReview / createTimeEntry / updateTimeEntry / app
   });
 });
 
-function carpenterSessionFor(id: number): AppSession {
-  return { user: { id, role: "carpenter" } };
+describe("organization isolation", () => {
+  const cleanupUsers: number[] = [];
+  const cleanupProjects: number[] = [];
+  const cleanupOrgs: number[] = [];
+  const cleanupEntryIds: number[] = [];
+
+  afterEach(async () => {
+    for (const id of cleanupEntryIds.splice(0)) await db.delete(timeEntries).where(eq(timeEntries.id, id));
+    const projectIds = cleanupProjects.splice(0);
+    const userIds = cleanupUsers.splice(0);
+    const orgIds = cleanupOrgs.splice(0);
+    await Promise.all(projectIds.map(deleteAllAssignmentsForProject));
+    await Promise.all(projectIds.map(deleteTestProject));
+    await Promise.all(userIds.map(deleteTestUser));
+    // Orgs last: users/projects above still reference their organization_id
+    // row until their own deletes above have committed.
+    await Promise.all(orgIds.map((id) => db.delete(organizations).where(eq(organizations.id, id))));
+  });
+
+  async function createOrgBFixtures() {
+    const [orgB] = await db.insert(organizations).values({ name: "Org B (time-entries.test)" }).returning();
+    cleanupOrgs.push(orgB.id);
+    const ownerB = await createTestUser({ role: "owner", organizationId: orgB.id });
+    cleanupUsers.push(ownerB.id);
+    const carpenterB = await createTestUser({ role: "carpenter", name: "Org B Carpenter", organizationId: orgB.id });
+    cleanupUsers.push(carpenterB.id);
+    const projectB = await createTestProject({ organizationId: orgB.id, name: "Org B Project" });
+    cleanupProjects.push(projectB.id);
+    await db.insert(projectAssignments).values({ projectId: projectB.id, userId: carpenterB.id, organizationId: orgB.id });
+    const today = copenhagenDateString(new Date());
+    const startedAt = copenhagenDateTimeToUTC(today, "07:00");
+    const endedAt = copenhagenDateTimeToUTC(today, "15:00");
+    const [entryB] = await db
+      .insert(timeEntries)
+      .values({ organizationId: orgB.id, userId: carpenterB.id, projectId: projectB.id, type: "work", startedAt, endedAt })
+      .returning();
+    cleanupEntryIds.push(entryB.id);
+    return { orgB, ownerB, carpenterB, projectB, entryB };
+  }
+
+  it("owner-wide reads never surface another organization's carpenters, projects or time entries", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const session = ownerSession(owner);
+    const weekStart = getMondayOf(new Date());
+    const minutesBefore = await getTodayTotalMinutes(session);
+
+    const { carpenterB, projectB, entryB } = await createOrgBFixtures();
+
+    const teamStatus = await getTodayTeamStatus(session);
+    expect(teamStatus.some((s) => s.user.id === carpenterB.id)).toBe(false);
+
+    const minutesAfter = await getTodayTotalMinutes(session);
+    // Org B's fixture entry is a full 8-hour (480 min) workday - if it leaked
+    // into org A's total, the delta would be huge. A tiny delta here is just
+    // wall-clock time passing between the two reads (an open-ended entry
+    // elsewhere in org A's own data counts as ongoing), not a leak.
+    expect(minutesAfter - minutesBefore).toBeLessThan(1);
+
+    const reviewRows = await listWeekTimeEntriesForReview(session, weekStart);
+    expect(reviewRows.some((r) => r.id === entryB.id)).toBe(false);
+
+    const actualEntries = await getWeekActualTimeEntries(session, weekStart);
+    expect(actualEntries.some((r) => r.id === entryB.id)).toBe(false);
+
+    await expect(getProjectHours(session, projectB.id)).rejects.toThrow();
+  });
+
+  it("getRecentTimeEntryActivity never surfaces another organization's activity trail", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const { ownerB, carpenterB, projectB } = await createOrgBFixtures();
+
+    const createdInB = await createTimeEntry(ownerSession(ownerB), {
+      userId: carpenterB.id,
+      projectId: projectB.id,
+      date: "2026-09-07",
+      startTime: "07:00",
+      endTime: "15:00",
+    });
+    cleanupEntryIds.push(createdInB.id);
+
+    const activity = await getRecentTimeEntryActivity(ownerSession(owner), 50);
+    expect(activity.some((a) => a.targetName === carpenterB.name)).toBe(false);
+  });
+
+  it("saveMyDayEntries rejects a cross-organization project even if a (misconfigured) assignment row already links the carpenter to it", async () => {
+    const carpenter = await createTestUser({ role: "carpenter" });
+    cleanupUsers.push(carpenter.id);
+    const { projectB } = await createOrgBFixtures();
+    // Simulate a wrongly cross-org assignment row - defense in depth: even if
+    // one somehow exists, the organizationId filter below must still reject it.
+    await db.insert(projectAssignments).values({ projectId: projectB.id, userId: carpenter.id, organizationId: projectB.organizationId });
+
+    await expect(
+      saveMyDayEntries(carpenterSessionFor(carpenter), copenhagenDateString(new Date()), [{ projectId: projectB.id, hours: 2 }])
+    ).rejects.toThrow("Not authorized");
+  });
+
+  it("createTimeEntry rejects a userId or a projectId from another organization", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const carpenter = await createTestUser({ role: "carpenter" });
+    cleanupUsers.push(carpenter.id);
+    const project = await createTestProject();
+    cleanupProjects.push(project.id);
+    const { carpenterB, projectB } = await createOrgBFixtures();
+    const session = ownerSession(owner);
+
+    await expect(
+      createTimeEntry(session, { userId: carpenterB.id, projectId: project.id, date: "2026-09-07", startTime: "07:00", endTime: "15:00" })
+    ).rejects.toThrow("Not authorized");
+    await expect(
+      createTimeEntry(session, { userId: carpenter.id, projectId: projectB.id, date: "2026-09-07", startTime: "07:00", endTime: "15:00" })
+    ).rejects.toThrow("Not authorized");
+  });
+
+  it("updateTimeEntry, deleteTimeEntry and approveTimeEntries never act on another organization's time entry", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const { ownerB, carpenterB, projectB } = await createOrgBFixtures();
+    const entryB = await createTimeEntry(ownerSession(ownerB), {
+      userId: carpenterB.id,
+      projectId: projectB.id,
+      date: "2026-09-07",
+      startTime: "07:00",
+      endTime: "15:00",
+    });
+    cleanupEntryIds.push(entryB.id);
+    const session = ownerSession(owner);
+
+    await expect(updateTimeEntry(session, entryB.id, { date: "2026-09-07", startTime: "08:00", endTime: "16:00" })).rejects.toThrow(
+      "Time entry not found"
+    );
+    await expect(deleteTimeEntry(session, entryB.id)).rejects.toThrow("Time entry not found");
+
+    await approveTimeEntries(session, [entryB.id]);
+    const [stillPending] = await db.select().from(timeEntries).where(eq(timeEntries.id, entryB.id));
+    expect(stillPending.approvalStatus).toBe("pending");
+  });
+});
+
+function carpenterSessionFor(user: { id: number; organizationId: number }): AppSession {
+  return { user: { id: user.id, role: "carpenter", organizationId: user.organizationId } };
 }
