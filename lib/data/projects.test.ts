@@ -21,6 +21,7 @@ import {
   projectNotes,
   extraWorkCases,
   extraWorkCaseTags,
+  organizations,
 } from "@/db/schema";
 import { db } from "@/db";
 import {
@@ -40,23 +41,30 @@ import {
   updateProject,
   updateProjectTarget,
   deleteProject,
+  listAllProjectNodesForComparison,
+  assignEmployeeToProject,
 } from "./projects";
 import { createExtraWorkCase } from "./extra-work";
 import type { AppSession } from "./session";
 
 const cleanupUsers: number[] = [];
 const cleanupProjects: number[] = [];
+const cleanupOrgs: number[] = [];
 
 afterEach(async () => {
   const projectIds = cleanupProjects.splice(0);
   const userIds = cleanupUsers.splice(0);
+  const orgIds = cleanupOrgs.splice(0);
   await Promise.all(projectIds.map(deleteAllAssignmentsForProject));
   await Promise.all(projectIds.map(deleteTestProject));
   await Promise.all(userIds.map(deleteTestUser));
+  // Orgs last: users/projects above still reference their organization_id
+  // row until their own deletes above have committed.
+  await Promise.all(orgIds.map((id) => db.delete(organizations).where(eq(organizations.id, id))));
 });
 
-function sessionFor(user: { id: number; role: "owner" | "carpenter" }): AppSession {
-  return { user: { id: user.id, role: user.role } };
+function sessionFor(user: { id: number; role: "owner" | "carpenter"; organizationId: number }): AppSession {
+  return { user: { id: user.id, role: user.role, organizationId: user.organizationId } };
 }
 
 describe("listProjects", () => {
@@ -183,7 +191,7 @@ describe("getProjectDetail", () => {
     const blok5 = await createProject(sessionFor(owner), { name: "Blok 5", parentProjectId: etape.id });
     // Matches how real scheduling assigns a carpenter: only to the specific
     // leaf (schedulable) project they're booked onto.
-    await db.insert(projectAssignments).values({ projectId: blok5.id, userId: carpenter.id });
+    await db.insert(projectAssignments).values({ projectId: blok5.id, userId: carpenter.id, organizationId: blok5.organizationId });
 
     try {
       await expect(getProjectDetail(sessionFor(carpenter), blok5.id)).resolves.toMatchObject({ name: "Blok 5" });
@@ -206,7 +214,7 @@ describe("getProjectDetail", () => {
     const etape = await createProject(sessionFor(owner), { name: "Etape 1", parentProjectId: top.id });
     const blok5 = await createProject(sessionFor(owner), { name: "Blok 5", parentProjectId: etape.id });
     const blok1 = await createProject(sessionFor(owner), { name: "Blok 1", parentProjectId: etape.id });
-    await db.insert(projectAssignments).values({ projectId: blok5.id, userId: carpenter.id });
+    await db.insert(projectAssignments).values({ projectId: blok5.id, userId: carpenter.id, organizationId: blok5.organizationId });
 
     try {
       await expect(getProjectDetail(sessionFor(carpenter), blok1.id)).rejects.toThrow("Not authorized");
@@ -260,6 +268,7 @@ describe("getProjectPhaseSummaries / getBlokHoursSummaries", () => {
     const [production] = await db
       .insert(timeEntries)
       .values({
+        organizationId: blok.organizationId,
         userId: carpenter.id,
         projectId: blok.id,
         type: "work",
@@ -271,6 +280,7 @@ describe("getProjectPhaseSummaries / getBlokHoursSummaries", () => {
     const [extra] = await db
       .insert(timeEntries)
       .values({
+        organizationId: blok.organizationId,
         userId: carpenter.id,
         projectId: blok.id,
         type: "work",
@@ -311,7 +321,7 @@ describe("listMyProjects", () => {
     const unassignedProject = await createTestProject({ name: "Not Mine" });
     cleanupProjects.push(unassignedProject.id);
 
-    await db.insert(projectAssignments).values({ projectId: assignedProject.id, userId: carpenter.id });
+    await db.insert(projectAssignments).values({ projectId: assignedProject.id, userId: carpenter.id, organizationId: assignedProject.organizationId });
 
     const result = await listMyProjects(sessionFor(carpenter));
     expect(result.some((p) => p.name === "Assigned To Me")).toBe(true);
@@ -330,14 +340,15 @@ describe("getProjectsOverview", () => {
     const overdue = await createTestProject({ name: "Overdue Project", status: "active", endDate: "2020-01-01" });
     cleanupProjects.push(overdue.id);
 
-    await db.insert(projectAssignments).values({ projectId: onTrack.id, userId: carpenter.id });
-    await db.insert(tasks).values({ projectId: onTrack.id, title: "Task 1", status: "completed" });
-    await db.insert(tasks).values({ projectId: onTrack.id, title: "Task 2", status: "not_started" });
+    await db.insert(projectAssignments).values({ projectId: onTrack.id, userId: carpenter.id, organizationId: onTrack.organizationId });
+    await db.insert(tasks).values({ projectId: onTrack.id, title: "Task 1", status: "completed", organizationId: onTrack.organizationId });
+    await db.insert(tasks).values({ projectId: onTrack.id, title: "Task 2", status: "not_started", organizationId: onTrack.organizationId });
 
     const weekStart = "2026-09-07";
     const [entry] = await db
       .insert(timeEntries)
       .values({
+        organizationId: onTrack.organizationId,
         userId: carpenter.id,
         projectId: onTrack.id,
         type: "work",
@@ -383,6 +394,7 @@ describe("getProjectsOverview", () => {
     const [entry] = await db
       .insert(timeEntries)
       .values({
+        organizationId: project.organizationId,
         userId: carpenter.id,
         projectId: project.id,
         type: "work",
@@ -414,6 +426,7 @@ describe("getProjectsOverview", () => {
     const [entry] = await db
       .insert(timeEntries)
       .values({
+        organizationId: blok.organizationId,
         userId: carpenter.id,
         projectId: blok.id,
         type: "work",
@@ -443,14 +456,19 @@ describe("getProjectActivity", () => {
     const project = await createTestProject();
     cleanupProjects.push(project.id);
 
-    await db.insert(projectPhotos).values({ projectId: project.id, userId: carpenter.id, blobUrl: "https://blob.test/a.jpg" });
+    await db
+      .insert(projectPhotos)
+      .values({ projectId: project.id, userId: carpenter.id, blobUrl: "https://blob.test/a.jpg", organizationId: project.organizationId });
     await db.insert(projectDocuments).values({
       projectId: project.id,
       uploadedBy: carpenter.id,
       blobUrl: "https://blob.test/a.pdf",
       filename: "tegning.pdf",
+      organizationId: project.organizationId,
     });
-    await db.insert(projectNotes).values({ projectId: project.id, userId: carpenter.id, body: "Husk stiger" });
+    await db
+      .insert(projectNotes)
+      .values({ projectId: project.id, userId: carpenter.id, body: "Husk stiger", organizationId: project.organizationId });
 
     try {
       const activity = await getProjectActivity(sessionFor(owner), project.id);
@@ -489,7 +507,7 @@ describe("getProjectAssignees", () => {
     const project = await createTestProject();
     cleanupProjects.push(project.id);
 
-    await db.insert(projectAssignments).values({ projectId: project.id, userId: carpenter.id });
+    await db.insert(projectAssignments).values({ projectId: project.id, userId: carpenter.id, organizationId: project.organizationId });
 
     const assignees = await getProjectAssignees(sessionFor(owner), project.id);
     expect(assignees.some((a) => a.id === carpenter.id)).toBe(true);
@@ -580,7 +598,7 @@ describe("updateProjectTarget", () => {
     cleanupUsers.push(carpenter.id);
     const project = await createTestProject();
     cleanupProjects.push(project.id);
-    await db.insert(projectAssignments).values({ projectId: project.id, userId: carpenter.id });
+    await db.insert(projectAssignments).values({ projectId: project.id, userId: carpenter.id, organizationId: project.organizationId });
 
     await updateProjectTarget(sessionFor(owner), project.id, 12000);
 
@@ -636,6 +654,7 @@ describe("getProjectTimeTargetSplit", () => {
     const [entry] = await db
       .insert(timeEntries)
       .values({
+        organizationId: blok.organizationId,
         userId: carpenter.id,
         projectId: blok.id,
         type: "work",
@@ -683,6 +702,7 @@ describe("getProjectTimeTargetSplit", () => {
     const [entry] = await db
       .insert(timeEntries)
       .values({
+        organizationId: project.organizationId,
         userId: carpenter.id,
         projectId: project.id,
         type: "work",
@@ -709,7 +729,7 @@ describe("getProjectTimeTargetSplit", () => {
     const top = await createTestProject();
     cleanupProjects.push(top.id);
     const etape = await createProject(sessionFor(owner), { name: "Etape A", parentProjectId: top.id });
-    await db.insert(projectAssignments).values({ projectId: etape.id, userId: carpenter.id });
+    await db.insert(projectAssignments).values({ projectId: etape.id, userId: carpenter.id, organizationId: etape.organizationId });
     await updateProjectTarget(sessionFor(owner), etape.id, 8 * 60);
 
     try {
@@ -742,11 +762,14 @@ describe("deleteProject", () => {
     cleanupUsers.push(carpenter.id);
     const project = await createTestProject();
 
-    await db.insert(projectAssignments).values({ projectId: project.id, userId: carpenter.id });
-    const [task] = await db.insert(tasks).values({ projectId: project.id, title: "Test task" }).returning();
+    await db.insert(projectAssignments).values({ projectId: project.id, userId: carpenter.id, organizationId: project.organizationId });
+    const [task] = await db
+      .insert(tasks)
+      .values({ projectId: project.id, title: "Test task", organizationId: project.organizationId })
+      .returning();
     const [photo] = await db
       .insert(projectPhotos)
-      .values({ projectId: project.id, userId: carpenter.id, blobUrl: "https://example.com/x.png" })
+      .values({ projectId: project.id, userId: carpenter.id, blobUrl: "https://example.com/x.png", organizationId: project.organizationId })
       .returning();
 
     await deleteProject(sessionFor(owner), project.id);
@@ -800,5 +823,74 @@ describe("deleteProject", () => {
     } finally {
       await db.delete(extraWorkCases).where(eq(extraWorkCases.id, extraCase.id));
     }
+  });
+});
+
+describe("organization boundary", () => {
+  async function createOrgBFixtures() {
+    const [orgB] = await db.insert(organizations).values({ name: "Org B (projects.test)" }).returning();
+    cleanupOrgs.push(orgB.id);
+    const ownerB = await createTestUser({ role: "owner", organizationId: orgB.id });
+    cleanupUsers.push(ownerB.id);
+    const orgBProject = await createTestProject({ organizationId: orgB.id, name: "Org B Project" });
+    cleanupProjects.push(orgBProject.id);
+    return { orgB, ownerB, orgBProject };
+  }
+
+  it("never returns another organization's project to listProjects", async () => {
+    const ownerA = await createTestUser({ role: "owner" });
+    cleanupUsers.push(ownerA.id);
+    const { orgBProject } = await createOrgBFixtures();
+
+    const result = await listProjects(sessionFor(ownerA));
+    expect(result.find((p) => p.id === orgBProject.id)).toBeUndefined();
+  });
+
+  it("throws for getProjectDetail across organizations even for an owner", async () => {
+    const ownerA = await createTestUser({ role: "owner" });
+    cleanupUsers.push(ownerA.id);
+    const { orgBProject } = await createOrgBFixtures();
+
+    await expect(getProjectDetail(sessionFor(ownerA), orgBProject.id)).rejects.toThrow();
+  });
+
+  it("never returns another organization's node to listAllProjectNodesForComparison", async () => {
+    const ownerA = await createTestUser({ role: "owner" });
+    cleanupUsers.push(ownerA.id);
+    const { orgBProject } = await createOrgBFixtures();
+
+    const result = await listAllProjectNodesForComparison(sessionFor(ownerA));
+    expect(result.find((n) => n.id === orgBProject.id)).toBeUndefined();
+  });
+
+  it("refuses to delete another organization's project", async () => {
+    const ownerA = await createTestUser({ role: "owner" });
+    cleanupUsers.push(ownerA.id);
+    const { orgBProject } = await createOrgBFixtures();
+
+    await expect(deleteProject(sessionFor(ownerA), orgBProject.id)).rejects.toThrow("Project not found");
+    expect(await db.select().from(projects).where(eq(projects.id, orgBProject.id))).toHaveLength(1);
+  });
+
+  it("refuses to create a sub-project under another organization's project", async () => {
+    const ownerA = await createTestUser({ role: "owner" });
+    cleanupUsers.push(ownerA.id);
+    const { orgBProject } = await createOrgBFixtures();
+
+    await expect(
+      createProject(sessionFor(ownerA), { name: "Sneaky Etape", parentProjectId: orgBProject.id })
+    ).rejects.toThrow("Overordnet projekt findes ikke");
+  });
+
+  it("refuses to assign an employee to another organization's project", async () => {
+    const ownerA = await createTestUser({ role: "owner" });
+    cleanupUsers.push(ownerA.id);
+    const carpenterA = await createTestUser({ role: "carpenter" });
+    cleanupUsers.push(carpenterA.id);
+    const { orgBProject } = await createOrgBFixtures();
+
+    await expect(assignEmployeeToProject(sessionFor(ownerA), orgBProject.id, carpenterA.id)).rejects.toThrow(
+      "Project not found"
+    );
   });
 });

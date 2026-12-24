@@ -24,6 +24,23 @@ function requireOwner(session: AppSession) {
   }
 }
 
+/**
+ * Owner-only mutations that touch project_assignments (ensureProjectAssignment,
+ * assignEmployeeToProject) don't otherwise look up the projects row at all, so
+ * without this check they'd insert a project_assignments row stamped with the
+ * caller's own organizationId while pointing projectId at a different
+ * organization's project - a corrupted row, not just an unauthorized read.
+ * Same not-found error a nonexistent id already produces elsewhere in this file.
+ */
+async function requireProjectInOrganization(projectId: number, organizationId: number): Promise<void> {
+  const [project] = await db
+    .select({ id: projects.id })
+    .from(projects)
+    .where(and(eq(projects.id, projectId), eq(projects.organizationId, organizationId)))
+    .limit(1);
+  if (!project) throw new Error("Project not found");
+}
+
 /** Postgres foreign_key_violation (23503). The driver wraps the raw pg error under `.cause`, so check both levels. */
 function isForeignKeyViolation(err: unknown): boolean {
   if (!err || typeof err !== "object") return false;
@@ -34,7 +51,7 @@ function isForeignKeyViolation(err: unknown): boolean {
 
 export async function listProjects(session: AppSession) {
   requireOwner(session);
-  return db.select().from(projects);
+  return db.select().from(projects).where(eq(projects.organizationId, session.user.organizationId));
 }
 
 /**
@@ -45,14 +62,17 @@ export async function listProjects(session: AppSession) {
  */
 export async function listSchedulableProjects(session: AppSession) {
   requireOwner(session);
-  const all = await db.select().from(projects);
+  const all = await db.select().from(projects).where(eq(projects.organizationId, session.user.organizationId));
   const parentIds = new Set(all.filter((p) => p.parentProjectId != null).map((p) => p.parentProjectId!));
   return all.filter((p) => !parentIds.has(p.id));
 }
 
 export async function getProjectPhases(session: AppSession, projectId: number) {
   await getProjectDetail(session, projectId);
-  return db.select().from(projects).where(eq(projects.parentProjectId, projectId));
+  return db
+    .select()
+    .from(projects)
+    .where(and(eq(projects.parentProjectId, projectId), eq(projects.organizationId, session.user.organizationId)));
 }
 
 export type HoursSplit = { productionMinutes: number; extraMinutes: number; totalMinutes: number };
@@ -139,10 +159,18 @@ export async function getProjectOwnHoursSplit(session: AppSession, projectId: nu
  */
 export async function getProjectTimeTargetSplit(session: AppSession, projectId: number): Promise<HoursSplit & { targetMinutes: number | null }> {
   const project = await getProjectDetail(session, projectId);
-  const children = await db.select({ id: projects.id }).from(projects).where(eq(projects.parentProjectId, projectId));
+  const children = await db
+    .select({ id: projects.id })
+    .from(projects)
+    .where(and(eq(projects.parentProjectId, projectId), eq(projects.organizationId, session.user.organizationId)));
   const childIds = children.map((c) => c.id);
   const grandchildren =
-    childIds.length > 0 ? await db.select({ id: projects.id }).from(projects).where(inArray(projects.parentProjectId, childIds)) : [];
+    childIds.length > 0
+      ? await db
+          .select({ id: projects.id })
+          .from(projects)
+          .where(and(inArray(projects.parentProjectId, childIds), eq(projects.organizationId, session.user.organizationId)))
+      : [];
   const allIds = [projectId, ...childIds, ...grandchildren.map((g) => g.id)];
 
   const byProject = await getOwnHoursByProject(allIds);
@@ -166,11 +194,17 @@ export async function getProjectTimeTargetSplit(session: AppSession, projectId: 
 export async function getProjectPhaseSummaries(session: AppSession, projectId: number): Promise<PhaseHoursSummary[]> {
   await getProjectDetail(session, projectId);
 
-  const phases = await db.select().from(projects).where(eq(projects.parentProjectId, projectId));
+  const phases = await db
+    .select()
+    .from(projects)
+    .where(and(eq(projects.parentProjectId, projectId), eq(projects.organizationId, session.user.organizationId)));
   if (phases.length === 0) return [];
 
   const phaseIds = phases.map((p) => p.id);
-  const bloks = await db.select().from(projects).where(inArray(projects.parentProjectId, phaseIds));
+  const bloks = await db
+    .select()
+    .from(projects)
+    .where(and(inArray(projects.parentProjectId, phaseIds), eq(projects.organizationId, session.user.organizationId)));
   const hoursById = await getOwnHoursByProject([...phaseIds, ...bloks.map((b) => b.id)]);
 
   const blokIdsByPhase = new Map<number, number[]>();
@@ -196,7 +230,10 @@ export async function getProjectPhaseSummaries(session: AppSession, projectId: n
 /** Bloks directly under one Etape, with their own hours (a Blok has no children of its own). */
 export async function getBlokHoursSummaries(session: AppSession, etapeProjectId: number): Promise<PhaseHoursSummary[]> {
   await getProjectDetail(session, etapeProjectId);
-  const bloks = await db.select().from(projects).where(eq(projects.parentProjectId, etapeProjectId));
+  const bloks = await db
+    .select()
+    .from(projects)
+    .where(and(eq(projects.parentProjectId, etapeProjectId), eq(projects.organizationId, session.user.organizationId)));
   if (bloks.length === 0) return [];
   const hoursById = await getOwnHoursByProject(bloks.map((b) => b.id));
   return bloks.map((b) => ({
@@ -238,10 +275,21 @@ export async function getProjectHoursTree(session: AppSession, projectId: number
   const project = await getProjectDetail(session, projectId);
   const depth = await getProjectDepth(session, projectId);
 
-  const children = depth < 2 ? await db.select().from(projects).where(eq(projects.parentProjectId, projectId)) : [];
+  const children =
+    depth < 2
+      ? await db
+          .select()
+          .from(projects)
+          .where(and(eq(projects.parentProjectId, projectId), eq(projects.organizationId, session.user.organizationId)))
+      : [];
   const childIds = children.map((c) => c.id);
   const grandchildren =
-    depth === 0 && childIds.length > 0 ? await db.select().from(projects).where(inArray(projects.parentProjectId, childIds)) : [];
+    depth === 0 && childIds.length > 0
+      ? await db
+          .select()
+          .from(projects)
+          .where(and(inArray(projects.parentProjectId, childIds), eq(projects.organizationId, session.user.organizationId)))
+      : [];
 
   const allIds = [projectId, ...childIds, ...grandchildren.map((g) => g.id)];
   const hoursById = await getOwnHoursByProjectFiltered(allIds, filters);
@@ -331,8 +379,11 @@ export async function getProjectHoursDetail(session: AppSession, projectId: numb
 
 type BreadcrumbNode = { id: number; name: string; parentProjectId: number | null };
 
-async function getAllProjectBreadcrumbNodes(): Promise<Map<number, BreadcrumbNode>> {
-  const rows = await db.select({ id: projects.id, name: projects.name, parentProjectId: projects.parentProjectId }).from(projects);
+async function getAllProjectBreadcrumbNodes(organizationId: number): Promise<Map<number, BreadcrumbNode>> {
+  const rows = await db
+    .select({ id: projects.id, name: projects.name, parentProjectId: projects.parentProjectId })
+    .from(projects)
+    .where(eq(projects.organizationId, organizationId));
   return new Map(rows.map((r) => [r.id, r]));
 }
 
@@ -380,8 +431,11 @@ export async function getHistoricalHoursComparison(
   requireOwner(session);
   if (projectIds.length === 0) return [];
 
-  const byId = await getAllProjectBreadcrumbNodes();
-  const rows = await db.select().from(projects).where(inArray(projects.id, projectIds));
+  const byId = await getAllProjectBreadcrumbNodes(session.user.organizationId);
+  const rows = await db
+    .select()
+    .from(projects)
+    .where(and(inArray(projects.id, projectIds), eq(projects.organizationId, session.user.organizationId)));
   const hoursById = await getOwnHoursByProjectFiltered(projectIds, filters);
 
   return rows.map((row) => ({
@@ -398,7 +452,7 @@ export async function getHistoricalHoursComparison(
 /** Every project-tree node, breadcrumb-labeled, for the Compare page's node picker. */
 export async function listAllProjectNodesForComparison(session: AppSession): Promise<{ id: number; breadcrumb: string; depth: 0 | 1 | 2 }[]> {
   requireOwner(session);
-  const byId = await getAllProjectBreadcrumbNodes();
+  const byId = await getAllProjectBreadcrumbNodes(session.user.organizationId);
   return [...byId.values()].map((n) => ({ id: n.id, breadcrumb: breadcrumbFor(n.id, byId), depth: depthOfNode(n.id, byId) }));
 }
 
@@ -459,12 +513,13 @@ export async function getProjectsOverview(session: AppSession, weekStart: string
       })
       .from(projects)
       .leftJoin(tasks, eq(tasks.projectId, projects.id))
+      .where(eq(projects.organizationId, session.user.organizationId))
       .groupBy(projects.id, projects.name, projects.address, projects.status, projects.startDate, projects.endDate, projects.parentProjectId),
     db
       .select({ projectId: projectAssignments.projectId, id: users.id, name: users.name })
       .from(projectAssignments)
       .innerJoin(users, eq(projectAssignments.userId, users.id))
-      .where(isNull(projectAssignments.removedAt)),
+      .where(and(isNull(projectAssignments.removedAt), eq(projectAssignments.organizationId, session.user.organizationId))),
     db
       .select({
         projectId: timeEntries.projectId,
@@ -477,21 +532,25 @@ export async function getProjectsOverview(session: AppSession, weekStart: string
         and(
           eq(timeEntries.type, "work"),
           gte(timeEntries.startedAt, weekStartUTC),
-          lt(timeEntries.startedAt, weekEndUTC)
+          lt(timeEntries.startedAt, weekEndUTC),
+          eq(timeEntries.organizationId, session.user.organizationId)
         )
       )
       .groupBy(timeEntries.projectId),
     db
       .select({ projectId: projectPhotos.projectId, at: sql<string | null>`max(${projectPhotos.createdAt})`.mapWith((v) => v) })
       .from(projectPhotos)
+      .where(eq(projectPhotos.organizationId, session.user.organizationId))
       .groupBy(projectPhotos.projectId),
     db
       .select({ projectId: projectDocuments.projectId, at: sql<string | null>`max(${projectDocuments.createdAt})`.mapWith((v) => v) })
       .from(projectDocuments)
+      .where(eq(projectDocuments.organizationId, session.user.organizationId))
       .groupBy(projectDocuments.projectId),
     db
       .select({ projectId: projectNotes.projectId, at: sql<string | null>`max(${projectNotes.createdAt})`.mapWith((v) => v) })
       .from(projectNotes)
+      .where(eq(projectNotes.organizationId, session.user.organizationId))
       .groupBy(projectNotes.projectId),
   ]);
 
@@ -591,8 +650,11 @@ export async function getProjectsOverview(session: AppSession, weekStart: string
  * "fetch once, walk in memory" justification already used in
  * lib/data/extra-work.ts's getAllProjectNodes.
  */
-const getAllProjectTreeNodes = cache(async (): Promise<Map<number, { id: number; parentProjectId: number | null }>> => {
-  const rows = await db.select({ id: projects.id, parentProjectId: projects.parentProjectId }).from(projects);
+const getAllProjectTreeNodes = cache(async (organizationId: number): Promise<Map<number, { id: number; parentProjectId: number | null }>> => {
+  const rows = await db
+    .select({ id: projects.id, parentProjectId: projects.parentProjectId })
+    .from(projects)
+    .where(eq(projects.organizationId, organizationId));
   return new Map(rows.map((r) => [r.id, r]));
 });
 
@@ -604,7 +666,7 @@ export async function getProjectDepth(session: AppSession, projectId: number): P
   // for the parent via a second getProjectDetail call (itself an expensive,
   // multi-query tree-walk for a non-owner session) was pure waste for a
   // value as simple as "does the parent have a parent".
-  const byId = await getAllProjectTreeNodes();
+  const byId = await getAllProjectTreeNodes(session.user.organizationId);
   const parent = byId.get(project.parentProjectId);
   return parent?.parentProjectId == null ? 1 : 2;
 }
@@ -618,8 +680,8 @@ export async function getProjectDepth(session: AppSession, projectId: number): P
  * hops each way - the tree itself is capped at Project -> Etape -> Blok, so
  * this never needs open-ended recursion.
  */
-async function projectAndRelatedIds(projectId: number): Promise<number[]> {
-  const byId = await getAllProjectTreeNodes();
+async function projectAndRelatedIds(projectId: number, organizationId: number): Promise<number[]> {
+  const byId = await getAllProjectTreeNodes(organizationId);
   const project = byId.get(projectId);
   if (!project) return [projectId];
 
@@ -663,24 +725,34 @@ async function projectAndRelatedIds(projectId: number): Promise<number[]> {
  * object itself: requireSession() returns a new object on every call, so a
  * cache keyed on session identity would never hit.
  */
-const getProjectDetailForUser = cache(async (userId: number, role: "owner" | "carpenter", projectId: number) => {
+const getProjectDetailForUser = cache(async (userId: number, role: "owner" | "carpenter", organizationId: number, projectId: number) => {
   if (role !== "owner") {
-    const candidateIds = await projectAndRelatedIds(projectId);
+    const candidateIds = await projectAndRelatedIds(projectId, organizationId);
     const [assignment] = await db
       .select()
       .from(projectAssignments)
-      .where(and(inArray(projectAssignments.projectId, candidateIds), eq(projectAssignments.userId, userId)))
+      .where(
+        and(
+          inArray(projectAssignments.projectId, candidateIds),
+          eq(projectAssignments.userId, userId),
+          eq(projectAssignments.organizationId, organizationId)
+        )
+      )
       .limit(1);
     if (!assignment) throw new Error("Not authorized");
   }
 
-  const [project] = await db.select().from(projects).where(eq(projects.id, projectId)).limit(1);
+  const [project] = await db
+    .select()
+    .from(projects)
+    .where(and(eq(projects.id, projectId), eq(projects.organizationId, organizationId)))
+    .limit(1);
   if (!project) throw new Error("Project not found");
   return project;
 });
 
 export async function getProjectDetail(session: AppSession, projectId: number) {
-  return getProjectDetailForUser(session.user.id, session.user.role, projectId);
+  return getProjectDetailForUser(session.user.id, session.user.role, session.user.organizationId, projectId);
 }
 
 export async function createProject(
@@ -704,7 +776,7 @@ export async function createProject(
     const [parent] = await db
       .select({ address: projects.address, parentProjectId: projects.parentProjectId })
       .from(projects)
-      .where(eq(projects.id, data.parentProjectId))
+      .where(and(eq(projects.id, data.parentProjectId), eq(projects.organizationId, session.user.organizationId)))
       .limit(1);
     if (!parent) throw new Error("Overordnet projekt findes ikke");
 
@@ -719,7 +791,7 @@ export async function createProject(
       const [grandparent] = await db
         .select({ parentProjectId: projects.parentProjectId })
         .from(projects)
-        .where(eq(projects.id, parent.parentProjectId))
+        .where(and(eq(projects.id, parent.parentProjectId), eq(projects.organizationId, session.user.organizationId)))
         .limit(1);
       if (grandparent?.parentProjectId != null) {
         throw new Error("Kan ikke oprette endnu et niveau under en blok");
@@ -736,6 +808,7 @@ export async function createProject(
   const [project] = await db
     .insert(projects)
     .values({
+      organizationId: session.user.organizationId,
       name: data.name,
       address,
       description: data.description,
@@ -750,12 +823,16 @@ export async function createProject(
   // fresh "all active" computation), so creating a sub-level never silently
   // re-widens a team the owner had deliberately narrowed on the parent.
   const defaultAssigneeIds =
-    data.parentProjectId == null ? await listActiveCarpenterIds() : await getActiveAssigneeIds(data.parentProjectId);
+    data.parentProjectId == null
+      ? await listActiveCarpenterIds(session.user.organizationId)
+      : await getActiveAssigneeIds(data.parentProjectId, session.user.organizationId);
   if (defaultAssigneeIds.length > 0) {
     try {
       // One fast round trip in the common case, to keep the window between
       // the read above and this write as short as possible.
-      await db.insert(projectAssignments).values(defaultAssigneeIds.map((userId) => ({ projectId: project.id, userId })));
+      await db
+        .insert(projectAssignments)
+        .values(defaultAssigneeIds.map((userId) => ({ projectId: project.id, userId, organizationId: session.user.organizationId })));
     } catch (err) {
       if (!isForeignKeyViolation(err)) throw err;
       // A listed id raced with that user being deleted between the read
@@ -766,7 +843,7 @@ export async function createProject(
       // down with it.
       for (const userId of defaultAssigneeIds) {
         try {
-          await db.insert(projectAssignments).values({ projectId: project.id, userId });
+          await db.insert(projectAssignments).values({ projectId: project.id, userId, organizationId: session.user.organizationId });
         } catch (err2) {
           if (!isForeignKeyViolation(err2)) throw err2;
         }
@@ -795,7 +872,13 @@ export async function listMyProjects(session: AppSession) {
     })
     .from(projectAssignments)
     .innerJoin(projects, eq(projectAssignments.projectId, projects.id))
-    .where(and(eq(projectAssignments.userId, session.user.id), isNull(projectAssignments.removedAt)));
+    .where(
+      and(
+        eq(projectAssignments.userId, session.user.id),
+        isNull(projectAssignments.removedAt),
+        eq(projects.organizationId, session.user.organizationId)
+      )
+    );
 
   if (assigned.length === 0) return assigned;
 
@@ -808,7 +891,8 @@ export async function listMyProjects(session: AppSession) {
         inArray(
           projects.parentProjectId,
           assigned.map((p) => p.id)
-        )
+        ),
+        eq(projects.organizationId, session.user.organizationId)
       )
     );
   const parentsWithChildren = new Set(parentIds.map((p) => p.parentProjectId));
@@ -823,7 +907,13 @@ export async function getProjectAssignees(session: AppSession, projectId: number
     .select({ id: users.id, name: users.name })
     .from(projectAssignments)
     .innerJoin(users, eq(projectAssignments.userId, users.id))
-    .where(and(eq(projectAssignments.projectId, projectId), isNull(projectAssignments.removedAt)));
+    .where(
+      and(
+        eq(projectAssignments.projectId, projectId),
+        isNull(projectAssignments.removedAt),
+        eq(projectAssignments.organizationId, session.user.organizationId)
+      )
+    );
 }
 
 /**
@@ -838,18 +928,20 @@ export async function getProjectAssignees(session: AppSession, projectId: number
  */
 export async function ensureProjectAssignment(session: AppSession, projectId: number, userId: number) {
   requireOwner(session);
+  await requireProjectInOrganization(projectId, session.user.organizationId);
   const [existing] = await db
     .select({ id: projectAssignments.id })
     .from(projectAssignments)
     .where(and(eq(projectAssignments.projectId, projectId), eq(projectAssignments.userId, userId)))
     .limit(1);
   if (existing) return;
-  await db.insert(projectAssignments).values({ projectId, userId });
+  await db.insert(projectAssignments).values({ projectId, userId, organizationId: session.user.organizationId });
 }
 
 /** Owner-only, explicit: inserts if no row exists, or clears removedAt if one does. The only path that resurrects a soft-removed assignment. */
 export async function assignEmployeeToProject(session: AppSession, projectId: number, userId: number): Promise<void> {
   requireOwner(session);
+  await requireProjectInOrganization(projectId, session.user.organizationId);
   const [existing] = await db
     .select({ id: projectAssignments.id })
     .from(projectAssignments)
@@ -859,7 +951,7 @@ export async function assignEmployeeToProject(session: AppSession, projectId: nu
     await db.update(projectAssignments).set({ removedAt: null }).where(eq(projectAssignments.id, existing.id));
     return;
   }
-  await db.insert(projectAssignments).values({ projectId, userId });
+  await db.insert(projectAssignments).values({ projectId, userId, organizationId: session.user.organizationId });
 }
 
 /** Owner-only: soft-removes the assignment going forward. Never deletes the row - past access to this project's history and any already-logged time entries are untouched. */
@@ -869,7 +961,12 @@ export async function removeProjectAssignment(session: AppSession, projectId: nu
     .update(projectAssignments)
     .set({ removedAt: new Date() })
     .where(
-      and(eq(projectAssignments.projectId, projectId), eq(projectAssignments.userId, userId), isNull(projectAssignments.removedAt))
+      and(
+        eq(projectAssignments.projectId, projectId),
+        eq(projectAssignments.userId, userId),
+        eq(projectAssignments.organizationId, session.user.organizationId),
+        isNull(projectAssignments.removedAt)
+      )
     );
 }
 
@@ -892,7 +989,7 @@ export async function listRemovedAssignments(session: AppSession): Promise<{ pro
   return db
     .select({ projectId: projectAssignments.projectId, userId: projectAssignments.userId })
     .from(projectAssignments)
-    .where(isNotNull(projectAssignments.removedAt));
+    .where(and(isNotNull(projectAssignments.removedAt), eq(projectAssignments.organizationId, session.user.organizationId)));
 }
 
 export type ProjectAssigneeRow = { id: number; name: string; avatarUrl: string | null; removedAt: Date | null };
@@ -904,24 +1001,31 @@ export async function listProjectAssigneesForManagement(session: AppSession, pro
     .select({ id: users.id, name: users.name, avatarUrl: users.avatarUrl, removedAt: projectAssignments.removedAt })
     .from(projectAssignments)
     .innerJoin(users, eq(projectAssignments.userId, users.id))
-    .where(eq(projectAssignments.projectId, projectId));
+    .where(and(eq(projectAssignments.projectId, projectId), eq(projectAssignments.organizationId, session.user.organizationId)));
 }
 
-async function listActiveCarpenterIds(): Promise<number[]> {
+async function listActiveCarpenterIds(organizationId: number): Promise<number[]> {
   const rows = await db
     .select({ id: users.id })
     .from(users)
-    .where(and(eq(users.role, "carpenter"), isNull(users.archivedAt)));
+    .where(and(eq(users.role, "carpenter"), isNull(users.archivedAt), eq(users.organizationId, organizationId)));
   return rows.map((r) => r.id);
 }
 
 /** Non-archived, currently-assigned carpenters on parentProjectId - what a new Etape/Blok inherits, so it never silently re-widens a team the owner deliberately narrowed. */
-async function getActiveAssigneeIds(parentProjectId: number): Promise<number[]> {
+async function getActiveAssigneeIds(parentProjectId: number, organizationId: number): Promise<number[]> {
   const rows = await db
     .select({ userId: projectAssignments.userId })
     .from(projectAssignments)
     .innerJoin(users, eq(projectAssignments.userId, users.id))
-    .where(and(eq(projectAssignments.projectId, parentProjectId), isNull(projectAssignments.removedAt), isNull(users.archivedAt)));
+    .where(
+      and(
+        eq(projectAssignments.projectId, parentProjectId),
+        isNull(projectAssignments.removedAt),
+        isNull(users.archivedAt),
+        eq(projectAssignments.organizationId, organizationId)
+      )
+    );
   return rows.map((r) => r.userId);
 }
 
@@ -981,14 +1085,22 @@ export async function updateProjectStatus(
   status: "planned" | "active" | "completed"
 ) {
   requireOwner(session);
-  const [updated] = await db.update(projects).set({ status }).where(eq(projects.id, projectId)).returning();
+  const [updated] = await db
+    .update(projects)
+    .set({ status })
+    .where(and(eq(projects.id, projectId), eq(projects.organizationId, session.user.organizationId)))
+    .returning();
   if (!updated) throw new Error("Project not found");
   return updated;
 }
 
 export async function updateProjectTarget(session: AppSession, projectId: number, targetMinutes: number | null) {
   requireOwner(session);
-  const [updated] = await db.update(projects).set({ targetMinutes }).where(eq(projects.id, projectId)).returning();
+  const [updated] = await db
+    .update(projects)
+    .set({ targetMinutes })
+    .where(and(eq(projects.id, projectId), eq(projects.organizationId, session.user.organizationId)))
+    .returning();
   if (!updated) throw new Error("Project not found");
   return updated;
 }
@@ -1017,7 +1129,7 @@ export async function updateProject(
       startDate: data.startDate,
       endDate: data.endDate,
     })
-    .where(eq(projects.id, projectId))
+    .where(and(eq(projects.id, projectId), eq(projects.organizationId, session.user.organizationId)))
     .returning();
   if (!updated) throw new Error("Project not found");
   return updated;
@@ -1033,10 +1145,16 @@ export async function updateProject(
 export async function deleteProject(session: AppSession, projectId: number) {
   requireOwner(session);
 
+  // Checked before any delete below runs (not just on the final projects
+  // delete) - otherwise a cross-org id would still cascade through every
+  // other table's unconditional eq(table.projectId, projectId) delete even
+  // though the final projects delete itself would correctly affect nothing.
+  await requireProjectInOrganization(projectId, session.user.organizationId);
+
   const [childPhase] = await db
     .select({ id: projects.id })
     .from(projects)
-    .where(eq(projects.parentProjectId, projectId))
+    .where(and(eq(projects.parentProjectId, projectId), eq(projects.organizationId, session.user.organizationId)))
     .limit(1);
   if (childPhase) {
     throw new Error("Projektet har underliggende blokke - slet dem først");
@@ -1055,6 +1173,9 @@ export async function deleteProject(session: AppSession, projectId: number) {
   // existed, left alone here.
   await db.delete(extraWorkCaseTags).where(eq(extraWorkCaseTags.projectId, projectId));
 
-  const [deleted] = await db.delete(projects).where(eq(projects.id, projectId)).returning({ id: projects.id });
+  const [deleted] = await db
+    .delete(projects)
+    .where(and(eq(projects.id, projectId), eq(projects.organizationId, session.user.organizationId)))
+    .returning({ id: projects.id });
   if (!deleted) throw new Error("Project not found");
 }
