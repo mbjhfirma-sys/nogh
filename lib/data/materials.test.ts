@@ -1,4 +1,5 @@
 import { describe, it, expect, afterEach } from "vitest";
+import { eq } from "drizzle-orm";
 import {
   createTestUser,
   createTestProject,
@@ -7,7 +8,7 @@ import {
   deleteAllAssignmentsForProject,
   deleteAllMaterialRequestsForProject,
 } from "@/db/test-helpers";
-import { projectAssignments } from "@/db/schema";
+import { materialRequests, organizations, projectAssignments } from "@/db/schema";
 import { db } from "@/db";
 import {
   requestMaterial,
@@ -25,18 +26,23 @@ import type { AppSession } from "./session";
 
 const cleanupUsers: number[] = [];
 const cleanupProjects: number[] = [];
+const cleanupOrgs: number[] = [];
 
 afterEach(async () => {
   const projectIds = cleanupProjects.splice(0);
   const userIds = cleanupUsers.splice(0);
+  const orgIds = cleanupOrgs.splice(0);
   await Promise.all(projectIds.map(deleteAllMaterialRequestsForProject));
   await Promise.all(projectIds.map(deleteAllAssignmentsForProject));
   await Promise.all(projectIds.map(deleteTestProject));
   await Promise.all(userIds.map(deleteTestUser));
+  // Orgs last: users/projects above still reference their organization_id
+  // row until their own deletes above have committed.
+  await Promise.all(orgIds.map((id) => db.delete(organizations).where(eq(organizations.id, id))));
 });
 
-function sessionFor(user: { id: number; role: "owner" | "carpenter" }): AppSession {
-  return { user: { id: user.id, role: user.role } };
+function sessionFor(user: { id: number; role: "owner" | "carpenter"; organizationId: number }): AppSession {
+  return { user: { id: user.id, role: user.role, organizationId: user.organizationId } };
 }
 
 async function assignedCarpenterAndProject() {
@@ -44,7 +50,7 @@ async function assignedCarpenterAndProject() {
   cleanupUsers.push(carpenter.id);
   const project = await createTestProject();
   cleanupProjects.push(project.id);
-  await db.insert(projectAssignments).values({ projectId: project.id, userId: carpenter.id });
+  await db.insert(projectAssignments).values({ projectId: project.id, userId: carpenter.id, organizationId: project.organizationId });
   return { carpenter, project };
 }
 
@@ -113,7 +119,9 @@ describe("getMyMaterialRequests", () => {
     const { carpenter, project } = await assignedCarpenterAndProject();
     const otherCarpenter = await createTestUser({ role: "carpenter" });
     cleanupUsers.push(otherCarpenter.id);
-    await db.insert(projectAssignments).values({ projectId: project.id, userId: otherCarpenter.id });
+    await db
+      .insert(projectAssignments)
+      .values({ projectId: project.id, userId: otherCarpenter.id, organizationId: project.organizationId });
 
     const mine = await requestMaterial(sessionFor(carpenter), project.id, { item: "Skruer", quantity: "1 boks" });
     await requestMaterial(sessionFor(otherCarpenter), project.id, { item: "Søm", quantity: "1 boks" });
@@ -249,5 +257,49 @@ describe("getPendingMaterialRequestCount and getMaterialRequestStats", () => {
     expect(stats.urgentCount).toBeGreaterThanOrEqual(1);
     expect(stats.decidedThisWeek).toBeGreaterThanOrEqual(1);
     expect(stats.avgResponseHours).not.toBeNull();
+  });
+});
+
+describe("organization boundary", () => {
+  async function createOrgBFixtures() {
+    const [orgB] = await db.insert(organizations).values({ name: "Org B (materials.test)" }).returning();
+    cleanupOrgs.push(orgB.id);
+    const carpenterB = await createTestUser({ role: "carpenter", organizationId: orgB.id });
+    cleanupUsers.push(carpenterB.id);
+    const projectB = await createTestProject({ organizationId: orgB.id, name: "Org B Project" });
+    cleanupProjects.push(projectB.id);
+    await db.insert(projectAssignments).values({ projectId: projectB.id, userId: carpenterB.id, organizationId: orgB.id });
+    const requestB = await requestMaterial(sessionFor(carpenterB), projectB.id, { item: "Org B item", quantity: "1", urgency: "urgent" });
+    return { orgB, carpenterB, projectB, requestB };
+  }
+
+  it("never surfaces another organization's request in listMaterialRequests or getMaterialRequestStats", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const statsBefore = await getMaterialRequestStats(sessionFor(owner));
+
+    const { requestB } = await createOrgBFixtures();
+
+    const all = await listMaterialRequests(sessionFor(owner));
+    expect(all.find((r) => r.id === requestB.id)).toBeUndefined();
+
+    const statsAfter = await getMaterialRequestStats(sessionFor(owner));
+    expect(statsAfter.pendingCount).toBe(statsBefore.pendingCount);
+    expect(statsAfter.urgentCount).toBe(statsBefore.urgentCount);
+  });
+
+  it("excludes a request from getMyMaterialRequests when its organizationId doesn't match the caller's, even though requestedBy matches", async () => {
+    const { carpenter, project } = await assignedCarpenterAndProject();
+    const { orgB } = await createOrgBFixtures();
+    // Defense in depth: this row can only normally arise from a bug
+    // elsewhere, but getMyMaterialRequests must not rely on requestedBy
+    // alone to scope by organization.
+    const [mismatched] = await db
+      .insert(materialRequests)
+      .values({ organizationId: orgB.id, projectId: project.id, requestedBy: carpenter.id, item: "Mismatched", quantity: "1" })
+      .returning();
+
+    const rows = await getMyMaterialRequests(sessionFor(carpenter));
+    expect(rows.find((r) => r.id === mismatched.id)).toBeUndefined();
   });
 });
