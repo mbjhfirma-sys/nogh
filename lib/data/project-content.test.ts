@@ -18,11 +18,11 @@ afterEach(async () => {
   for (const id of cleanupUsers.splice(0)) await deleteTestUser(id);
 });
 
-function ownerSession(id: number): AppSession {
-  return { user: { id, role: "owner" } };
+function ownerSession(user: { id: number; organizationId: number }): AppSession {
+  return { user: { id: user.id, role: "owner", organizationId: user.organizationId } };
 }
-function carpenterSession(id: number): AppSession {
-  return { user: { id, role: "carpenter" } };
+function carpenterSession(user: { id: number; organizationId: number }): AppSession {
+  return { user: { id: user.id, role: "carpenter", organizationId: user.organizationId } };
 }
 
 describe("project content data layer", () => {
@@ -32,18 +32,18 @@ describe("project content data layer", () => {
     const project = await createTestProject();
     cleanupProjects.push(project.id);
 
-    await createProjectPhoto(ownerSession(owner.id), project.id, { blobUrl: "https://blob.test/photo.jpg", note: "Gavl" });
-    const photos = await listProjectPhotos(ownerSession(owner.id), project.id);
+    await createProjectPhoto(ownerSession(owner), project.id, { blobUrl: "https://blob.test/photo.jpg", note: "Gavl" });
+    const photos = await listProjectPhotos(ownerSession(owner), project.id);
     expect(photos).toHaveLength(1);
     expect(photos[0].note).toBe("Gavl");
 
-    await createProjectDocument(ownerSession(owner.id), project.id, { blobUrl: "https://blob.test/doc.pdf", filename: "tegning.pdf" });
-    const documents = await listProjectDocuments(ownerSession(owner.id), project.id);
+    await createProjectDocument(ownerSession(owner), project.id, { blobUrl: "https://blob.test/doc.pdf", filename: "tegning.pdf" });
+    const documents = await listProjectDocuments(ownerSession(owner), project.id);
     expect(documents).toHaveLength(1);
     expect(documents[0].filename).toBe("tegning.pdf");
 
-    await createProjectNote(ownerSession(owner.id), project.id, "Der mangler 6 stk. 45x195.");
-    const notes = await listProjectNotes(ownerSession(owner.id), project.id);
+    await createProjectNote(ownerSession(owner), project.id, "Der mangler 6 stk. 45x195.");
+    const notes = await listProjectNotes(ownerSession(owner), project.id);
     expect(notes).toHaveLength(1);
     expect(notes[0].userName).toBe(owner.name);
   }, 15000);
@@ -54,8 +54,8 @@ describe("project content data layer", () => {
     const project = await createTestProject();
     cleanupProjects.push(project.id);
 
-    await expect(listProjectPhotos(carpenterSession(carpenter.id), project.id)).rejects.toThrow("Not authorized");
-    await expect(listProjectDocuments(carpenterSession(carpenter.id), project.id)).rejects.toThrow("Not authorized");
-    await expect(listProjectNotes(carpenterSession(carpenter.id), project.id)).rejects.toThrow("Not authorized");
+    await expect(listProjectPhotos(carpenterSession(carpenter), project.id)).rejects.toThrow("Not authorized");
+    await expect(listProjectDocuments(carpenterSession(carpenter), project.id)).rejects.toThrow("Not authorized");
+    await expect(listProjectNotes(carpenterSession(carpenter), project.id)).rejects.toThrow("Not authorized");
   });
 });

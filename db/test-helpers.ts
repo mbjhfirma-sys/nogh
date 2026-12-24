@@ -8,7 +8,6 @@ import {
   projectDocuments,
   projectNotes,
   projectAssignments,
-  companySettings,
   materialRequests,
   organizations,
 } from "./schema";
@@ -18,10 +17,25 @@ import { hashPassword } from "@/lib/password";
 // is given: reuse the first organization if one exists (the common case -
 // db/seed.ts already created one), otherwise create a minimal one so tests
 // never depend on seeding having run first.
+//
+// Memoized per worker process: an unordered, uncached lookup here raced with
+// concurrent test files creating/deleting organizations under full-suite
+// concurrency - two sequential calls within the same test could resolve to
+// two different "first" orgs, so a user and a project created moments apart
+// in the same test ended up in different organizations ("Project not found").
+// Ordering by id also makes the first-ever lookup deterministic rather than
+// relying on Postgres's incidental physical scan order.
+let cachedDefaultOrganizationId: number | null = null;
+
 async function getDefaultOrganizationId(): Promise<number> {
-  const [existing] = await db.select().from(organizations).limit(1);
-  if (existing) return existing.id;
+  if (cachedDefaultOrganizationId !== null) return cachedDefaultOrganizationId;
+  const [existing] = await db.select().from(organizations).orderBy(organizations.id).limit(1);
+  if (existing) {
+    cachedDefaultOrganizationId = existing.id;
+    return existing.id;
+  }
   const [created] = await db.insert(organizations).values({ name: "Test Org" }).returning();
+  cachedDefaultOrganizationId = created.id;
   return created.id;
 }
 
@@ -127,8 +141,4 @@ export async function deleteAllAssignmentsForProject(projectId: number) {
 
 export async function deleteAllMaterialRequestsForProject(projectId: number) {
   await db.delete(materialRequests).where(eq(materialRequests.projectId, projectId));
-}
-
-export async function deleteAllCompanySettings() {
-  await db.delete(companySettings);
 }

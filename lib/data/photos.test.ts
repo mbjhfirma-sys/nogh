@@ -132,6 +132,7 @@ describe("createProjectPhoto", () => {
     try {
       await expect(
         db.insert(projectPhotos).values({
+          organizationId: project.organizationId,
           projectId: project.id,
           userId: owner.id,
           blobUrl: "https://blob.test/a.jpg",

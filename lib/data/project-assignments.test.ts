@@ -38,8 +38,8 @@ afterEach(async () => {
   await Promise.all(userIds.map(deleteTestUser));
 });
 
-function sessionFor(user: { id: number; role: "owner" | "carpenter" }): AppSession {
-  return { user: { id: user.id, role: user.role } };
+function sessionFor(user: { id: number; role: "owner" | "carpenter"; organizationId: number }): AppSession {
+  return { user: { id: user.id, role: user.role, organizationId: user.organizationId } };
 }
 
 async function isAssigned(projectId: number, userId: number): Promise<boolean> {
