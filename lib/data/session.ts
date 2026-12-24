@@ -4,6 +4,7 @@ export type AppSession = {
   user: {
     id: number;
     role: "owner" | "carpenter";
+    organizationId: number;
     name?: string | null;
     email?: string | null;
   };

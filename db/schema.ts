@@ -51,12 +51,15 @@ export const users = pgTable(
     id: serial("id").primaryKey(),
     organizationId: integer("organization_id").notNull().references(() => organizations.id),
     name: text("name").notNull(),
-    // Login identity. Stored pre-normalized (trimmed, lowercased) so uniqueness
-    // and lookup are both plain equality - see lib/username.ts. Unique per
-    // organization, not globally - see the composite unique index below.
+    // Display handle, not the login identifier (that's email - see auth.ts).
+    // Stored pre-normalized (trimmed, lowercased) so uniqueness and lookup
+    // are both plain equality - see lib/username.ts. Unique per organization,
+    // not globally - see the composite unique index below.
     username: text("username").notNull(),
-    // No longer used for login; kept nullable for contact info that predates
-    // the username system (e.g. the owner's own profile in Indstillinger).
+    // The login identifier (see auth.ts's Credentials provider), globally
+    // unique rather than scoped per organization like username. Still
+    // nullable at the DB level - every seeded/created user has one in
+    // practice, but this column predates login using it.
     email: text("email").unique(),
     passwordHash: text("password_hash").notNull(),
     role: roleEnum("role").notNull(),

@@ -5,8 +5,31 @@ import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { users } from "@/db/schema";
 import { verifyPassword } from "@/lib/password";
-import { normalizeUsername } from "@/lib/username";
+import { normalizeEmail } from "@/lib/username";
 import { registerLoginFailure, isLockedOut } from "@/lib/login-rate-limit";
+
+// Exported standalone (rather than inlined in the Credentials() call below)
+// so it can be unit-tested directly without going through a full NextAuth
+// request/response cycle.
+export async function authorize(
+  credentials: Record<string, unknown> | undefined
+): Promise<{ id: number; name: string; role: "owner" | "carpenter"; organizationId: number } | null> {
+  const rawEmail = credentials?.email as string | undefined;
+  const password = credentials?.password as string | undefined;
+  if (!rawEmail || !password) return null;
+
+  const email = normalizeEmail(rawEmail);
+  if (isLockedOut(email)) return null;
+
+  const [user] = await db.select().from(users).where(eq(users.email, email)).limit(1);
+  const valid = user ? await verifyPassword(password, user.passwordHash) : false;
+  if (!user || !valid) {
+    registerLoginFailure(email);
+    return null;
+  }
+
+  return { id: user.id, name: user.name, role: user.role, organizationId: user.organizationId };
+}
 
 export const { handlers, auth, signIn, signOut } = NextAuth({
   trustHost: true,
@@ -15,26 +38,10 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
   providers: [
     Credentials({
       credentials: {
-        username: { label: "Brugernavn", type: "text" },
+        email: { label: "E-mail", type: "email" },
         password: { label: "Adgangskode", type: "password" },
       },
-      authorize: async (credentials) => {
-        const rawUsername = credentials?.username as string | undefined;
-        const password = credentials?.password as string | undefined;
-        if (!rawUsername || !password) return null;
-
-        const username = normalizeUsername(rawUsername);
-        if (isLockedOut(username)) return null;
-
-        const [user] = await db.select().from(users).where(eq(users.username, username)).limit(1);
-        const valid = user ? await verifyPassword(password, user.passwordHash) : false;
-        if (!user || !valid) {
-          registerLoginFailure(username);
-          return null;
-        }
-
-        return { id: user.id, name: user.name, role: user.role };
-      },
+      authorize,
     }),
   ],
   callbacks: {
@@ -42,20 +49,21 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       if (user) {
         token.id = user.id;
       }
-      // Re-read name/role from the DB on every request rather than only at
-      // sign-in, so a profile edit (e.g. changing your display name) shows
-      // up immediately instead of staying stale in the JWT until the next
-      // login. This app is small enough (~10 users) that the extra
+      // Re-read name/role/organizationId from the DB on every request rather
+      // than only at sign-in, so a profile edit (e.g. changing your display
+      // name) shows up immediately instead of staying stale in the JWT until
+      // the next login. This app is small enough (~10 users) that the extra
       // by-primary-key lookup per request is cheap.
       if (token.id) {
         const [dbUser] = await db
-          .select({ name: users.name, role: users.role })
+          .select({ name: users.name, role: users.role, organizationId: users.organizationId })
           .from(users)
           .where(eq(users.id, Number(token.id)))
           .limit(1);
         if (dbUser) {
           token.name = dbUser.name;
           token.role = dbUser.role;
+          token.organizationId = dbUser.organizationId;
         }
       }
       return token;
@@ -70,6 +78,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       Object.assign(session.user, {
         id: Number(token.id),
         role: token.role as "owner" | "carpenter",
+        organizationId: token.organizationId as number,
       });
       return session;
     },

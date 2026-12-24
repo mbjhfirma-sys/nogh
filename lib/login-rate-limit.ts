@@ -1,5 +1,5 @@
 /**
- * Best-effort in-memory login throttle, keyed by normalized username.
+ * Best-effort in-memory login throttle, keyed by normalized email.
  * Resets on cold start (serverless) - this is a courtesy brake against
  * casual brute-forcing, not a distributed rate limiter. bcrypt's own cost
  * factor is the real per-attempt cost floor.

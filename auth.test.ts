@@ -1,7 +1,11 @@
 // @vitest-environment node
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, afterEach } from "vitest";
 import { NextRequest } from "next/server";
-import { handlers } from "./auth";
+import { eq } from "drizzle-orm";
+import { db } from "@/db";
+import { organizations, users } from "@/db/schema";
+import { hashPassword } from "@/lib/password";
+import { handlers, authorize } from "./auth";
 
 describe("auth host trust", () => {
   it("does not reject requests as an untrusted host outside development", async () => {
@@ -15,5 +19,59 @@ describe("auth host trust", () => {
     expect(body?.message).not.toBe(
       "There was a problem with the server configuration. Check the server logs for more information."
     );
+  });
+});
+
+describe("authorize", () => {
+  const cleanupUserIds: number[] = [];
+  const cleanupOrgIds: number[] = [];
+
+  afterEach(async () => {
+    for (const id of cleanupUserIds.splice(0)) {
+      await db.delete(users).where(eq(users.id, id));
+    }
+    for (const id of cleanupOrgIds.splice(0)) {
+      await db.delete(organizations).where(eq(organizations.id, id));
+    }
+  });
+
+  it("resolves the right user by email when two organizations each have a user with the same username", async () => {
+    const [orgA] = await db.insert(organizations).values({ name: "Org A (auth.test)" }).returning();
+    cleanupOrgIds.push(orgA.id);
+    const [orgB] = await db.insert(organizations).values({ name: "Org B (auth.test)" }).returning();
+    cleanupOrgIds.push(orgB.id);
+
+    const passwordHash = await hashPassword("test-password-123");
+
+    const [jonasA] = await db
+      .insert(users)
+      .values({
+        organizationId: orgA.id,
+        name: "Jonas A",
+        username: "jonas",
+        email: "jonas.a@example.com",
+        passwordHash,
+        role: "carpenter",
+      })
+      .returning();
+    cleanupUserIds.push(jonasA.id);
+
+    const [jonasB] = await db
+      .insert(users)
+      .values({
+        organizationId: orgB.id,
+        name: "Jonas B",
+        username: "jonas",
+        email: "jonas.b@example.com",
+        passwordHash,
+        role: "carpenter",
+      })
+      .returning();
+    cleanupUserIds.push(jonasB.id);
+
+    const result = await authorize({ email: "jonas.b@example.com", password: "test-password-123" });
+
+    expect(result?.id).toBe(jonasB.id);
+    expect(result?.organizationId).toBe(orgB.id);
   });
 });
