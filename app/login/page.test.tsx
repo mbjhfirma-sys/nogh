@@ -31,7 +31,7 @@ describe("LoginPage", () => {
   it("navigates with a full page load after a successful login, not a soft client navigation", async () => {
     render(<LoginPage />);
 
-    fireEvent.change(screen.getByLabelText("Brugernavn"), { target: { value: "michael" } });
+    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "michael@normann-hansen.dk" } });
     fireEvent.change(screen.getByLabelText("Adgangskode"), { target: { value: "secret" } });
     fireEvent.click(screen.getByRole("button", { name: /Log ind/ }));
 
