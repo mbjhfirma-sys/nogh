@@ -1,7 +1,9 @@
+import { randomUUID } from "node:crypto";
 import { describe, it, expect, afterEach } from "vitest";
 import { eq } from "drizzle-orm";
 import { db } from "./index";
-import { customers, customerContacts, organizations } from "./schema";
+import { customers, customerCommunications, customerContacts, organizations } from "./schema";
+import { createTestCustomer, createTestUser, deleteTestCustomer, deleteTestUser } from "./test-helpers";
 
 describe("customers schema", () => {
   const cleanupCustomerIds: number[] = [];
@@ -28,5 +30,27 @@ describe("customers schema", () => {
     await expect(
       db.insert(customerContacts).values({ organizationId: org.id, customerId: 999999999, name: "Ghost" })
     ).rejects.toThrow();
+  });
+
+  it("refuses a second communication with the same providerMessageId, but allows several with none", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    const customer = await createTestCustomer({ organizationId: owner.organizationId });
+    const values = {
+      organizationId: owner.organizationId,
+      customerId: customer.id,
+      channel: "email" as const,
+      body: "x",
+      sentByUserId: owner.id,
+    };
+    try {
+      const providerMessageId = `unique-${randomUUID()}`;
+      await db.insert(customerCommunications).values({ ...values, providerMessageId });
+      await expect(db.insert(customerCommunications).values({ ...values, providerMessageId })).rejects.toThrow();
+      await db.insert(customerCommunications).values([values, values]);
+    } finally {
+      await db.delete(customerCommunications).where(eq(customerCommunications.customerId, customer.id));
+      await deleteTestCustomer(customer.id);
+      await deleteTestUser(owner.id);
+    }
   });
 });

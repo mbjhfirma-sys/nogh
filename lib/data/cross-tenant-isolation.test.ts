@@ -144,7 +144,7 @@ async function seedOrg(label: "A" | "B") {
       channel: "email",
       body: `Org ${label} communication`,
       sentByUserId: owner.id,
-      providerMessageId: `cross-tenant-${label}`,
+      providerMessageId: `cross-tenant-${label}-${org.id}`,
       status: "sent",
     })
     .returning();

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { eq, inArray } from "drizzle-orm";
 import { createTestUser, deleteTestUser, createTestCustomer, deleteTestCustomer } from "@/db/test-helpers";
@@ -176,7 +177,8 @@ describe("customer-communications data layer", () => {
 
   it("sendEmailToCustomer sends via the provider and logs a sent row with its message id", async () => {
     vi.resetModules();
-    const sendEmailMock = vi.fn().mockResolvedValue({ providerMessageId: "email-abc" });
+    const providerMessageId = `email-${randomUUID()}`;
+    const sendEmailMock = vi.fn().mockResolvedValue({ providerMessageId });
     vi.doMock("@/lib/email", () => ({ sendEmail: sendEmailMock }));
     const { sendEmailToCustomer } = await import("./customer-communications");
 
@@ -196,12 +198,13 @@ describe("customer-communications data layer", () => {
     expect(result.channel).toBe("email");
     expect(result.subject).toBe("Hej");
     expect(result.status).toBe("sent");
-    expect(result.providerMessageId).toBe("email-abc");
+    expect(result.providerMessageId).toBe(providerMessageId);
   });
 
   it("sendSmsToCustomer normalizes an 8-digit Danish domestic number, sends, and logs a sent row", async () => {
     vi.resetModules();
-    const sendSmsMock = vi.fn().mockResolvedValue({ providerMessageId: "sms-abc" });
+    const providerMessageId = `sms-${randomUUID()}`;
+    const sendSmsMock = vi.fn().mockResolvedValue({ providerMessageId });
     vi.doMock("@/lib/sms", () => ({ sendSms: sendSmsMock }));
     const { sendSmsToCustomer } = await import("./customer-communications");
 
@@ -217,6 +220,6 @@ describe("customer-communications data layer", () => {
     expect(result.channel).toBe("sms");
     expect(result.subject).toBeNull();
     expect(result.status).toBe("sent");
-    expect(result.providerMessageId).toBe("sms-abc");
+    expect(result.providerMessageId).toBe(providerMessageId);
   });
 });
