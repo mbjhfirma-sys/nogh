@@ -1,5 +1,6 @@
 import { DrizzleQueryError } from "drizzle-orm";
 import * as XLSX from "xlsx";
+import { createCustomerSchema } from "@/app/(owner)/kunder/validation";
 import { createCustomer } from "./data/customers";
 import type { AppSession } from "./data/session";
 
@@ -96,12 +97,25 @@ export async function importCustomersFromExcel(session: AppSession, fileBuffer: 
       discountPercent = parsed;
     }
 
+    // Same CVR/email rules the create-customer form enforces, so an imported
+    // row can't later fail to save when it's edited by hand.
+    const cvrCheck = createCustomerSchema.shape.cvr.safeParse(cellToString(cvrRaw));
+    if (!cvrCheck.success) {
+      results.push({ row: rowNumber, success: false, error: cvrCheck.error.issues[0].message });
+      continue;
+    }
+    const emailCheck = createCustomerSchema.shape.email.safeParse(cellToString(emailRaw));
+    if (!emailCheck.success) {
+      results.push({ row: rowNumber, success: false, error: emailCheck.error.issues[0].message });
+      continue;
+    }
+
     try {
       const created = await createCustomer(session, {
         type,
         name,
-        cvr: cellToString(cvrRaw),
-        email: cellToString(emailRaw),
+        cvr: cvrCheck.data,
+        email: emailCheck.data,
         phone: cellToString(phoneRaw),
         discountPercent,
         discountNote: cellToString(noteRaw),

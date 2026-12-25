@@ -13,6 +13,28 @@ describe("lookupCvr", () => {
     await expect(lookupCvr("12345678")).resolves.toEqual({ name: "Test A/S", address: "Testvej 1" });
   });
 
+  it("appends zip code and city to the address when the API returns them", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({ name: "Test A/S", address: "Testvej 1", zipcode: "8000", city: "Aarhus C" }),
+      })
+    );
+    await expect(lookupCvr("12345678")).resolves.toEqual({ name: "Test A/S", address: "Testvej 1, 8000 Aarhus C" });
+  });
+
+  it("falls back to cityname when city is absent", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({ name: "Test A/S", address: "Testvej 1", zipcode: "8000", cityname: "Aarhus C" }),
+      })
+    );
+    await expect(lookupCvr("12345678")).resolves.toEqual({ name: "Test A/S", address: "Testvej 1, 8000 Aarhus C" });
+  });
+
   it("returns null when the CVR isn't found", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 404, json: async () => ({ error: "NOT_FOUND" }) }));
     await expect(lookupCvr("00000000")).resolves.toBeNull();

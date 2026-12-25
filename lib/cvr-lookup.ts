@@ -47,10 +47,24 @@ export async function lookupCvr(cvr: string): Promise<CvrLookupResult> {
     throw new Error(UNAVAILABLE_MESSAGE);
   }
 
-  const { name, address } = body as { name?: unknown; address?: unknown };
+  const { name, address, zipcode, city, cityname } = body as {
+    name?: unknown;
+    address?: unknown;
+    zipcode?: unknown;
+    city?: unknown;
+    cityname?: unknown;
+  };
   if (typeof name !== "string" || typeof address !== "string") {
     throw new Error(UNAVAILABLE_MESSAGE);
   }
 
-  return { name, address };
+  // cvrapi.dk returns the postal code and town as separate fields (the field
+  // for the town has varied between "city" and "cityname" across responses
+  // we've seen) - append them so the saved address isn't silently incomplete.
+  const zip = typeof zipcode === "string" || typeof zipcode === "number" ? String(zipcode) : "";
+  const town = typeof city === "string" ? city : typeof cityname === "string" ? cityname : "";
+  const zipAndTown = [zip, town].filter(Boolean).join(" ");
+  const fullAddress = [address, zipAndTown].filter(Boolean).join(", ");
+
+  return { name, address: fullAddress };
 }

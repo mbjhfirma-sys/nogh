@@ -165,4 +165,19 @@ describe("importCustomersFromExcel", () => {
     ]);
     expect(await importedDiscounts(session)).toEqual({});
   });
+
+  it("rejects a malformed CVR or email instead of saving a customer that can't later be edited", async () => {
+    const session = await ownerInOwnOrg();
+    const buffer = buildTestWorkbook([
+      HEADER,
+      ["Forkert CVR", "erhverv", "DK12345678", "", "", ""],
+      ["Forkert email", "privat", "", "ikke-en-email", "", ""],
+    ]);
+
+    expect(await importCustomersFromExcel(session, buffer)).toEqual([
+      { row: 2, success: false, error: "CVR skal være 8 cifre" },
+      { row: 3, success: false, error: "Ugyldig e-mailadresse" },
+    ]);
+    expect(await importedDiscounts(session)).toEqual({});
+  });
 });
