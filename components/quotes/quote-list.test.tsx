@@ -1,19 +1,22 @@
 import { describe, it, expect } from "vitest";
 import { render, screen } from "@testing-library/react";
+import { formatCopenhagenDayLabel } from "@/lib/time";
 import { QuoteList, type QuoteListRow } from "./quote-list";
+
+const sentAt = new Date("2026-01-10T10:00:00");
 
 const rows: QuoteListRow[] = [
   {
     quote: {
       id: 1,
       quoteNumber: "2026-0001",
-      version: 1,
+      version: 2,
       title: "Nyt køkken",
       status: "sent",
-      sentAt: new Date("2026-01-10T10:00:00"),
+      sentAt,
     },
     customerName: "Hansen Tømrer ApS",
-    sellTotal: 12500,
+    totalInclVat: 12500,
   },
   {
     quote: {
@@ -25,24 +28,34 @@ const rows: QuoteListRow[] = [
       sentAt: null,
     },
     customerName: "Mette Nielsen",
-    sellTotal: 8000,
+    totalInclVat: 8000,
   },
 ];
 
 describe("QuoteList", () => {
-  it("renders each quote's number, customer, status badge and sell total", () => {
+  it("renders each quote's number, version, title, customer, status badge and total", () => {
     render(<QuoteList rows={rows} />);
-    expect(screen.getByText(/2026-0001/)).toBeInTheDocument();
+    expect(screen.getByText("2026-0001 · v2")).toBeInTheDocument();
+    expect(screen.getByText("2026-0002 · v1")).toBeInTheDocument();
+    expect(screen.getByText("Nyt køkken")).toBeInTheDocument();
+    expect(screen.getByText("Terrasse")).toBeInTheDocument();
     expect(screen.getByText("Hansen Tømrer ApS")).toBeInTheDocument();
     expect(screen.getByText("Sendt")).toBeInTheDocument();
     expect(screen.getByText("Kladde")).toBeInTheDocument();
     expect(screen.getByText("12.500 kr.")).toBeInTheDocument();
+    expect(screen.getByText("8.000 kr.")).toBeInTheDocument();
+  });
+
+  it("shows the sent date for a sent quote, and a dash for one never sent", () => {
+    render(<QuoteList rows={rows} />);
+    expect(screen.getByText(formatCopenhagenDayLabel(sentAt))).toBeInTheDocument();
+    expect(screen.getByText("—")).toBeInTheDocument();
   });
 
   it("links each row to its quote detail page", () => {
     render(<QuoteList rows={rows} />);
-    expect(screen.getByText(/2026-0001/).closest("a")).toHaveAttribute("href", "/tilbud/1");
-    expect(screen.getByText(/2026-0002/).closest("a")).toHaveAttribute("href", "/tilbud/2");
+    expect(screen.getByText("2026-0001 · v2").closest("a")).toHaveAttribute("href", "/tilbud/1");
+    expect(screen.getByText("2026-0002 · v1").closest("a")).toHaveAttribute("href", "/tilbud/2");
   });
 
   it("shows a clear empty state when there are no quotes", () => {

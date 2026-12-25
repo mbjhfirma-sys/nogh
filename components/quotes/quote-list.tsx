@@ -6,7 +6,11 @@ import type { Quote } from "@/lib/data/quotes";
 export type QuoteListRow = {
   quote: Pick<Quote, "id" | "quoteNumber" | "version" | "title" | "status" | "sentAt">;
   customerName: string;
-  sellTotal: number;
+  // Discount- and VAT-inclusive - what the customer actually pays, matching
+  // the bolded bottom-line figure on the quote PDF (lib/quote-pdf.tsx). Never
+  // computeQuoteTotals's own bare `sellTotal`, which is pre-discount and would
+  // overstate a discounted quote's value by the discount amount.
+  totalInclVat: number;
 };
 
 const CURRENCY_FORMAT = new Intl.NumberFormat("da-DK", { maximumFractionDigits: 0 });
@@ -49,7 +53,7 @@ export function QuoteList({ rows }: { rows: QuoteListRow[] }) {
                   STATUS
                 </th>
                 <th className="text-left p-2.5 font-label-md text-label-md text-on-surface-variant font-bold tracking-wide">
-                  BELØB
+                  BELØB (INKL. MOMS)
                 </th>
                 <th className="text-left p-2.5 pr-4 font-label-md text-label-md text-on-surface-variant font-bold tracking-wide">
                   SENDT
@@ -57,7 +61,7 @@ export function QuoteList({ rows }: { rows: QuoteListRow[] }) {
               </tr>
             </thead>
             <tbody>
-              {rows.map(({ quote, customerName, sellTotal }) => (
+              {rows.map(({ quote, customerName, totalInclVat }) => (
                 <tr key={quote.id} className="border-b border-surface-variant last:border-b-0">
                   <td className="p-0">
                     <Link
@@ -74,7 +78,7 @@ export function QuoteList({ rows }: { rows: QuoteListRow[] }) {
                   <td className="p-2.5">
                     <QuoteStatusBadge status={quote.status} />
                   </td>
-                  <td className="p-2.5 font-body-md text-body-md text-on-surface-variant">{formatKr(sellTotal)}</td>
+                  <td className="p-2.5 font-body-md text-body-md text-on-surface-variant">{formatKr(totalInclVat)}</td>
                   <td className="p-2.5 pr-4 font-body-md text-body-md text-on-surface-variant">
                     {quote.sentAt ? formatCopenhagenDayLabel(quote.sentAt) : "—"}
                   </td>
