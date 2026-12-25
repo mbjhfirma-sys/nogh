@@ -54,6 +54,8 @@ describe("seed", () => {
       schema.customerNotes,
       schema.customerInquiries,
       schema.customerCommunications,
+      schema.quotes,
+      schema.quoteLineItems,
     ];
     for (const table of customerTables) {
       expect(position(table), `${getTableName(table)} is never deleted`).toBeGreaterThanOrEqual(0);

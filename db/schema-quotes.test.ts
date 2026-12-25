@@ -63,24 +63,30 @@ describe("quotes schema", () => {
   });
 
   it("refuses deleting a quote's organization while quote rows reference it", async () => {
-    const owner = await createTestUser({ role: "owner" });
-    const customer = await createTestCustomer({ organizationId: owner.organizationId });
+    // A dedicated organization, not the shared default createTestUser() would
+    // otherwise resolve to - other test files run concurrently against that
+    // same default organization, and this test actually deletes it (or tries
+    // to), which would be unsafe to run against a row other tests depend on.
+    const [org] = await db.insert(organizations).values({ name: "Org (schema-quotes.test ordering)" }).returning();
+    const owner = await createTestUser({ role: "owner", organizationId: org.id });
+    const customer = await createTestCustomer({ organizationId: org.id });
     const [quote] = await db
       .insert(quotes)
       .values({
-        organizationId: owner.organizationId,
+        organizationId: org.id,
         customerId: customer.id,
         title: "Tilbud C",
         quoteNumber: "Q-0004",
       })
       .returning();
     try {
-      await expect(db.delete(organizations).where(eq(organizations.id, owner.organizationId))).rejects.toThrow();
+      await expect(db.delete(organizations).where(eq(organizations.id, org.id))).rejects.toThrow();
     } finally {
       await db.delete(quoteLineItems).where(eq(quoteLineItems.quoteId, quote.id));
       await db.delete(quotes).where(eq(quotes.id, quote.id));
       await deleteTestCustomer(customer.id);
       await deleteTestUser(owner.id);
+      await db.delete(organizations).where(eq(organizations.id, org.id));
     }
   });
 });
