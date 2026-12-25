@@ -3,7 +3,15 @@ import { eq, inArray } from "drizzle-orm";
 import { createTestUser, deleteTestUser, createTestCustomer, deleteTestCustomer } from "@/db/test-helpers";
 import { quotes, quoteLineItems, organizations } from "@/db/schema";
 import { db } from "@/db";
-import { createQuote, getQuoteDetail, listQuotes, updateQuoteDraft } from "./quotes";
+import {
+  createQuote,
+  getQuoteDetail,
+  listQuotes,
+  updateQuoteDraft,
+  createNewVersion,
+  listQuoteVersions,
+  duplicateQuote,
+} from "./quotes";
 import { createCustomerAddress } from "./customers";
 import type { AppSession } from "./session";
 
@@ -237,5 +245,138 @@ describe("quotes data layer", () => {
     await expect(
       updateQuoteDraft(carpenterSession(carpenter), 1, { title: "x", lineItems: [] })
     ).rejects.toThrow("Not authorized");
+  });
+
+  it("creates a second version of a sent quote, with its own copy of the line items", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const customer = await createTestCustomer({ organizationId: owner.organizationId });
+    cleanupCustomers.push(customer.id);
+    const session = ownerSession(owner);
+
+    const original = await createQuote(session, {
+      customerId: customer.id,
+      title: "Tilbud på tag",
+      lineItems: [{ description: "Tagsten", quantity: 100, costPricePerUnit: 20, sellPricePerUnit: 35 }],
+    });
+    cleanupQuotes.push(original.id);
+    await db.update(quotes).set({ status: "sent" }).where(eq(quotes.id, original.id));
+
+    const v2 = await createNewVersion(session, original.id);
+    cleanupQuotes.push(v2.id);
+
+    expect(v2.id).not.toBe(original.id);
+    expect(v2.quoteNumber).toBe(original.quoteNumber);
+    expect(v2.version).toBe(2);
+    expect(v2.status).toBe("draft");
+
+    const v2Detail = await getQuoteDetail(session, v2.id);
+    expect(v2Detail.lineItems).toHaveLength(1);
+    expect(v2Detail.lineItems[0].description).toBe("Tagsten");
+
+    // Editing the new version's lines must not touch the original's.
+    await updateQuoteDraft(session, v2.id, {
+      title: v2.title,
+      lineItems: [{ description: "Ændret", quantity: 1, costPricePerUnit: 1, sellPricePerUnit: 2 }],
+    });
+    const originalDetail = await getQuoteDetail(session, original.id);
+    expect(originalDetail.lineItems).toHaveLength(1);
+    expect(originalDetail.lineItems[0].description).toBe("Tagsten");
+  });
+
+  it("refuses to create a new version of a draft quote", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const customer = await createTestCustomer({ organizationId: owner.organizationId });
+    cleanupCustomers.push(customer.id);
+    const session = ownerSession(owner);
+
+    const draft = await createQuote(session, { customerId: customer.id, title: "Udkast", lineItems: [] });
+    cleanupQuotes.push(draft.id);
+
+    await expect(createNewVersion(session, draft.id)).rejects.toThrow();
+
+    const rows = await db.select().from(quotes).where(eq(quotes.quoteNumber, draft.quoteNumber));
+    expect(rows).toHaveLength(1);
+  });
+
+  it("lists all versions of a quoteNumber oldest-first, scoped to the caller's organization", async () => {
+    const owner = await createOwnerInNewOrg(cleanupOrgs, cleanupUsers, "Org (quotes.test listQuoteVersions)");
+    const session = ownerSession(owner);
+    const customer = await createTestCustomer({ organizationId: owner.organizationId });
+    cleanupCustomers.push(customer.id);
+
+    const v1 = await createQuote(session, { customerId: customer.id, title: "V1", lineItems: [] });
+    cleanupQuotes.push(v1.id);
+    await db.update(quotes).set({ status: "sent" }).where(eq(quotes.id, v1.id));
+    const v2 = await createNewVersion(session, v1.id);
+    cleanupQuotes.push(v2.id);
+
+    // A second organization's quote happens to collide on the same bare
+    // quoteNumber string - quoteNumber is only unique per-organization-per-year.
+    const ownerB = await createOwnerInNewOrg(cleanupOrgs, cleanupUsers, "Org B (quotes.test listQuoteVersions)");
+    const customerB = await createTestCustomer({ organizationId: ownerB.organizationId });
+    cleanupCustomers.push(customerB.id);
+    const [collidingB] = await db
+      .insert(quotes)
+      .values({
+        organizationId: ownerB.organizationId,
+        customerId: customerB.id,
+        quoteNumber: v1.quoteNumber,
+        title: "Collision",
+      })
+      .returning();
+    cleanupQuotes.push(collidingB.id);
+
+    const versions = await listQuoteVersions(session, v1.quoteNumber);
+    expect(versions.map((q) => q.id)).toEqual([v1.id, v2.id]);
+
+    const versionsB = await listQuoteVersions(ownerSession(ownerB), v1.quoteNumber);
+    expect(versionsB.map((q) => q.id)).toEqual([collidingB.id]);
+  });
+
+  it("duplicates a quote to the same or a different customer, and rejects a target customer in another organization", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const session = ownerSession(owner);
+    const customerA = await createTestCustomer({ organizationId: owner.organizationId });
+    cleanupCustomers.push(customerA.id);
+    const customerSame = await createTestCustomer({ organizationId: owner.organizationId });
+    cleanupCustomers.push(customerSame.id);
+
+    const source = await createQuote(session, {
+      customerId: customerA.id,
+      title: "Tilbud til genbrug",
+      discountPercent: 5,
+      lineItems: [{ description: "Materialer", quantity: 3, costPricePerUnit: 10, sellPricePerUnit: 15 }],
+    });
+    cleanupQuotes.push(source.id);
+
+    const sameCustomerCopy = await duplicateQuote(session, source.id, customerA.id);
+    cleanupQuotes.push(sameCustomerCopy.id);
+    expect(sameCustomerCopy.id).not.toBe(source.id);
+    expect(sameCustomerCopy.quoteNumber).not.toBe(source.quoteNumber);
+    expect(sameCustomerCopy.version).toBe(1);
+    expect(sameCustomerCopy.customerId).toBe(customerA.id);
+    expect(sameCustomerCopy.title).toBe("Tilbud til genbrug");
+    const sameCustomerDetail = await getQuoteDetail(session, sameCustomerCopy.id);
+    expect(sameCustomerDetail.lineItems).toHaveLength(1);
+    expect(sameCustomerDetail.lineItems[0].description).toBe("Materialer");
+
+    const differentCustomerCopy = await duplicateQuote(session, source.id, customerSame.id);
+    cleanupQuotes.push(differentCustomerCopy.id);
+    expect(differentCustomerCopy.customerId).toBe(customerSame.id);
+    expect(differentCustomerCopy.version).toBe(1);
+    const differentCustomerDetail = await getQuoteDetail(session, differentCustomerCopy.id);
+    expect(differentCustomerDetail.lineItems).toHaveLength(1);
+
+    const ownerB = await createOwnerInNewOrg(cleanupOrgs, cleanupUsers, "Org B (quotes.test duplicateQuote)");
+    const customerB = await createTestCustomer({ organizationId: ownerB.organizationId });
+    cleanupCustomers.push(customerB.id);
+
+    await expect(duplicateQuote(session, source.id, customerB.id)).rejects.toThrow();
+
+    const rows = await db.select().from(quotes).where(eq(quotes.customerId, customerB.id));
+    expect(rows).toHaveLength(0);
   });
 });

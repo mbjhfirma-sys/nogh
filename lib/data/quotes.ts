@@ -143,6 +143,88 @@ export async function createQuote(session: AppSession, data: CreateQuoteInput): 
   return created;
 }
 
+const DRAFT_HAS_NO_NEW_VERSION = "Et udkast redigeres direkte - det kan ikke få en ny version";
+
+/**
+ * Copies a quote's line items into another (already-reserved) quote id,
+ * going through lineItemValues so position is renumbered 0..n-1 from the
+ * copy's own order - the same shape createQuote/updateQuoteDraft build from
+ * a request body, just sourced from existing rows instead.
+ */
+function copyLineItemValues(organizationId: number, newQuoteId: number, sourceItems: QuoteLineItem[]) {
+  return lineItemValues(
+    organizationId,
+    newQuoteId,
+    sourceItems.map((item) => ({
+      description: item.description,
+      category: item.category,
+      quantity: item.quantity,
+      unit: item.unit,
+      costPricePerUnit: item.costPricePerUnit,
+      sellPricePerUnit: item.sellPricePerUnit,
+    }))
+  );
+}
+
+/**
+ * Inserts a brand-new quotes row (reserving its id via nextval so the row
+ * and its line-item copies can go in one db.batch, same reasoning as
+ * createQuote's own reservation - this driver's neon-http db has no
+ * db.transaction) plus a copy of sourceItems, and returns the created row.
+ */
+async function insertQuoteWithCopiedLineItems(
+  organizationId: number,
+  values: Omit<typeof quotes.$inferInsert, "id">,
+  sourceItems: QuoteLineItem[]
+): Promise<Quote> {
+  if (sourceItems.length === 0) {
+    const [created] = await db.insert(quotes).values(values).returning();
+    return created;
+  }
+
+  const reserved = await db.execute<{ nextval: string }>(sql`select nextval('quotes_id_seq') as nextval`);
+  const id = Number(reserved.rows[0].nextval);
+
+  const [[created]] = await db.batch([
+    db.insert(quotes).values({ id, ...values }).returning(),
+    db.insert(quoteLineItems).values(copyLineItemValues(organizationId, id, sourceItems)),
+  ]);
+  return created;
+}
+
+export async function createNewVersion(session: AppSession, quoteId: number): Promise<Quote> {
+  requireOwner(session);
+  const organizationId = session.user.organizationId;
+
+  const [source] = await db
+    .select()
+    .from(quotes)
+    .where(and(eq(quotes.id, quoteId), eq(quotes.organizationId, organizationId)))
+    .limit(1);
+  if (!source) throw new Error("Quote not found");
+  if (source.status === "draft") throw new Error(DRAFT_HAS_NO_NEW_VERSION);
+
+  const sourceItems = await db
+    .select()
+    .from(quoteLineItems)
+    .where(and(eq(quoteLineItems.quoteId, quoteId), eq(quoteLineItems.organizationId, organizationId)))
+    .orderBy(quoteLineItems.position);
+
+  return insertQuoteWithCopiedLineItems(
+    organizationId,
+    {
+      organizationId,
+      customerId: source.customerId,
+      customerAddressId: source.customerAddressId ?? undefined,
+      quoteNumber: source.quoteNumber,
+      version: source.version + 1,
+      title: source.title,
+      discountPercent: source.discountPercent ?? undefined,
+    },
+    sourceItems
+  );
+}
+
 export async function getQuoteDetail(
   session: AppSession,
   quoteId: number
@@ -166,6 +248,15 @@ export async function getQuoteDetail(
   return { ...quote, lineItems: items };
 }
 
+export async function listQuoteVersions(session: AppSession, quoteNumber: string): Promise<Quote[]> {
+  requireOwner(session);
+  return db
+    .select()
+    .from(quotes)
+    .where(and(eq(quotes.quoteNumber, quoteNumber), eq(quotes.organizationId, session.user.organizationId)))
+    .orderBy(quotes.version);
+}
+
 export async function listQuotes(session: AppSession): Promise<Quote[]> {
   requireOwner(session);
   return db
@@ -173,6 +264,54 @@ export async function listQuotes(session: AppSession): Promise<Quote[]> {
     .from(quotes)
     .where(eq(quotes.organizationId, session.user.organizationId))
     .orderBy(desc(quotes.id));
+}
+
+export async function duplicateQuote(
+  session: AppSession,
+  quoteId: number,
+  targetCustomerId: number,
+  targetCustomerAddressId?: number | null
+): Promise<Quote> {
+  requireOwner(session);
+  const organizationId = session.user.organizationId;
+
+  const [source] = await db
+    .select()
+    .from(quotes)
+    .where(and(eq(quotes.id, quoteId), eq(quotes.organizationId, organizationId)))
+    .limit(1);
+  if (!source) throw new Error("Quote not found");
+
+  // Checked independently of the source quote's own customer/address -
+  // the target may be a different customer entirely (see the brief: this
+  // substitutes for templates, so it may re-quote the same customer or
+  // hand the copy to a new one).
+  await requireCustomerInOrganization(targetCustomerId, organizationId);
+  if (targetCustomerAddressId != null) {
+    const addressCustomerId = await requireCustomerAddressInOrganization(targetCustomerAddressId, organizationId);
+    if (addressCustomerId !== targetCustomerId) throw new Error(ADDRESS_CUSTOMER_MISMATCH);
+  }
+
+  const sourceItems = await db
+    .select()
+    .from(quoteLineItems)
+    .where(and(eq(quoteLineItems.quoteId, quoteId), eq(quoteLineItems.organizationId, organizationId)))
+    .orderBy(quoteLineItems.position);
+
+  const quoteNumber = await nextQuoteNumber(organizationId);
+
+  return insertQuoteWithCopiedLineItems(
+    organizationId,
+    {
+      organizationId,
+      customerId: targetCustomerId,
+      customerAddressId: targetCustomerAddressId ?? undefined,
+      quoteNumber,
+      title: source.title,
+      discountPercent: source.discountPercent ?? undefined,
+    },
+    sourceItems
+  );
 }
 
 export async function updateQuoteDraft(
