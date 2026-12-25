@@ -481,7 +481,12 @@ export async function sendQuote(session: AppSession, quoteId: number): Promise<Q
   });
 
   const accessToken = randomBytes(32).toString("base64url");
-  const link = `${APP_URL}/tilbud/${accessToken}`;
+  // /tilbud-svar/[token], not /tilbud/[token]: the latter would collide at
+  // the Next.js routing level with the owner's quote-detail route
+  // (app/(owner)/tilbud/[id]/page.tsx) - two routes at the same URL
+  // position with different dynamic segment names (id vs token) error at
+  // build time. See middleware.ts's public-path carve-out for the same path.
+  const link = `${APP_URL}/tilbud-svar/${accessToken}`;
   const subject = `Tilbud ${quote.quoteNumber}: ${quote.title}`;
   const body =
     `Hej,\n\n` +
@@ -564,7 +569,8 @@ export async function sendQuoteFollowUp(session: AppSession, quoteId: number): P
   const to = await resolveQuoteRecipientEmail(quote.customerId, customer.email, organizationId);
   if (!to) throw new Error(QUOTE_CUSTOMER_NO_EMAIL);
 
-  const link = `${APP_URL}/tilbud/${quote.accessToken}`;
+  // Same corrected public path as sendQuote's own link above.
+  const link = `${APP_URL}/tilbud-svar/${quote.accessToken}`;
   const subject = `Påmindelse: Tilbud ${quote.quoteNumber}`;
   const body =
     `Hej,\n\n` +

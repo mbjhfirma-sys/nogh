@@ -503,6 +503,11 @@ describe("quotes data layer", () => {
       const [to, , body] = sendEmailMock.mock.calls[0];
       expect(to).toBe("kunde-send@example.com");
       expect(body).toContain(sent.accessToken);
+      // The customer-facing link lives at the public /tilbud-svar/[token]
+      // page (not /tilbud/[token], which would collide with the owner's own
+      // quote-detail route at the Next.js routing level - see middleware.ts).
+      expect(body).toContain(`/tilbud-svar/${sent.accessToken}`);
+      expect(body).not.toContain(`/tilbud/${sent.accessToken}`);
 
       const commRows = await db
         .select()
@@ -726,12 +731,16 @@ describe("quotes data layer", () => {
       const result = await sendQuoteFollowUpMocked(session, quote.id);
 
       expect(sendEmailMock).toHaveBeenCalledTimes(1);
-      const [to] = sendEmailMock.mock.calls[0];
+      const [to, , followUpBody] = sendEmailMock.mock.calls[0];
       expect(to).toBe("kunde-followup@example.com");
 
       // Not a re-send: the original link/token stays valid, so the reminder
       // reuses it rather than generating a fresh one.
       expect(result.accessToken).toBe("followup-test-token");
+      // Same corrected public-page path as sendQuote's own link - see that
+      // test's comment above.
+      expect(followUpBody).toContain(`/tilbud-svar/${result.accessToken}`);
+      expect(followUpBody).not.toContain(`/tilbud/${result.accessToken}`);
 
       const commRows = await db
         .select()
