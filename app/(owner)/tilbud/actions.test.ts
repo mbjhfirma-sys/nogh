@@ -1,0 +1,179 @@
+import { describe, it, expect, vi, beforeEach } from "vitest";
+
+vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
+vi.mock("@/lib/data/session", () => ({
+  requireOwnerSession: vi.fn().mockResolvedValue({ user: { id: 1, role: "owner" } }),
+}));
+vi.mock("@/lib/data/quotes", () => ({
+  createQuote: vi.fn(),
+  updateQuoteDraft: vi.fn(),
+  createNewVersion: vi.fn(),
+  duplicateQuote: vi.fn(),
+  sendQuote: vi.fn(),
+  sendQuoteFollowUp: vi.fn(),
+}));
+
+import {
+  createQuote,
+  updateQuoteDraft,
+  createNewVersion,
+  duplicateQuote,
+  sendQuote,
+  sendQuoteFollowUp,
+} from "@/lib/data/quotes";
+import {
+  createQuoteAction,
+  updateQuoteDraftAction,
+  createNewVersionAction,
+  duplicateQuoteAction,
+  sendQuoteAction,
+  sendQuoteFollowUpAction,
+} from "./actions";
+
+const validLineItem = {
+  description: "Materialer",
+  quantity: 10,
+  costPricePerUnit: 100,
+  sellPricePerUnit: 150,
+};
+
+describe("createQuoteAction", () => {
+  beforeEach(() => {
+    vi.mocked(createQuote).mockReset();
+  });
+
+  it("returns an error without calling createQuote when validation fails", async () => {
+    const result = await createQuoteAction({ customerId: 1, title: "", lineItems: [] });
+    expect(result.error).toBeTruthy();
+    expect(createQuote).not.toHaveBeenCalled();
+  });
+
+  it("calls createQuote with the validated data and returns it as data", async () => {
+    const quote = { id: 1, title: "Nyt tag" } as never;
+    vi.mocked(createQuote).mockResolvedValueOnce(quote);
+    const result = await createQuoteAction({ customerId: 1, title: "Nyt tag", lineItems: [validLineItem] });
+    expect(createQuote).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ customerId: 1, title: "Nyt tag" })
+    );
+    expect(result.data).toEqual(quote);
+  });
+
+  it("returns the thrown message as an error instead of throwing", async () => {
+    vi.mocked(createQuote).mockRejectedValueOnce(new Error("Adressen tilhører ikke den valgte kunde"));
+    const result = await createQuoteAction({ customerId: 1, title: "Nyt tag", lineItems: [] });
+    expect(result.error).toBe("Adressen tilhører ikke den valgte kunde");
+  });
+});
+
+describe("updateQuoteDraftAction", () => {
+  beforeEach(() => {
+    vi.mocked(updateQuoteDraft).mockReset();
+  });
+
+  it("returns an error without calling updateQuoteDraft when validation fails", async () => {
+    const result = await updateQuoteDraftAction(1, { title: "", lineItems: [] });
+    expect(result.error).toBeTruthy();
+    expect(updateQuoteDraft).not.toHaveBeenCalled();
+  });
+
+  it("calls updateQuoteDraft with the quote id and validated data", async () => {
+    const quote = { id: 1, title: "Nyt tag" } as never;
+    vi.mocked(updateQuoteDraft).mockResolvedValueOnce(quote);
+    const result = await updateQuoteDraftAction(1, { title: "Nyt tag", lineItems: [validLineItem] });
+    expect(updateQuoteDraft).toHaveBeenCalledWith(
+      expect.anything(),
+      1,
+      expect.objectContaining({ title: "Nyt tag" })
+    );
+    expect(result.data).toEqual(quote);
+  });
+
+  it("returns the thrown message as an error instead of throwing", async () => {
+    vi.mocked(updateQuoteDraft).mockRejectedValueOnce(new Error("Kun kladder kan redigeres"));
+    const result = await updateQuoteDraftAction(1, { title: "Nyt tag", lineItems: [] });
+    expect(result.error).toBe("Kun kladder kan redigeres");
+  });
+});
+
+describe("createNewVersionAction", () => {
+  beforeEach(() => {
+    vi.mocked(createNewVersion).mockReset();
+  });
+
+  it("calls createNewVersion with the quote id", async () => {
+    const quote = { id: 2, quoteNumber: "2026-0001", version: 2 } as never;
+    vi.mocked(createNewVersion).mockResolvedValueOnce(quote);
+    const result = await createNewVersionAction(1);
+    expect(createNewVersion).toHaveBeenCalledWith(expect.anything(), 1);
+    expect(result.data).toEqual(quote);
+  });
+
+  it("returns the thrown message as an error instead of throwing", async () => {
+    vi.mocked(createNewVersion).mockRejectedValueOnce(
+      new Error("Et udkast redigeres direkte - det kan ikke få en ny version")
+    );
+    const result = await createNewVersionAction(1);
+    expect(result.error).toBe("Et udkast redigeres direkte - det kan ikke få en ny version");
+  });
+});
+
+describe("duplicateQuoteAction", () => {
+  beforeEach(() => {
+    vi.mocked(duplicateQuote).mockReset();
+  });
+
+  it("calls duplicateQuote with the quote id, target customer and address", async () => {
+    const quote = { id: 3 } as never;
+    vi.mocked(duplicateQuote).mockResolvedValueOnce(quote);
+    const result = await duplicateQuoteAction(1, 5, 9);
+    expect(duplicateQuote).toHaveBeenCalledWith(expect.anything(), 1, 5, 9);
+    expect(result.data).toEqual(quote);
+  });
+
+  it("returns the thrown message as an error instead of throwing", async () => {
+    vi.mocked(duplicateQuote).mockRejectedValueOnce(new Error("Quote not found"));
+    const result = await duplicateQuoteAction(1, 5);
+    expect(result.error).toBe("Quote not found");
+  });
+});
+
+describe("sendQuoteAction", () => {
+  beforeEach(() => {
+    vi.mocked(sendQuote).mockReset();
+  });
+
+  it("calls sendQuote with the quote id", async () => {
+    const quote = { id: 1, status: "sent" } as never;
+    vi.mocked(sendQuote).mockResolvedValueOnce(quote);
+    const result = await sendQuoteAction(1);
+    expect(sendQuote).toHaveBeenCalledWith(expect.anything(), 1);
+    expect(result.data).toEqual(quote);
+  });
+
+  it("returns the thrown message as an error instead of throwing", async () => {
+    vi.mocked(sendQuote).mockRejectedValueOnce(new Error("Kunden har ingen e-mailadresse"));
+    const result = await sendQuoteAction(1);
+    expect(result.error).toBe("Kunden har ingen e-mailadresse");
+  });
+});
+
+describe("sendQuoteFollowUpAction", () => {
+  beforeEach(() => {
+    vi.mocked(sendQuoteFollowUp).mockReset();
+  });
+
+  it("calls sendQuoteFollowUp with the quote id", async () => {
+    const quote = { id: 1, status: "sent" } as never;
+    vi.mocked(sendQuoteFollowUp).mockResolvedValueOnce(quote);
+    const result = await sendQuoteFollowUpAction(1);
+    expect(sendQuoteFollowUp).toHaveBeenCalledWith(expect.anything(), 1);
+    expect(result.data).toEqual(quote);
+  });
+
+  it("returns the thrown message as an error instead of throwing", async () => {
+    vi.mocked(sendQuoteFollowUp).mockRejectedValueOnce(new Error("Kun afsendte tilbud kan få en påmindelse"));
+    const result = await sendQuoteFollowUpAction(1);
+    expect(result.error).toBe("Kun afsendte tilbud kan få en påmindelse");
+  });
+});
