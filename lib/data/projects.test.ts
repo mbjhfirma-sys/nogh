@@ -10,6 +10,8 @@ import {
   deleteAllPhotosForProject,
   deleteAllDocumentsForProject,
   deleteAllNotesForProject,
+  createTestCustomer,
+  deleteTestCustomer,
 } from "@/db/test-helpers";
 import {
   projects,
@@ -47,21 +49,28 @@ import {
   bulkAssignEmployeesToProject,
 } from "./projects";
 import { createExtraWorkCase } from "./extra-work";
+import { createCustomerAddress } from "./customers";
 import type { AppSession } from "./session";
 
 const cleanupUsers: number[] = [];
 const cleanupProjects: number[] = [];
 const cleanupOrgs: number[] = [];
+const cleanupCustomers: number[] = [];
 
 afterEach(async () => {
   const projectIds = cleanupProjects.splice(0);
   const userIds = cleanupUsers.splice(0);
   const orgIds = cleanupOrgs.splice(0);
+  const customerIds = cleanupCustomers.splice(0);
   await Promise.all(projectIds.map(deleteAllAssignmentsForProject));
   await Promise.all(projectIds.map(deleteTestProject));
+  // Customers after projects: projects.customerId/customerAddressId reference
+  // customers/customer_addresses with no cascade, so a still-referencing
+  // project row would block this delete.
+  await Promise.all(customerIds.map(deleteTestCustomer));
   await Promise.all(userIds.map(deleteTestUser));
-  // Orgs last: users/projects above still reference their organization_id
-  // row until their own deletes above have committed.
+  // Orgs last: users/projects/customers above still reference their
+  // organization_id row until their own deletes above have committed.
   await Promise.all(orgIds.map((id) => db.delete(organizations).where(eq(organizations.id, id))));
 });
 
@@ -158,6 +167,26 @@ describe("createProject", () => {
     cleanupUsers.push(owner.id);
 
     await expect(createProject(sessionFor(owner), { name: "No Address" })).rejects.toThrow("Adresse er påkrævet");
+  });
+
+  it("accepts a project's own organization's customerId and customerAddressId", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const session: AppSession = { user: { id: owner.id, role: "owner", organizationId: owner.organizationId } };
+    const customer = await createTestCustomer({ organizationId: owner.organizationId });
+    cleanupCustomers.push(customer.id);
+    const address = await createCustomerAddress(session, customer.id, { address: "Testvej 5" });
+
+    const project = await createProject(session, {
+      name: "x",
+      address: "y",
+      customerId: customer.id,
+      customerAddressId: address.id,
+    });
+    cleanupProjects.push(project.id);
+
+    expect(project.customerId).toBe(customer.id);
+    expect(project.customerAddressId).toBe(address.id);
   });
 });
 
@@ -882,6 +911,43 @@ describe("organization boundary", () => {
     await expect(
       createProject(sessionFor(ownerA), { name: "Sneaky Etape", parentProjectId: orgBProject.id })
     ).rejects.toThrow("Overordnet projekt findes ikke");
+  });
+
+  it("refuses to create a project with another organization's customerId, and creates no row", async () => {
+    const ownerA = await createTestUser({ role: "owner" });
+    cleanupUsers.push(ownerA.id);
+    const { orgB } = await createOrgBFixtures();
+    const customerB = await createTestCustomer({ organizationId: orgB.id });
+    cleanupCustomers.push(customerB.id);
+
+    await expect(
+      createProject(sessionFor(ownerA), { name: "x", address: "y", customerId: customerB.id })
+    ).rejects.toThrow("Not authorized");
+
+    const leaked = await db.select().from(projects).where(eq(projects.customerId, customerB.id));
+    expect(leaked).toHaveLength(0);
+  });
+
+  it("refuses to update a project with another organization's customerAddressId, and leaves it unchanged", async () => {
+    const ownerA = await createTestUser({ role: "owner" });
+    cleanupUsers.push(ownerA.id);
+    const projectA = await createTestProject();
+    cleanupProjects.push(projectA.id);
+    const { orgB, ownerB } = await createOrgBFixtures();
+    const customerB = await createTestCustomer({ organizationId: orgB.id });
+    cleanupCustomers.push(customerB.id);
+    const addressB = await createCustomerAddress(sessionFor(ownerB), customerB.id, { address: "Org B Address" });
+
+    await expect(
+      updateProject(sessionFor(ownerA), projectA.id, {
+        name: projectA.name,
+        address: projectA.address,
+        customerAddressId: addressB.id,
+      })
+    ).rejects.toThrow("Not authorized");
+
+    const [reloaded] = await db.select().from(projects).where(eq(projects.id, projectA.id));
+    expect(reloaded.customerAddressId).toBeNull();
   });
 
   it("refuses to assign an employee to another organization's project", async () => {

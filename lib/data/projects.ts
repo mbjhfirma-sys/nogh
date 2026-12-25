@@ -13,6 +13,8 @@ import {
   scheduleEntries,
   extraWorkCases,
   extraWorkCaseTags,
+  customers,
+  customerAddresses,
 } from "@/db/schema";
 import { copenhagenDateString, copenhagenDateTimeToUTC, formatCopenhagenTime } from "@/lib/time";
 import { addWeeks, addDays } from "@/lib/calendar-week";
@@ -56,6 +58,31 @@ async function requireUserInOrganization(userId: number, organizationId: number)
     .where(and(eq(users.id, userId), eq(users.organizationId, organizationId)))
     .limit(1);
   if (!user) throw new Error("Not authorized");
+}
+
+/**
+ * Same risk as requireProjectInOrganization/requireUserInOrganization but for
+ * a caller-supplied customerId: createProject/updateProject take one as-is,
+ * with no join to check it otherwise - same cross-org-write risk 70c04df
+ * already fixed for project/user ids.
+ */
+async function requireCustomerInOrganization(customerId: number, organizationId: number): Promise<void> {
+  const [customer] = await db
+    .select({ id: customers.id })
+    .from(customers)
+    .where(and(eq(customers.id, customerId), eq(customers.organizationId, organizationId)))
+    .limit(1);
+  if (!customer) throw new Error("Not authorized");
+}
+
+/** Same risk as requireCustomerInOrganization, for the customerAddressId createProject/updateProject also take as-is. */
+async function requireCustomerAddressInOrganization(addressId: number, organizationId: number): Promise<void> {
+  const [address] = await db
+    .select({ id: customerAddresses.id })
+    .from(customerAddresses)
+    .where(and(eq(customerAddresses.id, addressId), eq(customerAddresses.organizationId, organizationId)))
+    .limit(1);
+  if (!address) throw new Error("Not authorized");
 }
 
 /** Postgres foreign_key_violation (23503). The driver wraps the raw pg error under `.cause`, so check both levels. */
@@ -784,6 +811,8 @@ export async function createProject(
     startDate?: string;
     endDate?: string;
     parentProjectId?: number;
+    customerId?: number;
+    customerAddressId?: number;
   }
 ) {
   if (session.user.role !== "owner") {
@@ -825,6 +854,13 @@ export async function createProject(
 
   if (!address) throw new Error("Adresse er påkrævet");
 
+  if (data.customerId != null) {
+    await requireCustomerInOrganization(data.customerId, session.user.organizationId);
+  }
+  if (data.customerAddressId != null) {
+    await requireCustomerAddressInOrganization(data.customerAddressId, session.user.organizationId);
+  }
+
   const [project] = await db
     .insert(projects)
     .values({
@@ -835,6 +871,8 @@ export async function createProject(
       startDate: data.startDate,
       endDate: data.endDate,
       parentProjectId: data.parentProjectId,
+      customerId: data.customerId,
+      customerAddressId: data.customerAddressId,
     })
     .returning();
 
@@ -1136,11 +1174,20 @@ export async function updateProject(
     description?: string;
     startDate?: string;
     endDate?: string;
+    customerId?: number;
+    customerAddressId?: number;
   }
 ) {
   requireOwner(session);
 
   if (!data.address.trim()) throw new Error("Adresse er påkrævet");
+
+  if (data.customerId != null) {
+    await requireCustomerInOrganization(data.customerId, session.user.organizationId);
+  }
+  if (data.customerAddressId != null) {
+    await requireCustomerAddressInOrganization(data.customerAddressId, session.user.organizationId);
+  }
 
   const [updated] = await db
     .update(projects)
@@ -1150,6 +1197,8 @@ export async function updateProject(
       description: data.description,
       startDate: data.startDate,
       endDate: data.endDate,
+      customerId: data.customerId,
+      customerAddressId: data.customerAddressId,
     })
     .where(and(eq(projects.id, projectId), eq(projects.organizationId, session.user.organizationId)))
     .returning();
