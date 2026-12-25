@@ -1,7 +1,15 @@
 import { describe, it, expect, afterEach } from "vitest";
 import { eq } from "drizzle-orm";
-import { createTestUser, deleteTestUser, createTestCustomer, deleteTestCustomer } from "@/db/test-helpers";
-import { customerContacts, customerAddresses, projects, organizations } from "@/db/schema";
+import {
+  createTestUser,
+  deleteTestUser,
+  createTestCustomer,
+  deleteTestCustomer,
+  deleteAllAssignmentsForProject,
+  deleteAllPhotosForProject,
+  deleteAllDocumentsForProject,
+} from "@/db/test-helpers";
+import { customerContacts, customerAddresses, projects, projectPhotos, projectDocuments, organizations } from "@/db/schema";
 import { db } from "@/db";
 import {
   listCustomers,
@@ -13,7 +21,9 @@ import {
   createCustomerAddress,
   updateCustomerAddress,
   listAddressesForCustomer,
+  getAddressHistory,
 } from "./customers";
+import { createProject } from "./projects";
 import type { AppSession } from "./session";
 
 const cleanupUsers: number[] = [];
@@ -22,7 +32,13 @@ const cleanupProjects: number[] = [];
 const cleanupOrgs: number[] = [];
 
 afterEach(async () => {
-  for (const id of cleanupProjects.splice(0)) await db.delete(projects).where(eq(projects.id, id));
+  for (const id of cleanupProjects.splice(0)) {
+    // createProject (used by the address-history tests below) auto-assigns
+    // every active carpenter in the organization - clear those rows first or
+    // the project delete fails on a foreign-key violation.
+    await deleteAllAssignmentsForProject(id);
+    await db.delete(projects).where(eq(projects.id, id));
+  }
   for (const id of cleanupCustomers.splice(0)) await deleteTestCustomer(id);
   for (const id of cleanupUsers.splice(0)) await deleteTestUser(id);
   // Orgs last: users/customers above still reference their organization_id
@@ -277,5 +293,75 @@ describe("organization boundary", () => {
 
     const fromB = await listCustomers(ownerSession(ownerB));
     expect(fromB.some((c) => c.id === customerA.id)).toBe(false);
+  });
+});
+
+describe("address history", () => {
+  it("lists every project that ever pointed at this address, newest first, with its photos and documents", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const customer = await createTestCustomer({ organizationId: owner.organizationId });
+    cleanupCustomers.push(customer.id);
+    const address = await createCustomerAddress(ownerSession(owner), customer.id, { address: "Historievej 1" });
+
+    const older = await createProject(ownerSession(owner), {
+      name: "Ældre Projekt",
+      address: "Historievej 1",
+      customerAddressId: address.id,
+    });
+    cleanupProjects.push(older.id);
+    const newer = await createProject(ownerSession(owner), {
+      name: "Nyere Projekt",
+      address: "Historievej 1",
+      customerAddressId: address.id,
+    });
+    cleanupProjects.push(newer.id);
+
+    await db.insert(projectPhotos).values({
+      projectId: older.id,
+      userId: owner.id,
+      blobUrl: "https://blob.test/historik-a.jpg",
+      organizationId: owner.organizationId,
+    });
+    await db.insert(projectDocuments).values({
+      projectId: newer.id,
+      uploadedBy: owner.id,
+      blobUrl: "https://blob.test/historik-a.pdf",
+      filename: "historik.pdf",
+      organizationId: owner.organizationId,
+    });
+
+    // Org B has its own, identically-shaped address ("same-shaped") - its
+    // project must never leak into Org A's history for address.id.
+    const ownerB = await createOwnerInNewOrg(cleanupOrgs, cleanupUsers, "Org B (customers.test address history)");
+    const customerB = await createTestCustomer({ organizationId: ownerB.organizationId });
+    cleanupCustomers.push(customerB.id);
+    const addressB = await createCustomerAddress(ownerSession(ownerB), customerB.id, { address: "Historievej 1" });
+    const projectB = await createProject(ownerSession(ownerB), {
+      name: "Org B Projekt",
+      address: "Historievej 1",
+      customerAddressId: addressB.id,
+    });
+    cleanupProjects.push(projectB.id);
+
+    try {
+      const history = await getAddressHistory(ownerSession(owner), address.id);
+
+      expect(history.map((h) => h.projectId)).toEqual([newer.id, older.id]);
+      expect(history.some((h) => h.projectId === projectB.id)).toBe(false);
+
+      const newerEntry = history.find((h) => h.projectId === newer.id)!;
+      expect(newerEntry.projectName).toBe("Nyere Projekt");
+      expect(newerEntry.projectStatus).toBe("planned");
+      expect(newerEntry.photoUrls).toEqual([]);
+      expect(newerEntry.documents).toEqual([{ url: "https://blob.test/historik-a.pdf", filename: "historik.pdf" }]);
+
+      const olderEntry = history.find((h) => h.projectId === older.id)!;
+      expect(olderEntry.photoUrls).toEqual(["https://blob.test/historik-a.jpg"]);
+      expect(olderEntry.documents).toEqual([]);
+    } finally {
+      await deleteAllPhotosForProject(older.id);
+      await deleteAllDocumentsForProject(newer.id);
+    }
   });
 });

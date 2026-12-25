@@ -1,6 +1,6 @@
-import { and, eq } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
-import { customers, customerContacts, customerAddresses, projects } from "@/db/schema";
+import { customers, customerContacts, customerAddresses, projects, projectPhotos, projectDocuments } from "@/db/schema";
 import type { AppSession } from "./session";
 
 function requireOwner(session: AppSession) {
@@ -21,6 +21,21 @@ async function requireCustomerInOrganization(customerId: number, organizationId:
     .where(and(eq(customers.id, customerId), eq(customers.organizationId, organizationId)))
     .limit(1);
   if (!customer) throw new Error("Customer not found");
+}
+
+/**
+ * Same shape as projects.ts's own requireCustomerAddressInOrganization: a
+ * caller-supplied addressId with no join to check it otherwise. Duplicated
+ * here rather than imported - same file-local convention as
+ * requireCustomerInOrganization above.
+ */
+async function requireCustomerAddressInOrganization(addressId: number, organizationId: number): Promise<void> {
+  const [address] = await db
+    .select({ id: customerAddresses.id })
+    .from(customerAddresses)
+    .where(and(eq(customerAddresses.id, addressId), eq(customerAddresses.organizationId, organizationId)))
+    .limit(1);
+  if (!address) throw new Error("Not authorized");
 }
 
 export type Customer = {
@@ -241,4 +256,54 @@ export async function listAddressesForCustomer(session: AppSession, customerId: 
     .where(
       and(eq(customerAddresses.customerId, customerId), eq(customerAddresses.organizationId, session.user.organizationId))
     );
+}
+
+export type AddressHistoryEntry = {
+  projectId: number;
+  projectName: string;
+  projectStatus: string;
+  projectCreatedAt: Date;
+  photoUrls: string[];
+  documents: { url: string; filename: string }[];
+};
+
+/**
+ * Every project that has ever pointed its customerAddressId at this address
+ * ("Ejendomskort"/property card), newest first, with the photos/documents
+ * logged against each one. Direct db joins to projectPhotos/projectDocuments,
+ * same pattern as projects.ts's own getProjectActivity.
+ */
+export async function getAddressHistory(session: AppSession, addressId: number): Promise<AddressHistoryEntry[]> {
+  requireOwner(session);
+  await requireCustomerAddressInOrganization(addressId, session.user.organizationId);
+
+  const addressProjects = await db
+    .select({ id: projects.id, name: projects.name, status: projects.status, createdAt: projects.createdAt })
+    .from(projects)
+    .where(eq(projects.customerAddressId, addressId))
+    .orderBy(desc(projects.id));
+
+  if (addressProjects.length === 0) return [];
+
+  const projectIds = addressProjects.map((p) => p.id);
+
+  const [photoRows, docRows] = await Promise.all([
+    db
+      .select({ projectId: projectPhotos.projectId, blobUrl: projectPhotos.blobUrl })
+      .from(projectPhotos)
+      .where(inArray(projectPhotos.projectId, projectIds)),
+    db
+      .select({ projectId: projectDocuments.projectId, blobUrl: projectDocuments.blobUrl, filename: projectDocuments.filename })
+      .from(projectDocuments)
+      .where(inArray(projectDocuments.projectId, projectIds)),
+  ]);
+
+  return addressProjects.map((project) => ({
+    projectId: project.id,
+    projectName: project.name,
+    projectStatus: project.status,
+    projectCreatedAt: project.createdAt,
+    photoUrls: photoRows.filter((p) => p.projectId === project.id).map((p) => p.blobUrl),
+    documents: docRows.filter((d) => d.projectId === project.id).map((d) => ({ url: d.blobUrl, filename: d.filename })),
+  }));
 }
