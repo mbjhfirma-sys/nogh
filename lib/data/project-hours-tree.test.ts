@@ -31,11 +31,12 @@ afterEach(async () => {
   await Promise.all(userIds.map(deleteTestUser));
 });
 
-function sessionFor(user: { id: number; role: "owner" | "carpenter" }): AppSession {
-  return { user: { id: user.id, role: user.role } };
+function sessionFor(user: { id: number; role: "owner" | "carpenter"; organizationId: number }): AppSession {
+  return { user: { id: user.id, role: user.role, organizationId: user.organizationId } };
 }
 
 async function insertEntry(opts: {
+  organizationId: number;
   userId: number;
   projectId: number;
   startedAt: string;
@@ -46,6 +47,7 @@ async function insertEntry(opts: {
   const [entry] = await db
     .insert(timeEntries)
     .values({
+      organizationId: opts.organizationId,
       userId: opts.userId,
       projectId: opts.projectId,
       type: "work",
@@ -74,9 +76,9 @@ describe("getProjectHoursTree", () => {
     const blokA = await createProject(sessionFor(owner), { name: "Blok A", parentProjectId: etape.id });
     const blokB = await createProject(sessionFor(owner), { name: "Blok B", parentProjectId: etape.id });
 
-    const entryA = await insertEntry({ userId: carpenter.id, projectId: blokA.id, startedAt: "2026-09-08T07:00:00Z", endedAt: "2026-09-08T08:00:00Z" }); // 60 min
-    const entryB = await insertEntry({ userId: carpenter.id, projectId: blokB.id, startedAt: "2026-09-08T07:00:00Z", endedAt: "2026-09-08T08:30:00Z" }); // 90 min
-    const entryEtape = await insertEntry({ userId: carpenter.id, projectId: etape.id, startedAt: "2026-09-08T09:00:00Z", endedAt: "2026-09-08T09:30:00Z" }); // 30 min, logged directly on the Etape
+    const entryA = await insertEntry({ organizationId: blokA.organizationId, userId: carpenter.id, projectId: blokA.id, startedAt: "2026-09-08T07:00:00Z", endedAt: "2026-09-08T08:00:00Z" }); // 60 min
+    const entryB = await insertEntry({ organizationId: blokB.organizationId, userId: carpenter.id, projectId: blokB.id, startedAt: "2026-09-08T07:00:00Z", endedAt: "2026-09-08T08:30:00Z" }); // 90 min
+    const entryEtape = await insertEntry({ organizationId: etape.organizationId, userId: carpenter.id, projectId: etape.id, startedAt: "2026-09-08T09:00:00Z", endedAt: "2026-09-08T09:30:00Z" }); // 30 min, logged directly on the Etape
 
     try {
       const tree = await getProjectHoursTree(sessionFor(owner), top.id);
@@ -114,8 +116,9 @@ describe("getProjectHoursTree", () => {
     cleanupProjects.push(project.id);
     const workCase = await createExtraWorkCase(sessionFor(owner), { projectId: project.id, title: "Ekstra" });
 
-    const entry1 = await insertEntry({ userId: carpenter.id, projectId: project.id, startedAt: "2026-09-08T07:00:00Z", endedAt: "2026-09-08T09:00:00Z" });
+    const entry1 = await insertEntry({ organizationId: project.organizationId, userId: carpenter.id, projectId: project.id, startedAt: "2026-09-08T07:00:00Z", endedAt: "2026-09-08T09:00:00Z" });
     const entry2 = await insertEntry({
+      organizationId: project.organizationId,
       userId: carpenter.id,
       projectId: project.id,
       startedAt: "2026-09-08T09:00:00Z",
@@ -144,9 +147,9 @@ describe("getProjectHoursTree", () => {
     const project = await createTestProject();
     cleanupProjects.push(project.id);
 
-    const e1 = await insertEntry({ userId: carpenterA.id, projectId: project.id, startedAt: "2026-09-08T07:00:00Z", endedAt: "2026-09-08T08:00:00Z" }); // 60 min, A, in-range
-    const e2 = await insertEntry({ userId: carpenterB.id, projectId: project.id, startedAt: "2026-09-08T07:00:00Z", endedAt: "2026-09-08T08:00:00Z" }); // 60 min, B
-    const e3 = await insertEntry({ userId: carpenterA.id, projectId: project.id, startedAt: "2026-09-20T07:00:00Z", endedAt: "2026-09-20T08:00:00Z" }); // 60 min, A, out-of-range
+    const e1 = await insertEntry({ organizationId: project.organizationId, userId: carpenterA.id, projectId: project.id, startedAt: "2026-09-08T07:00:00Z", endedAt: "2026-09-08T08:00:00Z" }); // 60 min, A, in-range
+    const e2 = await insertEntry({ organizationId: project.organizationId, userId: carpenterB.id, projectId: project.id, startedAt: "2026-09-08T07:00:00Z", endedAt: "2026-09-08T08:00:00Z" }); // 60 min, B
+    const e3 = await insertEntry({ organizationId: project.organizationId, userId: carpenterA.id, projectId: project.id, startedAt: "2026-09-20T07:00:00Z", endedAt: "2026-09-20T08:00:00Z" }); // 60 min, A, out-of-range
 
     try {
       const byEmployee = await getProjectHoursTree(sessionFor(owner), project.id, { employeeId: carpenterA.id });
@@ -174,7 +177,7 @@ describe("getProjectHoursTree", () => {
 
     await expect(getProjectHoursTree(sessionFor(carpenter), project.id)).rejects.toThrow("Not authorized");
 
-    await db.insert(projectAssignments).values({ projectId: project.id, userId: carpenter.id });
+    await db.insert(projectAssignments).values({ organizationId: project.organizationId, projectId: project.id, userId: carpenter.id });
     await expect(getProjectHoursTree(sessionFor(carpenter), project.id)).resolves.toMatchObject({ id: project.id });
   });
 });
@@ -188,7 +191,7 @@ describe("getProjectHoursDetail", () => {
     const project = await createTestProject();
     cleanupProjects.push(project.id);
 
-    const entry = await insertEntry({ userId: carpenter.id, projectId: project.id, startedAt: "2026-09-08T07:00:00Z", endedAt: "2026-09-08T11:00:00Z" });
+    const entry = await insertEntry({ organizationId: project.organizationId, userId: carpenter.id, projectId: project.id, startedAt: "2026-09-08T07:00:00Z", endedAt: "2026-09-08T11:00:00Z" });
 
     try {
       const entries = await getProjectHoursDetail(sessionFor(owner), project.id);
@@ -209,7 +212,7 @@ describe("getProjectHoursDetail", () => {
     const projectB = await createTestProject({ name: "Project B" });
     cleanupProjects.push(projectB.id);
 
-    const entry = await insertEntry({ userId: carpenter.id, projectId: projectB.id, startedAt: "2026-09-08T07:00:00Z", endedAt: "2026-09-08T08:00:00Z" });
+    const entry = await insertEntry({ organizationId: projectB.organizationId, userId: carpenter.id, projectId: projectB.id, startedAt: "2026-09-08T07:00:00Z", endedAt: "2026-09-08T08:00:00Z" });
 
     try {
       const entries = await getProjectHoursDetail(sessionFor(owner), projectA.id);
@@ -231,8 +234,8 @@ describe("getHistoricalHoursComparison", () => {
     const etape = await createProject(sessionFor(owner), { name: "Etape 1", parentProjectId: top.id });
     await updateProjectTarget(sessionFor(owner), etape.id, 120);
 
-    const entryTop = await insertEntry({ userId: carpenter.id, projectId: top.id, startedAt: "2026-09-08T07:00:00Z", endedAt: "2026-09-08T08:00:00Z" }); // 60 min on top
-    const entryEtape = await insertEntry({ userId: carpenter.id, projectId: etape.id, startedAt: "2026-09-08T07:00:00Z", endedAt: "2026-09-08T08:30:00Z" }); // 90 min on etape
+    const entryTop = await insertEntry({ organizationId: top.organizationId, userId: carpenter.id, projectId: top.id, startedAt: "2026-09-08T07:00:00Z", endedAt: "2026-09-08T08:00:00Z" }); // 60 min on top
+    const entryEtape = await insertEntry({ organizationId: etape.organizationId, userId: carpenter.id, projectId: etape.id, startedAt: "2026-09-08T07:00:00Z", endedAt: "2026-09-08T08:30:00Z" }); // 90 min on etape
 
     try {
       const rows = await getHistoricalHoursComparison(sessionFor(owner), [top.id, etape.id]);

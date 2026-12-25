@@ -2,7 +2,7 @@ import { requireOwnerSession } from "@/lib/data/session";
 import { listProjects } from "@/lib/data/projects";
 import { getTodayTeamStatus, getTodayTotalMinutes, getMissingRegistrations } from "@/lib/data/time-entries";
 import { getNotifications } from "@/lib/data/notifications";
-import { getRecentActivity, getActiveProjectsWithProgress } from "@/lib/data/dashboard";
+import { getRecentActivity, getActiveProjectsWithProgress, getActiveProjectsBonusOverview } from "@/lib/data/dashboard";
 import { listMaterialRequests } from "@/lib/data/materials";
 import { DailyBriefing } from "@/components/dashboard/daily-briefing";
 import { SummaryCards } from "@/components/dashboard/summary-cards";
@@ -11,6 +11,7 @@ import { ActiveProjectsList } from "@/components/dashboard/active-projects-list"
 import { WeatherForecast } from "@/components/dashboard/weather-forecast";
 import { MaterialDeliveries } from "@/components/dashboard/material-deliveries";
 import { QuickActions } from "@/components/dashboard/quick-actions";
+import { BonusOverview } from "@/components/dashboard/bonus-overview";
 import { formatCopenhagenDayLabel, copenhagenGreeting } from "@/lib/time";
 import { getVordingborgForecast } from "@/lib/weather";
 
@@ -27,6 +28,7 @@ export default async function DashboardPage() {
     activeProjects,
     forecast,
     approvedMaterialRequests,
+    bonusOverview,
   ] = await Promise.all([
     getTodayTeamStatus(session),
     listProjects(session),
@@ -37,6 +39,7 @@ export default async function DashboardPage() {
     getActiveProjectsWithProgress(session),
     getVordingborgForecast(),
     listMaterialRequests(session, "approved"),
+    getActiveProjectsBonusOverview(session),
   ]);
 
   const activeProjectsCount = allProjects.filter((p) => p.status === "active").length;
@@ -81,6 +84,10 @@ export default async function DashboardPage() {
       <div className="animate-nh-rise grid grid-cols-1 xl:grid-cols-2 gap-gutter" style={{ animationDelay: "240ms" }}>
         <ActiveProjectsList projects={activeProjects} />
         <QuickActions />
+      </div>
+
+      <div className="animate-nh-rise" style={{ animationDelay: "300ms" }}>
+        <BonusOverview projects={bonusOverview.projects} />
       </div>
     </div>
   );

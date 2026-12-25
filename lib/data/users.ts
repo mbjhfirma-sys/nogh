@@ -2,7 +2,7 @@ import { and, eq, gte, isNull, lt } from "drizzle-orm";
 import { db } from "@/db";
 import { users, timeEntries, projectAssignments, projects } from "@/db/schema";
 import { hashPassword } from "@/lib/password";
-import { normalizeUsername, isValidUsername } from "@/lib/username";
+import { normalizeUsername, isValidUsername, normalizeEmail } from "@/lib/username";
 import { copenhagenDateTimeToUTC, copenhagenDateString } from "@/lib/time";
 import { addWeeks, fullWeekDates } from "@/lib/calendar-week";
 import type { AppSession } from "./session";
@@ -15,7 +15,7 @@ function requireOwner(session: AppSession) {
 
 export async function listCarpenters(session: AppSession, options?: { includeArchived?: boolean }) {
   requireOwner(session);
-  const conditions = [eq(users.role, "carpenter")];
+  const conditions = [eq(users.role, "carpenter"), eq(users.organizationId, session.user.organizationId)];
   if (!options?.includeArchived) conditions.push(isNull(users.archivedAt));
   return db
     .select({
@@ -38,7 +38,7 @@ export async function setCarpenterArchived(session: AppSession, userId: number, 
   const [carpenter] = await db
     .select({ id: users.id })
     .from(users)
-    .where(and(eq(users.id, userId), eq(users.role, "carpenter")))
+    .where(and(eq(users.id, userId), eq(users.role, "carpenter"), eq(users.organizationId, session.user.organizationId)))
     .limit(1);
   if (!carpenter) throw new Error("Employee not found");
   await db.update(users).set({ archivedAt: archived ? new Date() : null }).where(eq(users.id, carpenter.id));
@@ -46,24 +46,37 @@ export async function setCarpenterArchived(session: AppSession, userId: number, 
 
 export async function createCarpenter(
   session: AppSession,
-  data: { name: string; username: string; password: string }
+  data: { name: string; username: string; email: string; password: string }
 ) {
   requireOwner(session);
   const username = normalizeUsername(data.username);
   if (!isValidUsername(username)) {
     throw new Error("Brugernavn skal være 3-30 tegn (kun bogstaver, tal og understreg)");
   }
+  const email = normalizeEmail(data.email);
+  if (!email) {
+    throw new Error("E-mail er påkrævet");
+  }
 
-  const [existing] = await db.select({ id: users.id }).from(users).where(eq(users.username, username)).limit(1);
-  if (existing) {
+  const [existingUsername] = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(and(eq(users.username, username), eq(users.organizationId, session.user.organizationId)))
+    .limit(1);
+  if (existingUsername) {
     throw new Error("Brugernavn er allerede i brug");
+  }
+
+  const [existingEmail] = await db.select({ id: users.id }).from(users).where(eq(users.email, email)).limit(1);
+  if (existingEmail) {
+    throw new Error("E-mailadressen er allerede i brug");
   }
 
   const passwordHash = await hashPassword(data.password);
   const [carpenter] = await db
     .insert(users)
-    .values({ name: data.name, username, passwordHash, role: "carpenter" })
-    .returning({ id: users.id, name: users.name, username: users.username, role: users.role });
+    .values({ organizationId: session.user.organizationId, name: data.name, username, email, passwordHash, role: "carpenter" })
+    .returning({ id: users.id, name: users.name, username: users.username, email: users.email, role: users.role });
   return carpenter;
 }
 
@@ -73,7 +86,7 @@ export async function resetCarpenterPassword(session: AppSession, userId: number
   const [carpenter] = await db
     .select({ id: users.id })
     .from(users)
-    .where(and(eq(users.id, userId), eq(users.role, "carpenter")))
+    .where(and(eq(users.id, userId), eq(users.role, "carpenter"), eq(users.organizationId, session.user.organizationId)))
     .limit(1);
   if (!carpenter) throw new Error("Employee not found");
 
@@ -87,7 +100,7 @@ export async function updateCarpenterUsername(session: AppSession, userId: numbe
   const [carpenter] = await db
     .select({ id: users.id })
     .from(users)
-    .where(and(eq(users.id, userId), eq(users.role, "carpenter")))
+    .where(and(eq(users.id, userId), eq(users.role, "carpenter"), eq(users.organizationId, session.user.organizationId)))
     .limit(1);
   if (!carpenter) throw new Error("Employee not found");
 
@@ -96,7 +109,11 @@ export async function updateCarpenterUsername(session: AppSession, userId: numbe
     throw new Error("Brugernavn skal være 3-30 tegn (kun bogstaver, tal og understreg)");
   }
 
-  const [existing] = await db.select({ id: users.id }).from(users).where(eq(users.username, username)).limit(1);
+  const [existing] = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(and(eq(users.username, username), eq(users.organizationId, session.user.organizationId)))
+    .limit(1);
   if (existing && existing.id !== carpenter.id) {
     throw new Error("Brugernavnet er allerede i brug");
   }
@@ -123,7 +140,7 @@ export async function getCarpenter(session: AppSession, userId: number) {
       archivedAt: users.archivedAt,
     })
     .from(users)
-    .where(and(eq(users.id, userId), eq(users.role, "carpenter")))
+    .where(and(eq(users.id, userId), eq(users.role, "carpenter"), eq(users.organizationId, session.user.organizationId)))
     .limit(1);
   if (!carpenter) throw new Error("Employee not found");
   return carpenter;
@@ -173,6 +190,12 @@ async function computeWeekHours(userId: number, weekStart: string) {
 
 export async function getEmployeeWeekHours(session: AppSession, userId: number, weekStart: string) {
   requireOwner(session);
+  const [carpenter] = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(and(eq(users.id, userId), eq(users.organizationId, session.user.organizationId)))
+    .limit(1);
+  if (!carpenter) throw new Error("Employee not found");
   return computeWeekHours(userId, weekStart);
 }
 
@@ -208,5 +231,5 @@ export async function getEmployeeProjects(session: AppSession, userId: number) {
     })
     .from(projectAssignments)
     .innerJoin(projects, eq(projectAssignments.projectId, projects.id))
-    .where(eq(projectAssignments.userId, userId));
+    .where(and(eq(projectAssignments.userId, userId), eq(projects.organizationId, session.user.organizationId)));
 }

@@ -17,6 +17,24 @@ function requireOwner(session: AppSession) {
   }
 }
 
+/**
+ * Validated up front, before any write - mirrors createTimeEntry's pattern
+ * in time-entries.ts. ensureProjectAssignment also checks both ids, but it
+ * only runs after createScheduleEntry/moveScheduleEntry's own insert/update
+ * has already committed, which would leave a schedule_entries row pointing
+ * at a foreign organization's project or user if this ran first.
+ */
+async function requireSameOrgProjectAndUser(organizationId: number, projectId: number, userId: number): Promise<void> {
+  const [project] = await db.select({ organizationId: projects.organizationId }).from(projects).where(eq(projects.id, projectId)).limit(1);
+  if (!project || project.organizationId !== organizationId) {
+    throw new Error("Not authorized");
+  }
+  const [user] = await db.select({ organizationId: users.organizationId }).from(users).where(eq(users.id, userId)).limit(1);
+  if (!user || user.organizationId !== organizationId) {
+    throw new Error("Not authorized");
+  }
+}
+
 export async function getWeekSchedule(session: AppSession, weekStart: string) {
   requireOwner(session);
   const weekEnd = addDays(weekStart, 6);
@@ -35,7 +53,13 @@ export async function getWeekSchedule(session: AppSession, weekStart: string) {
     .from(scheduleEntries)
     .innerJoin(projects, eq(scheduleEntries.projectId, projects.id))
     .innerJoin(users, eq(scheduleEntries.userId, users.id))
-    .where(and(gte(scheduleEntries.date, weekStart), lte(scheduleEntries.date, weekEnd)));
+    .where(
+      and(
+        eq(scheduleEntries.organizationId, session.user.organizationId),
+        gte(scheduleEntries.date, weekStart),
+        lte(scheduleEntries.date, weekEnd)
+      )
+    );
 }
 
 export async function getMyWeekSchedule(session: AppSession, weekStart: string) {
@@ -53,7 +77,12 @@ export async function getMyWeekSchedule(session: AppSession, weekStart: string) 
     .from(scheduleEntries)
     .innerJoin(projects, eq(scheduleEntries.projectId, projects.id))
     .where(
-      and(eq(scheduleEntries.userId, session.user.id), gte(scheduleEntries.date, weekStart), lte(scheduleEntries.date, weekEnd))
+      and(
+        eq(scheduleEntries.organizationId, session.user.organizationId),
+        eq(scheduleEntries.userId, session.user.id),
+        gte(scheduleEntries.date, weekStart),
+        lte(scheduleEntries.date, weekEnd)
+      )
     );
 }
 
@@ -79,6 +108,7 @@ export async function createScheduleEntry(
   data: { projectId: number; userId: number; date: string; startTime: string; endTime: string }
 ) {
   requireOwner(session);
+  await requireSameOrgProjectAndUser(session.user.organizationId, data.projectId, data.userId);
   const [entry] = await db
     .insert(scheduleEntries)
     .values({ ...data, organizationId: session.user.organizationId })
@@ -94,7 +124,23 @@ export async function moveScheduleEntry(
   changes: Partial<{ projectId: number; userId: number; date: string; startTime: string; endTime: string }>
 ) {
   requireOwner(session);
-  const [entry] = await db.update(scheduleEntries).set(changes).where(eq(scheduleEntries.id, entryId)).returning();
+  const [current] = await db
+    .select({ projectId: scheduleEntries.projectId, userId: scheduleEntries.userId })
+    .from(scheduleEntries)
+    .where(and(eq(scheduleEntries.id, entryId), eq(scheduleEntries.organizationId, session.user.organizationId)))
+    .limit(1);
+  if (!current) throw new Error("Schedule entry not found");
+  await requireSameOrgProjectAndUser(
+    session.user.organizationId,
+    changes.projectId ?? current.projectId,
+    changes.userId ?? current.userId
+  );
+
+  const [entry] = await db
+    .update(scheduleEntries)
+    .set(changes)
+    .where(and(eq(scheduleEntries.id, entryId), eq(scheduleEntries.organizationId, session.user.organizationId)))
+    .returning();
   if (!entry) throw new Error("Schedule entry not found");
   await ensureProjectAssignment(session, entry.projectId, entry.userId);
   await logActivity(session, "moved", entry);
@@ -103,8 +149,9 @@ export async function moveScheduleEntry(
 
 export async function deleteScheduleEntry(session: AppSession, entryId: number) {
   requireOwner(session);
-  const [entry] = await db.select().from(scheduleEntries).where(eq(scheduleEntries.id, entryId)).limit(1);
-  await db.delete(scheduleEntries).where(eq(scheduleEntries.id, entryId));
+  const orgFilter = and(eq(scheduleEntries.id, entryId), eq(scheduleEntries.organizationId, session.user.organizationId));
+  const [entry] = await db.select().from(scheduleEntries).where(orgFilter).limit(1);
+  await db.delete(scheduleEntries).where(orgFilter);
   if (entry) {
     await logActivity(session, "deleted", entry);
   }
@@ -130,6 +177,7 @@ export async function getRecentScheduleActivity(session: AppSession, limit = 6) 
     .innerJoin(actorUsers, eq(scheduleActivity.actorUserId, actorUsers.id))
     .innerJoin(targetUsers, eq(scheduleActivity.targetUserId, targetUsers.id))
     .innerJoin(projects, eq(scheduleActivity.projectId, projects.id))
+    .where(eq(scheduleActivity.organizationId, session.user.organizationId))
     .orderBy(desc(scheduleActivity.createdAt))
     .limit(limit);
 }
@@ -148,7 +196,7 @@ export async function getMyRecentScheduleActivity(session: AppSession, limit = 6
     .from(scheduleActivity)
     .innerJoin(actorUsers, eq(scheduleActivity.actorUserId, actorUsers.id))
     .innerJoin(projects, eq(scheduleActivity.projectId, projects.id))
-    .where(eq(scheduleActivity.targetUserId, session.user.id))
+    .where(and(eq(scheduleActivity.organizationId, session.user.organizationId), eq(scheduleActivity.targetUserId, session.user.id)))
     .orderBy(desc(scheduleActivity.createdAt))
     .limit(limit);
 }

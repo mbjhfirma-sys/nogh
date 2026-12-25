@@ -1,4 +1,4 @@
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { projectDocuments, users } from "@/db/schema";
 import type { AppSession } from "./session";
@@ -17,7 +17,7 @@ export async function listProjectDocuments(session: AppSession, projectId: numbe
     })
     .from(projectDocuments)
     .innerJoin(users, eq(projectDocuments.uploadedBy, users.id))
-    .where(eq(projectDocuments.projectId, projectId))
+    .where(and(eq(projectDocuments.projectId, projectId), eq(projectDocuments.organizationId, session.user.organizationId)))
     .orderBy(desc(projectDocuments.createdAt));
 }
 
@@ -29,7 +29,13 @@ export async function createProjectDocument(
   await getProjectDetail(session, projectId);
   const [document] = await db
     .insert(projectDocuments)
-    .values({ projectId, uploadedBy: session.user.id, blobUrl: data.blobUrl, filename: data.filename })
+    .values({
+      organizationId: session.user.organizationId,
+      projectId,
+      uploadedBy: session.user.id,
+      blobUrl: data.blobUrl,
+      filename: data.filename,
+    })
     .returning();
   return document;
 }

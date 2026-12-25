@@ -159,9 +159,9 @@ export async function saveMyDayEntries(session: AppSession, date: string, items:
     let bonusEligible: boolean;
 
     if (item.extraWorkCaseId != null) {
-      const workCase = await getExtraWorkCaseById(item.extraWorkCaseId);
+      const workCase = await getExtraWorkCaseById(session.user.organizationId, item.extraWorkCaseId);
       if (!workCase) throw new Error("Ekstraopgave findes ikke");
-      const allowed = await canLogExtraWork(session.user.id, workCase.projectId);
+      const allowed = await canLogExtraWork(session.user.organizationId, session.user.id, workCase.projectId);
       if (!allowed) throw new Error("Not authorized");
       resolvedProjectId = workCase.projectId;
       resolvedExtraWorkCaseId = workCase.id;
@@ -564,11 +564,11 @@ function logTimeEntryActivity(
  * from pairing workType=normal semantics with an extra-work case's number, or
  * attaching a case from one project's tree to a time entry on another.
  */
-async function resolveExtraWork(extraWorkCaseId: number | null | undefined) {
+async function resolveExtraWork(organizationId: number, extraWorkCaseId: number | null | undefined) {
   if (extraWorkCaseId == null) {
     return { extraWorkCaseId: null as number | null, bonusEligible: true };
   }
-  const workCase = await getExtraWorkCaseById(extraWorkCaseId);
+  const workCase = await getExtraWorkCaseById(organizationId, extraWorkCaseId);
   if (!workCase) throw new Error("Ekstraopgave findes ikke");
   return { projectId: workCase.projectId, extraWorkCaseId: workCase.id, bonusEligible: false };
 }
@@ -584,7 +584,7 @@ export async function updateTimeEntry(
   if (endedAt <= startedAt) throw new Error("Sluttidspunkt skal være efter starttidspunkt");
 
   const classification =
-    changes.extraWorkCaseId !== undefined ? await resolveExtraWork(changes.extraWorkCaseId) : {};
+    changes.extraWorkCaseId !== undefined ? await resolveExtraWork(session.user.organizationId, changes.extraWorkCaseId) : {};
 
   const [entry] = await db
     .update(timeEntries)
@@ -622,7 +622,7 @@ export async function createTimeEntry(
   requireOwner(session);
   const { projectId, extraWorkCaseId, bonusEligible } = {
     projectId: data.projectId,
-    ...(await resolveExtraWork(data.extraWorkCaseId)),
+    ...(await resolveExtraWork(session.user.organizationId, data.extraWorkCaseId)),
   };
 
   const [targetUser] = await db

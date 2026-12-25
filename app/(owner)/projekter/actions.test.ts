@@ -63,6 +63,17 @@ describe("createProjectAction", () => {
     expect(result.error).toBeUndefined();
     expect(notifyChange).toHaveBeenCalledTimes(1);
   });
+
+  it("passes a chosen customerId and customerAddressId through to createProject", async () => {
+    vi.mocked(createProject).mockResolvedValueOnce({ id: 1, name: "Test", username: "" } as never);
+    await createProjectAction(
+      formDataWith({ name: "Test", address: "Vejen 1", customerId: "3", customerAddressId: "7" }),
+    );
+    expect(createProject).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ customerId: 3, customerAddressId: 7 }),
+    );
+  });
 });
 
 describe("deleteProjectAction", () => {

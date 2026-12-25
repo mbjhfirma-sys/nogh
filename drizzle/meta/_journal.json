@@ -176,6 +176,27 @@
       "when": 1798112995221,
       "tag": "0024_mysterious_genesis",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1798131258179,
+      "tag": "0025_fat_firelord",
+      "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1798164847866,
+      "tag": "0026_certain_tarot",
+      "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1798219705808,
+      "tag": "0027_icy_skrulls",
+      "breakpoints": true
     }
   ]
 }

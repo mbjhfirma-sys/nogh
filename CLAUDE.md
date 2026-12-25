@@ -49,6 +49,23 @@ was still asserting on.
   subscribes with. If any of the six is missing, both sides degrade silently to
   no live updates rather than throwing — see the missing-env-var guards in those
   two files. Must be set on the production host too, not just `.env.local`.
+- `RESEND_API_KEY`, `RESEND_FROM_EMAIL` — Resend email credentials, read by
+  `lib/email.ts`'s `sendEmail()` (`RESEND_FROM_EMAIL` is the verified sender, e.g.
+  `Nogh <noreply@…>`). **Not currently configured in this environment** — if either is
+  missing, `sendEmail()` returns `{ ok: false, error: "..." }` (distinct from a real
+  provider-side failure, which returns the same shape with the provider's own error)
+  rather than throwing, so email silently degrades to disabled rather than breaking
+  the action that sent it. Must be set on the production host too, not just `.env.local`.
+- `GATEWAYAPI_API_TOKEN` — GatewayAPI SMS token, read by `lib/sms.ts`'s `sendSms()`.
+  **Not currently configured in this environment** — same `{ ok: false, error }`
+  degrade-silently framing as `sendEmail()` above. Must be set on the production
+  host too, not just `.env.local`.
+- `RESEND_WEBHOOK_SECRET`, `GATEWAYAPI_WEBHOOK_SECRET` — optional signing secrets
+  checked by `app/api/webhooks/resend/route.ts` and `app/api/webhooks/gatewayapi/route.ts`
+  (Resend's `svix-*` headers; GatewayAPI's `X-Gwapi-Signature` JWT). **Not currently
+  configured in this environment** — while unset, both webhooks accept unverified
+  requests, same as before this check existed. Set both before real provider keys go
+  live, so a forged delivery-status callback can't flip another tenant's message status.
 
 ## Architecture
 
@@ -195,9 +212,31 @@ tightly:
   most one set, enforced by a DB CHECK constraint) with filtering in
   `PhotoGallery`.
 
-**Not built yet:** nothing scoped — Phase 5 was the last phase in the current
-plan. Future work (offline support, push notifications, etc.) would need its
-own spec.
+Phases 1–5 above predate this repo's split into a multi-tenant platform (see
+the top of this file) and describe Normann & Hansen's original single-tenant
+tool. The two phases below are this platform's own, built on top of it:
+
+**Organizations foundation — built:** every table gained an `organization_id`
+column and every `lib/data` function an organization-scoped authorization
+check, on top of the owner/carpenter roles from Phase 1 (a cross-tenant
+isolation test suite, `lib/data/cross-tenant-isolation.test.ts`, is this
+migration's backstop); email login replaced username login; a redesigned
+sidebar (`components/sidebar-v2.tsx`) and dashboard landed alongside it. Not
+yet merged to `main` — still its own branch/worktree.
+
+**Customers foundation — built:** a customer record (contacts, addresses,
+notes), a `henvendelser` (inquiries) pipeline with follow-up tracking and
+overdue flagging, CVR company lookup (cvrapi.dk) and Excel customer import,
+real email/SMS sending (Resend/GatewayAPI) with delivery-status webhooks, and
+linking a `projects` row to a customer/address. Built on top of organizations
+foundation; not yet merged to `main`.
+
+**Not built yet:** payment terms on a customer record (a spec goal, explicitly
+deferred pending the owner's decision on scope); the `xlsx` package's two
+known advisories are unresolved (accept the risk, or swap parsers — owner's
+call); reopening a converted/closed inquiry from the UI; clearing a project's
+description/start/end date (only customer/address clearing was built).
+Otherwise nothing scoped beyond this — future work would need its own spec.
 
 Scope and design for Phases 1–3 live in
 `docs/superpowers/specs/2026-08-31-normann-hansen-phase1-design.md` and

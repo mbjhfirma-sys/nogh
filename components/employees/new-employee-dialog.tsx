@@ -40,6 +40,10 @@ export function NewEmployeeDialog() {
                 <Input name="username" type="text" autoCapitalize="none" autoCorrect="off" required minLength={3} maxLength={30} />
               </div>
               <div>
+                <label className="block font-label-md text-label-md text-on-surface-variant mb-1">E-mail</label>
+                <Input name="email" type="email" autoCapitalize="none" autoCorrect="off" required />
+              </div>
+              <div>
                 <label className="block font-label-md text-label-md text-on-surface-variant mb-1">Adgangskode</label>
                 <Input name="password" type="password" required minLength={6} />
               </div>

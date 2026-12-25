@@ -8,6 +8,7 @@ import {
   integer,
   real,
   boolean,
+  index,
   pgEnum,
   unique,
   type AnyPgColumn,
@@ -24,6 +25,10 @@ export const messageTypeEnum = pgEnum("message_type", ["broadcast", "direct"]);
 export const materialRequestStatusEnum = pgEnum("material_request_status", ["pending", "approved", "rejected", "fulfilled"]);
 export const materialRequestUrgencyEnum = pgEnum("material_request_urgency", ["normal", "urgent"]);
 export const extraWorkStatusEnum = pgEnum("extra_work_status", ["open", "completed"]);
+export const customerTypeEnum = pgEnum("customer_type", ["private", "business"]);
+export const customerInquiryStatusEnum = pgEnum("customer_inquiry_status", ["new", "contacted", "converted", "closed"]);
+export const communicationChannelEnum = pgEnum("communication_channel", ["email", "sms", "manual"]);
+export const communicationStatusEnum = pgEnum("communication_status", ["sent", "delivered", "bounced", "failed", "logged"]);
 
 // The tenant root - one row per firm using the platform. Every tenant-owned
 // table below carries its own organizationId (denormalized, not derived via
@@ -57,10 +62,11 @@ export const users = pgTable(
     // not globally - see the composite unique index below.
     username: text("username").notNull(),
     // The login identifier (see auth.ts's Credentials provider), globally
-    // unique rather than scoped per organization like username. Still
-    // nullable at the DB level - every seeded/created user has one in
-    // practice, but this column predates login using it.
-    email: text("email").unique(),
+    // unique rather than scoped per organization like username. Every write
+    // path (createCarpenter, updateOwnProfile, db/seed.ts) normalizes via
+    // lib/username.ts's normalizeEmail before storing, so this plain unique
+    // constraint is effectively case-insensitive in practice.
+    email: text("email").notNull().unique(),
     passwordHash: text("password_hash").notNull(),
     role: roleEnum("role").notNull(),
     avatarUrl: text("avatar_url"),
@@ -85,30 +91,153 @@ export const users = pgTable(
   })
 );
 
-export const projects = pgTable("projects", {
+// Customers (CRM). A customer is a private person or a business the firm works
+// for; contacts, addresses, notes, inquiries and communications all hang off
+// one customer. Defined before projects so projects can point at them.
+export const customers = pgTable("customers", {
   id: serial("id").primaryKey(),
   organizationId: integer("organization_id").notNull().references(() => organizations.id),
+  type: customerTypeEnum("type").notNull(),
   name: text("name").notNull(),
-  address: text("address").notNull(),
-  description: text("description"),
-  status: projectStatusEnum("status").notNull().default("planned"),
-  startDate: date("start_date"),
-  endDate: date("end_date"),
+  cvr: text("cvr"),
+  email: text("email"),
+  phone: text("phone"),
+  // Customer-level discount. Null = no discount. Percent as a real (e.g. 10 = 10%).
+  discountPercent: real("discount_percent"),
+  discountNote: text("discount_note"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
-  // A phase of a bigger project (its own address/status/dates) points back at
-  // the umbrella project via this column - "Etape". A project may itself have
-  // an Etape as its parent too, giving a fixed two-level subdivision (Project
-  // -> Etape -> Blok/Hustype/whatever the owner names it - it's just this same
-  // free-text `name`, one level deeper). A third level is refused - enforced
-  // in lib/data/projects.ts, not at the schema level.
-  parentProjectId: integer("parent_project_id").references((): AnyPgColumn => projects.id),
-  // The bonus/time-target budget for this node (a plain project, an Etape, or
-  // a Blok - same "any level of the tree" convention as extraWorkCases.projectId).
-  // Minutes, not decimal hours, to match productionMinutes/extraMinutes below -
-  // target and actual are always compared in the same unit. Null = no target
-  // set, the time-target feature simply doesn't render for this node.
-  targetMinutes: integer("target_minutes"),
 });
+
+export const customerContacts = pgTable(
+  "customer_contacts",
+  {
+    id: serial("id").primaryKey(),
+    organizationId: integer("organization_id").notNull().references(() => organizations.id),
+    customerId: integer("customer_id").notNull().references(() => customers.id),
+    name: text("name").notNull(),
+    title: text("title"),
+    email: text("email"),
+    phone: text("phone"),
+    isPrimary: boolean("is_primary").notNull().default(false),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => ({
+    customerIdIdx: index("customer_contacts_customer_id_idx").on(t.customerId),
+  })
+);
+
+export const customerAddresses = pgTable(
+  "customer_addresses",
+  {
+    id: serial("id").primaryKey(),
+    organizationId: integer("organization_id").notNull().references(() => organizations.id),
+    customerId: integer("customer_id").notNull().references(() => customers.id),
+    label: text("label"),
+    address: text("address").notNull(),
+    isBilling: boolean("is_billing").notNull().default(false),
+    // Danish EAN (GLN) location number, when the customer has one.
+    ean: text("ean"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => ({
+    customerIdIdx: index("customer_addresses_customer_id_idx").on(t.customerId),
+  })
+);
+
+export const customerNotes = pgTable(
+  "customer_notes",
+  {
+    id: serial("id").primaryKey(),
+    organizationId: integer("organization_id").notNull().references(() => organizations.id),
+    customerId: integer("customer_id").notNull().references(() => customers.id),
+    userId: integer("user_id").notNull().references(() => users.id),
+    body: text("body").notNull(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => ({
+    customerIdIdx: index("customer_notes_customer_id_idx").on(t.customerId),
+  })
+);
+
+// An inbound enquiry. customerId is null until the enquiry is matched to (or
+// converted into) a customer.
+export const customerInquiries = pgTable(
+  "customer_inquiries",
+  {
+    id: serial("id").primaryKey(),
+    organizationId: integer("organization_id").notNull().references(() => organizations.id),
+    customerId: integer("customer_id").references(() => customers.id),
+    contactName: text("contact_name"),
+    contactEmail: text("contact_email"),
+    contactPhone: text("contact_phone"),
+    subject: text("subject").notNull(),
+    description: text("description"),
+    status: customerInquiryStatusEnum("status").notNull().default("new"),
+    followUpAt: timestamp("follow_up_at"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => ({
+    customerIdIdx: index("customer_inquiries_customer_id_idx").on(t.customerId),
+  })
+);
+
+// A message sent to (or logged for) a customer. providerMessageId is the id
+// returned by the email/SMS provider, used to match delivery-status webhooks -
+// unique, since a webhook updates whichever row carries it. Null for manual logs.
+export const customerCommunications = pgTable(
+  "customer_communications",
+  {
+    id: serial("id").primaryKey(),
+    organizationId: integer("organization_id").notNull().references(() => organizations.id),
+    customerId: integer("customer_id").notNull().references(() => customers.id),
+    channel: communicationChannelEnum("channel").notNull(),
+    subject: text("subject"),
+    body: text("body").notNull(),
+    sentByUserId: integer("sent_by_user_id").notNull().references(() => users.id),
+    providerMessageId: text("provider_message_id").unique(),
+    status: communicationStatusEnum("status").notNull().default("logged"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => ({
+    customerIdIdx: index("customer_communications_customer_id_idx").on(t.customerId),
+  })
+);
+
+export const projects = pgTable(
+  "projects",
+  {
+    id: serial("id").primaryKey(),
+    organizationId: integer("organization_id").notNull().references(() => organizations.id),
+    name: text("name").notNull(),
+    address: text("address").notNull(),
+    description: text("description"),
+    status: projectStatusEnum("status").notNull().default("planned"),
+    startDate: date("start_date"),
+    endDate: date("end_date"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    // The customer this project is for, and which of that customer's addresses
+    // it is built at. Both nullable: existing projects predate the CRM.
+    customerId: integer("customer_id").references(() => customers.id),
+    customerAddressId: integer("customer_address_id").references(() => customerAddresses.id),
+    // A phase of a bigger project (its own address/status/dates) points back at
+    // the umbrella project via this column - "Etape". A project may itself have
+    // an Etape as its parent too, giving a fixed two-level subdivision (Project
+    // -> Etape -> Blok/Hustype/whatever the owner names it - it's just this same
+    // free-text `name`, one level deeper). A third level is refused - enforced
+    // in lib/data/projects.ts, not at the schema level.
+    parentProjectId: integer("parent_project_id").references((): AnyPgColumn => projects.id),
+    // The bonus/time-target budget for this node (a plain project, an Etape, or
+    // a Blok - same "any level of the tree" convention as extraWorkCases.projectId).
+    // Minutes, not decimal hours, to match productionMinutes/extraMinutes below -
+    // target and actual are always compared in the same unit. Null = no target
+    // set, the time-target feature simply doesn't render for this node.
+    targetMinutes: integer("target_minutes"),
+  },
+  (t) => ({
+    customerIdIdx: index("projects_customer_id_idx").on(t.customerId),
+    customerAddressIdIdx: index("projects_customer_address_id_idx").on(t.customerAddressId),
+  })
+);
 
 export const projectAssignments = pgTable("project_assignments", {
   id: serial("id").primaryKey(),

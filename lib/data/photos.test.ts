@@ -9,7 +9,7 @@ import {
   deleteAllTasksForProject,
   deleteAllAssignmentsForProject,
 } from "@/db/test-helpers";
-import { projectPhotos, projectAssignments, extraWorkCases } from "@/db/schema";
+import { projectPhotos, projectAssignments, extraWorkCases, organizations } from "@/db/schema";
 import { db } from "@/db";
 import { listProjectPhotos, createProjectPhoto } from "./photos";
 import { createProject } from "./projects";
@@ -29,8 +29,8 @@ afterEach(async () => {
   await Promise.all(cleanupUsers.splice(0).map(deleteTestUser));
 });
 
-function sessionFor(user: { id: number; role: "owner" | "carpenter" }): AppSession {
-  return { user: { id: user.id, role: user.role } };
+function sessionFor(user: { id: number; role: "owner" | "carpenter"; organizationId: number }): AppSession {
+  return { user: { id: user.id, role: user.role, organizationId: user.organizationId } };
 }
 
 describe("createProjectPhoto", () => {
@@ -132,6 +132,7 @@ describe("createProjectPhoto", () => {
     try {
       await expect(
         db.insert(projectPhotos).values({
+          organizationId: project.organizationId,
           projectId: project.id,
           userId: owner.id,
           blobUrl: "https://blob.test/a.jpg",
@@ -153,7 +154,7 @@ describe("listProjectPhotos filters", () => {
     cleanupUsers.push(carpenter.id);
     const project = await createTestProject();
     cleanupProjects.push(project.id);
-    await db.insert(projectAssignments).values({ projectId: project.id, userId: carpenter.id });
+    await db.insert(projectAssignments).values({ projectId: project.id, userId: carpenter.id, organizationId: project.organizationId });
     const task = await createTask(sessionFor(owner), project.id, "En opgave");
     const workCase = await createExtraWorkCase(sessionFor(owner), { projectId: project.id, title: "Ekstra" });
 
@@ -179,5 +180,40 @@ describe("listProjectPhotos filters", () => {
     } finally {
       await db.delete(extraWorkCases).where(eq(extraWorkCases.id, workCase.id));
     }
+  });
+});
+
+describe("organization boundary", () => {
+  const cleanupUsers: number[] = [];
+  const cleanupProjects: number[] = [];
+  const cleanupOrgs: number[] = [];
+
+  afterEach(async () => {
+    const projectIds = cleanupProjects.splice(0);
+    await Promise.all(projectIds.map(deleteAllPhotosForProject));
+    await Promise.all(projectIds.map(deleteTestProject));
+    await Promise.all(cleanupUsers.splice(0).map(deleteTestUser));
+    await Promise.all(cleanupOrgs.splice(0).map((id) => db.delete(organizations).where(eq(organizations.id, id))));
+  });
+
+  it("still serves the caller's own project while refusing another organization's", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const projectA = await createTestProject({ organizationId: owner.organizationId, name: "Org A Project" });
+    cleanupProjects.push(projectA.id);
+
+    const [orgB] = await db.insert(organizations).values({ name: "Org B (photos.test)" }).returning();
+    cleanupOrgs.push(orgB.id);
+    const projectB = await createTestProject({ organizationId: orgB.id, name: "Org B Project" });
+    cleanupProjects.push(projectB.id);
+
+    const photo = await createProjectPhoto(sessionFor(owner), projectA.id, { blobUrl: "https://blob.test/a.jpg" });
+    const photos = await listProjectPhotos(sessionFor(owner), projectA.id);
+    expect(photos.map((p) => p.id)).toEqual([photo.id]);
+
+    await expect(listProjectPhotos(sessionFor(owner), projectB.id)).rejects.toThrow("Project not found");
+    await expect(
+      createProjectPhoto(sessionFor(owner), projectB.id, { blobUrl: "https://blob.test/b.jpg" })
+    ).rejects.toThrow("Project not found");
   });
 });

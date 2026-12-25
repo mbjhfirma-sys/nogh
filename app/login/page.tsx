@@ -5,13 +5,13 @@ import { LoginLoader } from "@/components/login-loader";
 import { loginAction } from "./actions";
 
 const DEV_ACCOUNTS = [
-  { label: "Micheal (ejer)", username: "micheal", password: "Micheal123" },
-  { label: "Mads Jensen (tømrer)", username: "mads", password: "carpenter123" },
-  { label: "Peter Hansen (tømrer)", username: "peter", password: "carpenter123" },
-  { label: "Jonas Nielsen (tømrer)", username: "jonas", password: "carpenter123" },
-  { label: "Anders Larsen (tømrer)", username: "anders", password: "carpenter123" },
-  { label: "Thomas Berg (tømrer)", username: "thomas", password: "carpenter123" },
-  { label: "Lars Moller (tømrer)", username: "lars", password: "carpenter123" },
+  { label: "Micheal (ejer)", email: "martin@normann-hansen.dk", password: "Micheal123" },
+  { label: "Mads Jensen (tømrer)", email: "mads.jensen@normann-hansen.dk", password: "carpenter123" },
+  { label: "Peter Hansen (tømrer)", email: "peter.hansen@normann-hansen.dk", password: "carpenter123" },
+  { label: "Jonas Nielsen (tømrer)", email: "jonas.nielsen@normann-hansen.dk", password: "carpenter123" },
+  { label: "Anders Larsen (tømrer)", email: "anders.larsen@normann-hansen.dk", password: "carpenter123" },
+  { label: "Thomas Berg (tømrer)", email: "thomas.berg@normann-hansen.dk", password: "carpenter123" },
+  { label: "Lars Moller (tømrer)", email: "lars.moller@normann-hansen.dk", password: "carpenter123" },
 ];
 
 type SubmitState = "idle" | "loading" | "success";
@@ -21,14 +21,14 @@ export default function LoginPage() {
   const [loggedIn, setLoggedIn] = useState(false);
   const [submitState, setSubmitState] = useState<SubmitState>("idle");
   const [showPassword, setShowPassword] = useState(false);
-  const usernameRef = useRef<HTMLInputElement>(null);
+  const emailRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
 
-  async function submit(username: string, password: string) {
+  async function submit(email: string, password: string) {
     setError(null);
     setSubmitState("loading");
     const formData = new FormData();
-    formData.set("username", username);
+    formData.set("email", email);
     formData.set("password", password);
     const [result] = await Promise.all([
       loginAction(formData),
@@ -45,13 +45,13 @@ export default function LoginPage() {
 
   function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    submit(usernameRef.current?.value ?? "", passwordRef.current?.value ?? "");
+    submit(emailRef.current?.value ?? "", passwordRef.current?.value ?? "");
   }
 
-  function handleQuickLogin(username: string, password: string) {
-    if (usernameRef.current) usernameRef.current.value = username;
+  function handleQuickLogin(email: string, password: string) {
+    if (emailRef.current) emailRef.current.value = email;
     if (passwordRef.current) passwordRef.current.value = password;
-    submit(username, password);
+    submit(email, password);
   }
 
   if (loggedIn) {
@@ -360,20 +360,20 @@ export default function LoginPage() {
           >
             <div className="nh-login-field relative rounded-[12px] border border-outline-variant bg-surface-container-lowest px-4 pt-5 pb-3.5">
               <label
-                htmlFor="username"
+                htmlFor="email"
                 className="nh-login-field-label pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-[15px] text-on-surface-variant"
-                id="username-label"
+                id="email-label"
               >
-                Brugernavn
+                Email
               </label>
               <input
-                ref={usernameRef}
-                id="username"
-                name="username"
-                type="text"
+                ref={emailRef}
+                id="email"
+                name="email"
+                type="email"
                 autoCapitalize="none"
                 autoCorrect="off"
-                autoComplete="username"
+                autoComplete="email"
                 required
                 className="peer w-full bg-transparent outline-none text-[15px] text-on-surface h-[22px]"
                 onFocus={(e) => focusLabel(e.currentTarget)}
@@ -476,9 +476,9 @@ export default function LoginPage() {
                 <div className="grid grid-cols-1 gap-1.5">
                   {DEV_ACCOUNTS.map((account) => (
                     <button
-                      key={account.username}
+                      key={account.email}
                       type="button"
-                      onClick={() => handleQuickLogin(account.username, account.password)}
+                      onClick={() => handleQuickLogin(account.email, account.password)}
                       disabled={submitState !== "idle"}
                       className="rounded-[10px] border border-outline-variant bg-surface-container-lowest px-3 py-2.5 text-left text-[13px] hover:border-[#ED0913] hover:bg-surface-container-low transition-colors disabled:cursor-not-allowed"
                     >

@@ -13,6 +13,8 @@ import {
   scheduleEntries,
   extraWorkCases,
   extraWorkCaseTags,
+  customers,
+  customerAddresses,
 } from "@/db/schema";
 import { copenhagenDateString, copenhagenDateTimeToUTC, formatCopenhagenTime } from "@/lib/time";
 import { addWeeks, addDays } from "@/lib/calendar-week";
@@ -40,6 +42,55 @@ async function requireProjectInOrganization(projectId: number, organizationId: n
     .limit(1);
   if (!project) throw new Error("Project not found");
 }
+
+/**
+ * Same risk as requireProjectInOrganization but for the other id these
+ * mutations take as-is: a caller-supplied userId with no join to check it.
+ * Without this, assigning a foreign user stamps a project_assignments row
+ * with the caller's organizationId while userId points at a different
+ * organization's user - same "Not authorized" a cross-org id already gets
+ * elsewhere (createTimeEntry is the existing pattern this copies).
+ */
+async function requireUserInOrganization(userId: number, organizationId: number): Promise<void> {
+  const [user] = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(and(eq(users.id, userId), eq(users.organizationId, organizationId)))
+    .limit(1);
+  if (!user) throw new Error("Not authorized");
+}
+
+/**
+ * Same risk as requireProjectInOrganization/requireUserInOrganization but for
+ * a caller-supplied customerId: createProject/updateProject take one as-is,
+ * with no join to check it otherwise - same cross-org-write risk 70c04df
+ * already fixed for project/user ids.
+ */
+async function requireCustomerInOrganization(customerId: number, organizationId: number): Promise<void> {
+  const [customer] = await db
+    .select({ id: customers.id })
+    .from(customers)
+    .where(and(eq(customers.id, customerId), eq(customers.organizationId, organizationId)))
+    .limit(1);
+  if (!customer) throw new Error("Not authorized");
+}
+
+/**
+ * Same risk as requireCustomerInOrganization, for the customerAddressId
+ * createProject/updateProject also take as-is. Returns the customer the address
+ * belongs to, so the caller can check it against the project's own.
+ */
+async function requireCustomerAddressInOrganization(addressId: number, organizationId: number): Promise<number> {
+  const [address] = await db
+    .select({ customerId: customerAddresses.customerId })
+    .from(customerAddresses)
+    .where(and(eq(customerAddresses.id, addressId), eq(customerAddresses.organizationId, organizationId)))
+    .limit(1);
+  if (!address) throw new Error("Not authorized");
+  return address.customerId;
+}
+
+const ADDRESS_CUSTOMER_MISMATCH = "Adressen tilhører ikke den valgte kunde";
 
 /** Postgres foreign_key_violation (23503). The driver wraps the raw pg error under `.cause`, so check both levels. */
 function isForeignKeyViolation(err: unknown): boolean {
@@ -767,6 +818,8 @@ export async function createProject(
     startDate?: string;
     endDate?: string;
     parentProjectId?: number;
+    customerId?: number;
+    customerAddressId?: number;
   }
 ) {
   if (session.user.role !== "owner") {
@@ -808,6 +861,14 @@ export async function createProject(
 
   if (!address) throw new Error("Adresse er påkrævet");
 
+  if (data.customerId != null) {
+    await requireCustomerInOrganization(data.customerId, session.user.organizationId);
+  }
+  if (data.customerAddressId != null) {
+    const addressCustomerId = await requireCustomerAddressInOrganization(data.customerAddressId, session.user.organizationId);
+    if (data.customerId != null && addressCustomerId !== data.customerId) throw new Error(ADDRESS_CUSTOMER_MISMATCH);
+  }
+
   const [project] = await db
     .insert(projects)
     .values({
@@ -818,6 +879,8 @@ export async function createProject(
       startDate: data.startDate,
       endDate: data.endDate,
       parentProjectId: data.parentProjectId,
+      customerId: data.customerId,
+      customerAddressId: data.customerAddressId,
     })
     .returning();
 
@@ -932,6 +995,7 @@ export async function getProjectAssignees(session: AppSession, projectId: number
 export async function ensureProjectAssignment(session: AppSession, projectId: number, userId: number) {
   requireOwner(session);
   await requireProjectInOrganization(projectId, session.user.organizationId);
+  await requireUserInOrganization(userId, session.user.organizationId);
   const [existing] = await db
     .select({ id: projectAssignments.id })
     .from(projectAssignments)
@@ -945,6 +1009,7 @@ export async function ensureProjectAssignment(session: AppSession, projectId: nu
 export async function assignEmployeeToProject(session: AppSession, projectId: number, userId: number): Promise<void> {
   requireOwner(session);
   await requireProjectInOrganization(projectId, session.user.organizationId);
+  await requireUserInOrganization(userId, session.user.organizationId);
   const [existing] = await db
     .select({ id: projectAssignments.id })
     .from(projectAssignments)
@@ -1117,11 +1182,40 @@ export async function updateProject(
     description?: string;
     startDate?: string;
     endDate?: string;
+    // null unlinks; undefined leaves the current link as it is.
+    customerId?: number | null;
+    customerAddressId?: number | null;
   }
 ) {
   requireOwner(session);
 
   if (!data.address.trim()) throw new Error("Adresse er påkrævet");
+
+  if (data.customerId != null) {
+    await requireCustomerInOrganization(data.customerId, session.user.organizationId);
+  }
+
+  let customerAddressId = data.customerAddressId;
+  if (data.customerId !== undefined || customerAddressId != null) {
+    const [current] = await db
+      .select({ customerId: projects.customerId })
+      .from(projects)
+      .where(and(eq(projects.id, projectId), eq(projects.organizationId, session.user.organizationId)))
+      .limit(1);
+    if (!current) throw new Error("Project not found");
+
+    if (customerAddressId != null) {
+      const addressCustomerId = await requireCustomerAddressInOrganization(customerAddressId, session.user.organizationId);
+      const customerId = data.customerId === undefined ? current.customerId : data.customerId;
+      // A project with an address but no customer is only acceptable when that is
+      // how it already was - not when this very call removes the customer.
+      const customerMatters = customerId != null || data.customerId === null;
+      if (customerMatters && addressCustomerId !== customerId) throw new Error(ADDRESS_CUSTOMER_MISMATCH);
+    } else if (data.customerId !== current.customerId) {
+      // The stored address belongs to the previous customer.
+      customerAddressId = null;
+    }
+  }
 
   const [updated] = await db
     .update(projects)
@@ -1131,6 +1225,8 @@ export async function updateProject(
       description: data.description,
       startDate: data.startDate,
       endDate: data.endDate,
+      customerId: data.customerId,
+      customerAddressId,
     })
     .where(and(eq(projects.id, projectId), eq(projects.organizationId, session.user.organizationId)))
     .returning();
@@ -1173,8 +1269,17 @@ export async function deleteProject(session: AppSession, projectId: number) {
   // Only the secondary tag link - an extra-work case's own primary project
   // (extraWorkCases.projectId) referencing the project being deleted is a
   // separate, pre-existing gap this function already had before tags
-  // existed, left alone here.
-  await db.delete(extraWorkCaseTags).where(eq(extraWorkCaseTags.projectId, projectId));
+  // existed, left alone here. organizationId is also filtered here (unlike
+  // the deletes above, where projectId alone is safe because every one of
+  // those tables' own creation paths already validates the project's org):
+  // extraWorkCaseTags.projectId is the *tagged* project, a second,
+  // independently caller-supplied id - this filter is what stops deleting
+  // this project from also deleting another organization's tag row, should
+  // one ever exist despite createExtraWorkCase/updateExtraWorkCaseLocation
+  // validating it up front.
+  await db
+    .delete(extraWorkCaseTags)
+    .where(and(eq(extraWorkCaseTags.projectId, projectId), eq(extraWorkCaseTags.organizationId, session.user.organizationId)));
 
   const [deleted] = await db
     .delete(projects)

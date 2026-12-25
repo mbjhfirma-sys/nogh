@@ -1,17 +1,21 @@
 import { describe, it, expect, afterEach } from "vitest";
 import { db } from "@/db";
-import { projectAssignments, extraWorkCases, extraWorkCaseTags, timeEntries } from "@/db/schema";
+import { projectAssignments, extraWorkCases, extraWorkCaseTags, timeEntries, organizations } from "@/db/schema";
 import { eq, inArray } from "drizzle-orm";
-import { createTestUser, createTestProject, deleteTestUser, deleteTestProject } from "@/db/test-helpers";
+import { createTestUser, createTestProject, deleteTestUser, deleteTestProject, deleteAllAssignmentsForProject } from "@/db/test-helpers";
 import { createProject, getProjectOwnHoursSplit } from "./projects";
 import {
   createExtraWorkCase,
   listExtraWorkCasesForProject,
+  listAllOpenExtraWorkCases,
   listMyOpenExtraWorkCases,
   updateExtraWorkCaseStatus,
+  updateExtraWorkCase,
   updateExtraWorkCaseLocation,
+  deleteExtraWorkCase,
   getExtraWorkLocationOptions,
   canLogExtraWork,
+  getExtraWorkCaseById,
   getExtraWorkCaseHoursTotals,
   getExtraWorkCaseTagsByCaseIds,
 } from "./extra-work";
@@ -19,16 +23,29 @@ import type { AppSession } from "./session";
 
 const cleanupUsers: number[] = [];
 const cleanupProjects: number[] = [];
+const cleanupOrgs: number[] = [];
 
 afterEach(async () => {
   const userIds = cleanupUsers.splice(0);
   const projectIds = cleanupProjects.splice(0);
-  await Promise.all(projectIds.map(deleteTestProject));
-  await Promise.all(userIds.map(deleteTestUser));
+  const orgIds = cleanupOrgs.splice(0);
+  try {
+    await Promise.all(projectIds.map(deleteAllAssignmentsForProject));
+    await Promise.all(projectIds.map(deleteTestProject));
+    await Promise.all(userIds.map(deleteTestUser));
+  } finally {
+    // Orgs last, and always attempted even if a step above threw - users/
+    // projects reference their organization_id row until their own deletes
+    // commit, but a half-finished cleanup here must never silently strand
+    // an organizations row behind (see the leaked "Org B (...)" rows an
+    // earlier version of this afterEach left behind when deleteTestProject
+    // threw before reaching this line).
+    await Promise.all(orgIds.map((id) => db.delete(organizations).where(eq(organizations.id, id))));
+  }
 });
 
-function sessionFor(user: { id: number; role: "owner" | "carpenter" }): AppSession {
-  return { user: { id: user.id, role: user.role } };
+function sessionFor(user: { id: number; role: "owner" | "carpenter"; organizationId: number }): AppSession {
+  return { user: { id: user.id, role: user.role, organizationId: user.organizationId } };
 }
 
 describe("createExtraWorkCase", () => {
@@ -210,7 +227,7 @@ describe("listMyOpenExtraWorkCases / canLogExtraWork", () => {
     cleanupProjects.push(unrelated.id);
 
     // Assigned to the Blok specifically, not the top project directly.
-    await db.insert(projectAssignments).values({ projectId: blok.id, userId: carpenter.id });
+    await db.insert(projectAssignments).values({ projectId: blok.id, userId: carpenter.id, organizationId: blok.organizationId });
 
     const openOnTop = await createExtraWorkCase(sessionFor(owner), { projectId: top.id, title: "Open on top" });
     const completedOnTop = await createExtraWorkCase(sessionFor(owner), { projectId: top.id, title: "Completed on top" });
@@ -218,8 +235,8 @@ describe("listMyOpenExtraWorkCases / canLogExtraWork", () => {
     const openOnUnrelated = await createExtraWorkCase(sessionFor(owner), { projectId: unrelated.id, title: "Open elsewhere" });
 
     try {
-      expect(await canLogExtraWork(carpenter.id, top.id)).toBe(true);
-      expect(await canLogExtraWork(carpenter.id, unrelated.id)).toBe(false);
+      expect(await canLogExtraWork(carpenter.organizationId, carpenter.id, top.id)).toBe(true);
+      expect(await canLogExtraWork(carpenter.organizationId, carpenter.id, unrelated.id)).toBe(false);
 
       const mine = await listMyOpenExtraWorkCases(sessionFor(carpenter));
       expect(mine.some((c) => c.id === openOnTop.id)).toBe(true);
@@ -251,6 +268,7 @@ describe("updateExtraWorkCaseLocation", () => {
     // Mis-attached at the top level, exactly the bug this function fixes.
     const created = await createExtraWorkCase(sessionFor(owner), { projectId: top.id, title: "BLOK A, Opretning" });
     await db.insert(timeEntries).values({
+      organizationId: top.organizationId,
       userId: carpenter.id,
       projectId: top.id,
       extraWorkCaseId: created.id,
@@ -325,6 +343,7 @@ describe("updateExtraWorkCaseLocation", () => {
     // Created at the top/Etape level by mistake - the exact real-world bug.
     const created = await createExtraWorkCase(sessionFor(owner), { projectId: top.id, title: "BLOK A, Opretning" });
     await db.insert(timeEntries).values({
+      organizationId: top.organizationId,
       userId: carpenter.id,
       projectId: top.id,
       extraWorkCaseId: created.id,
@@ -425,6 +444,7 @@ describe("getExtraWorkCaseHoursTotals", () => {
     try {
       await db.insert(timeEntries).values([
         {
+          organizationId: project.organizationId,
           userId: carpenterA.id,
           projectId: project.id,
           extraWorkCaseId: caseWithHours.id,
@@ -434,6 +454,7 @@ describe("getExtraWorkCaseHoursTotals", () => {
           bonusEligible: false,
         },
         {
+          organizationId: project.organizationId,
           userId: carpenterB.id,
           projectId: project.id,
           extraWorkCaseId: caseWithHours.id,
@@ -465,5 +486,191 @@ describe("getExtraWorkCaseHoursTotals", () => {
     const carpenter = await createTestUser({ role: "carpenter" });
     cleanupUsers.push(carpenter.id);
     await expect(getExtraWorkCaseHoursTotals(sessionFor(carpenter), [1])).rejects.toThrow("Not authorized");
+  });
+});
+
+describe("organization boundary", () => {
+  async function createOrgBFixtures() {
+    const [orgB] = await db.insert(organizations).values({ name: "Org B (extra-work.test)" }).returning();
+    cleanupOrgs.push(orgB.id);
+    const ownerB = await createTestUser({ role: "owner", organizationId: orgB.id });
+    cleanupUsers.push(ownerB.id);
+    const carpenterB = await createTestUser({ role: "carpenter", organizationId: orgB.id });
+    cleanupUsers.push(carpenterB.id);
+    const projectB = await createTestProject({ organizationId: orgB.id, name: "Org B Project" });
+    cleanupProjects.push(projectB.id);
+    await db.insert(projectAssignments).values({ projectId: projectB.id, userId: carpenterB.id, organizationId: orgB.id });
+    const [caseB] = await db
+      .insert(extraWorkCases)
+      .values({ organizationId: orgB.id, projectId: projectB.id, title: "Org B case", createdBy: ownerB.id })
+      .returning();
+    return { orgB, ownerB, carpenterB, projectB, caseB };
+  }
+
+  it("getExtraWorkCaseById never returns another organization's case", async () => {
+    const ownerA = await createTestUser({ role: "owner" });
+    cleanupUsers.push(ownerA.id);
+    const { caseB } = await createOrgBFixtures();
+
+    try {
+      const result = await getExtraWorkCaseById(ownerA.organizationId, caseB.id);
+      expect(result).toBeUndefined();
+    } finally {
+      await db.delete(extraWorkCases).where(eq(extraWorkCases.id, caseB.id));
+    }
+  });
+
+  it("createExtraWorkCase rejects a tagProjectIds entry that belongs to another organization, and creates no row", async () => {
+    const ownerA = await createTestUser({ role: "owner" });
+    cleanupUsers.push(ownerA.id);
+    const projectA = await createTestProject();
+    cleanupProjects.push(projectA.id);
+    const { projectB, caseB } = await createOrgBFixtures();
+    const title = "Should not be created - foreign tag";
+
+    try {
+      await expect(
+        createExtraWorkCase(sessionFor(ownerA), { projectId: projectA.id, title, tagProjectIds: [projectB.id] })
+      ).rejects.toThrow("Projekt findes ikke");
+
+      const orphaned = await db.select().from(extraWorkCases).where(eq(extraWorkCases.title, title));
+      expect(orphaned).toHaveLength(0);
+    } finally {
+      await db.delete(extraWorkCases).where(eq(extraWorkCases.id, caseB.id));
+    }
+  });
+
+  it("updateExtraWorkCaseLocation rejects a tagProjectIds entry that belongs to another organization, leaving existing tags untouched", async () => {
+    const ownerA = await createTestUser({ role: "owner" });
+    cleanupUsers.push(ownerA.id);
+    const projectA = await createTestProject();
+    cleanupProjects.push(projectA.id);
+    const otherProjectA = await createTestProject({ name: "Other Org A Project" });
+    cleanupProjects.push(otherProjectA.id);
+    const { projectB, caseB } = await createOrgBFixtures();
+
+    const [caseA] = await db
+      .insert(extraWorkCases)
+      .values({ organizationId: ownerA.organizationId, projectId: projectA.id, title: "Org A case", createdBy: ownerA.id })
+      .returning();
+    await db.insert(extraWorkCaseTags).values({ organizationId: ownerA.organizationId, extraWorkCaseId: caseA.id, projectId: otherProjectA.id });
+
+    try {
+      await expect(
+        updateExtraWorkCaseLocation(sessionFor(ownerA), caseA.id, projectA.id, [projectB.id])
+      ).rejects.toThrow("Projekt findes ikke");
+
+      const tags = await db.select().from(extraWorkCaseTags).where(eq(extraWorkCaseTags.extraWorkCaseId, caseA.id));
+      expect(tags.map((t) => t.projectId)).toEqual([otherProjectA.id]);
+    } finally {
+      await db.delete(extraWorkCases).where(eq(extraWorkCases.id, caseB.id));
+      await db.delete(extraWorkCaseTags).where(eq(extraWorkCaseTags.extraWorkCaseId, caseA.id));
+      await db.delete(extraWorkCases).where(eq(extraWorkCases.id, caseA.id));
+    }
+  });
+
+  it("canLogExtraWork never honors another organization's assignment, even for a real one", async () => {
+    const ownerA = await createTestUser({ role: "owner" });
+    cleanupUsers.push(ownerA.id);
+    const { carpenterB, projectB, caseB } = await createOrgBFixtures();
+
+    try {
+      // carpenterB really is assigned to projectB - just not in ownerA's organization.
+      expect(await canLogExtraWork(ownerA.organizationId, carpenterB.id, projectB.id)).toBe(false);
+    } finally {
+      await db.delete(extraWorkCases).where(eq(extraWorkCases.id, caseB.id));
+    }
+  });
+
+  it("listAllOpenExtraWorkCases never surfaces another organization's case", async () => {
+    const ownerA = await createTestUser({ role: "owner" });
+    cleanupUsers.push(ownerA.id);
+    const { caseB } = await createOrgBFixtures();
+
+    try {
+      const result = await listAllOpenExtraWorkCases(sessionFor(ownerA));
+      expect(result.find((c) => c.id === caseB.id)).toBeUndefined();
+    } finally {
+      await db.delete(extraWorkCases).where(eq(extraWorkCases.id, caseB.id));
+    }
+  });
+
+  it("updateExtraWorkCaseStatus, updateExtraWorkCase and deleteExtraWorkCase never act on another organization's case", async () => {
+    const ownerA = await createTestUser({ role: "owner" });
+    cleanupUsers.push(ownerA.id);
+    const { caseB } = await createOrgBFixtures();
+    const sessionA = sessionFor(ownerA);
+
+    try {
+      await expect(updateExtraWorkCaseStatus(sessionA, caseB.id, "completed")).rejects.toThrow("Ekstraopgave findes ikke");
+      await expect(updateExtraWorkCase(sessionA, caseB.id, { title: "Hijacked" })).rejects.toThrow("Ekstraopgave findes ikke");
+      await expect(deleteExtraWorkCase(sessionA, caseB.id)).rejects.toThrow("Ekstraopgave findes ikke");
+
+      const [stillThere] = await db.select().from(extraWorkCases).where(eq(extraWorkCases.id, caseB.id));
+      expect(stillThere).toBeDefined();
+      expect(stillThere.status).toBe("open");
+      expect(stillThere.title).toBe("Org B case");
+    } finally {
+      await db.delete(extraWorkCases).where(eq(extraWorkCases.id, caseB.id));
+    }
+  });
+
+  it("createExtraWorkCase and updateExtraWorkCaseLocation refuse to attach to another organization's project", async () => {
+    const ownerA = await createTestUser({ role: "owner" });
+    cleanupUsers.push(ownerA.id);
+    const projectA = await createTestProject();
+    cleanupProjects.push(projectA.id);
+    const { projectB, caseB } = await createOrgBFixtures();
+    const sessionA = sessionFor(ownerA);
+
+    try {
+      await expect(createExtraWorkCase(sessionA, { projectId: projectB.id, title: "Sneaky" })).rejects.toThrow(
+        "Projekt findes ikke"
+      );
+
+      const ownCase = await createExtraWorkCase(sessionA, { projectId: projectA.id, title: "Own case" });
+      try {
+        await expect(updateExtraWorkCaseLocation(sessionA, ownCase.id, projectB.id, [])).rejects.toThrow(
+          "Projekt findes ikke"
+        );
+      } finally {
+        await db.delete(extraWorkCases).where(eq(extraWorkCases.id, ownCase.id));
+      }
+    } finally {
+      await db.delete(extraWorkCases).where(eq(extraWorkCases.id, caseB.id));
+    }
+  });
+
+  it("getExtraWorkCaseHoursTotals and getExtraWorkCaseTagsByCaseIds never return another organization's case data", async () => {
+    const ownerA = await createTestUser({ role: "owner" });
+    cleanupUsers.push(ownerA.id);
+    const { carpenterB, projectB, caseB } = await createOrgBFixtures();
+    const sessionA = sessionFor(ownerA);
+
+    try {
+      await db.insert(timeEntries).values({
+        organizationId: projectB.organizationId,
+        userId: carpenterB.id,
+        projectId: projectB.id,
+        extraWorkCaseId: caseB.id,
+        type: "work",
+        startedAt: new Date("2026-10-20T07:00:00Z"),
+        endedAt: new Date("2026-10-20T10:00:00Z"),
+        bonusEligible: false,
+      });
+      await db
+        .insert(extraWorkCaseTags)
+        .values({ organizationId: projectB.organizationId, extraWorkCaseId: caseB.id, projectId: projectB.id });
+
+      const totals = await getExtraWorkCaseHoursTotals(sessionA, [caseB.id]);
+      expect(totals.get(caseB.id)).toBeUndefined();
+
+      const tags = await getExtraWorkCaseTagsByCaseIds(sessionA, [caseB.id]);
+      expect(tags.get(caseB.id) ?? []).toEqual([]);
+    } finally {
+      await db.delete(timeEntries).where(eq(timeEntries.extraWorkCaseId, caseB.id));
+      await db.delete(extraWorkCaseTags).where(eq(extraWorkCaseTags.extraWorkCaseId, caseB.id));
+      await db.delete(extraWorkCases).where(eq(extraWorkCases.id, caseB.id));
+    }
   });
 });

@@ -10,6 +10,8 @@ const OWNER_PREFIXES = [
   "/materialer",
   "/indstillinger",
   "/beskeder",
+  "/kunder",
+  "/henvendelser",
 ];
 const CARPENTER_PREFIXES = [
   "/hjem",

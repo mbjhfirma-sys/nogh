@@ -7,9 +7,9 @@ export function normalizeUsername(input: string): string {
 
 /**
  * Trim + lowercase so "Jonas@Example.dk" and "jonas@example.dk" resolve to
- * the same login identity. Unlike username, email isn't normalized at every
- * write site (e.g. settings.ts's company profile update stores it as typed),
- * so this normalizes on the lookup side instead.
+ * the same login identity. Used both on write (createCarpenter,
+ * updateOwnProfile) so the stored value and the plain unique constraint on
+ * users.email are already normalized, and on lookup (auth.ts's authorize).
  */
 export function normalizeEmail(input: string): string {
   return input.trim().toLowerCase();

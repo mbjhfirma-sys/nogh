@@ -9,33 +9,58 @@ function formDataFrom(values: Record<string, string>): FormData {
 
 describe("parseCreateCarpenterInput", () => {
   it("accepts valid input", () => {
-    const result = parseCreateCarpenterInput(formDataFrom({ name: "Mads Jensen", username: "mads", password: "startpass" }));
+    const result = parseCreateCarpenterInput(
+      formDataFrom({ name: "Mads Jensen", username: "mads", email: "mads@example.dk", password: "startpass" })
+    );
     expect(result.success).toBe(true);
   });
 
   it("normalizes the username to lowercase and trimmed", () => {
-    const result = parseCreateCarpenterInput(formDataFrom({ name: "Mads", username: "  Mads  ", password: "startpass" }));
+    const result = parseCreateCarpenterInput(
+      formDataFrom({ name: "Mads", username: "  Mads  ", email: "mads@example.dk", password: "startpass" })
+    );
     expect(result.success).toBe(true);
     if (result.success) expect(result.data.username).toBe("mads");
   });
 
+  it("normalizes the email to lowercase and trimmed", () => {
+    const result = parseCreateCarpenterInput(
+      formDataFrom({ name: "Mads", username: "mads", email: "  Mads@Example.DK  ", password: "startpass" })
+    );
+    expect(result.success).toBe(true);
+    if (result.success) expect(result.data.email).toBe("mads@example.dk");
+  });
+
   it("rejects a missing name", () => {
-    const result = parseCreateCarpenterInput(formDataFrom({ username: "mads", password: "startpass" }));
+    const result = parseCreateCarpenterInput(formDataFrom({ username: "mads", email: "mads@example.dk", password: "startpass" }));
     expect(result.success).toBe(false);
   });
 
+  it("rejects a missing or invalid email", () => {
+    expect(parseCreateCarpenterInput(formDataFrom({ name: "Mads", username: "mads", password: "startpass" })).success).toBe(false);
+    expect(
+      parseCreateCarpenterInput(formDataFrom({ name: "Mads", username: "mads", email: "not-an-email", password: "startpass" })).success
+    ).toBe(false);
+  });
+
   it("rejects a too-short username", () => {
-    const result = parseCreateCarpenterInput(formDataFrom({ name: "Mads", username: "ab", password: "startpass" }));
+    const result = parseCreateCarpenterInput(
+      formDataFrom({ name: "Mads", username: "ab", email: "mads@example.dk", password: "startpass" })
+    );
     expect(result.success).toBe(false);
   });
 
   it("rejects a username with invalid characters", () => {
-    const result = parseCreateCarpenterInput(formDataFrom({ name: "Mads", username: "mads jensen!", password: "startpass" }));
+    const result = parseCreateCarpenterInput(
+      formDataFrom({ name: "Mads", username: "mads jensen!", email: "mads@example.dk", password: "startpass" })
+    );
     expect(result.success).toBe(false);
   });
 
   it("rejects a too-short password", () => {
-    const result = parseCreateCarpenterInput(formDataFrom({ name: "Mads", username: "mads", password: "abc" }));
+    const result = parseCreateCarpenterInput(
+      formDataFrom({ name: "Mads", username: "mads", email: "mads@example.dk", password: "abc" })
+    );
     expect(result.success).toBe(false);
   });
 });

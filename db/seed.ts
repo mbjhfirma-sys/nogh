@@ -1,6 +1,21 @@
 import { db } from "./index";
-import { organizations, users, projects, projectAssignments, scheduleEntries, timeEntries, tasks } from "./schema";
+import {
+  organizations,
+  users,
+  projects,
+  projectAssignments,
+  scheduleEntries,
+  timeEntries,
+  tasks,
+  customers,
+  customerContacts,
+  customerAddresses,
+  customerNotes,
+  customerInquiries,
+  customerCommunications,
+} from "./schema";
 import { hashPassword } from "@/lib/password";
+import { normalizeEmail } from "@/lib/username";
 
 async function main() {
   console.log("Seeding database...");
@@ -10,6 +25,14 @@ async function main() {
   await db.delete(tasks);
   await db.delete(projectAssignments);
   await db.delete(projects);
+  // After projects (which reference customers and their addresses), before users
+  // (who authored the notes and communications).
+  await db.delete(customerCommunications);
+  await db.delete(customerInquiries);
+  await db.delete(customerNotes);
+  await db.delete(customerContacts);
+  await db.delete(customerAddresses);
+  await db.delete(customers);
   await db.delete(users);
   await db.delete(organizations);
 
@@ -27,7 +50,7 @@ async function main() {
       organizationId: organization.id,
       name: "Micheal",
       username: "micheal",
-      email: "martin@normann-hansen.dk",
+      email: normalizeEmail("martin@normann-hansen.dk"),
       passwordHash: ownerPasswordHash,
       role: "owner",
     })
@@ -50,7 +73,7 @@ async function main() {
         organizationId: organization.id,
         name: c.name,
         username: c.username,
-        email: c.email,
+        email: normalizeEmail(c.email),
         passwordHash: carpenterPasswordHash,
         role: "carpenter",
       })

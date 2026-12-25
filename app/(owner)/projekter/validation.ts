@@ -12,6 +12,8 @@ export const createProjectSchema = z
     startDate: z.string().optional(),
     endDate: z.string().optional(),
     parentProjectId: z.coerce.number().optional(),
+    customerId: z.coerce.number().optional(),
+    customerAddressId: z.coerce.number().optional(),
   })
   .refine((data) => data.parentProjectId != null || !!data.address?.trim(), {
     message: "Adresse er påkrævet",
@@ -26,6 +28,8 @@ export function parseCreateProjectInput(formData: FormData) {
     startDate: formData.get("startDate") || undefined,
     endDate: formData.get("endDate") || undefined,
     parentProjectId: formData.get("parentProjectId") || undefined,
+    customerId: formData.get("customerId") || undefined,
+    customerAddressId: formData.get("customerAddressId") || undefined,
   });
 }
 
@@ -35,7 +39,20 @@ export const updateProjectSchema = z.object({
   description: z.string().optional(),
   startDate: z.string().optional(),
   endDate: z.string().optional(),
+  customerId: z.coerce.number().nullable().optional(),
+  customerAddressId: z.coerce.number().nullable().optional(),
 });
+
+/**
+ * For update forms: a field submitted blank means "clear this" (null), while one
+ * missing from the form altogether means "leave it alone" (undefined). Drizzle's
+ * .set() makes the same distinction - it writes null but skips undefined.
+ */
+function clearableField(formData: FormData, name: string) {
+  if (!formData.has(name)) return undefined;
+  const value = formData.get(name);
+  return typeof value === "string" && value.trim() === "" ? null : value;
+}
 
 export function parseUpdateProjectInput(formData: FormData) {
   return updateProjectSchema.safeParse({
@@ -44,6 +61,8 @@ export function parseUpdateProjectInput(formData: FormData) {
     description: formData.get("description") || undefined,
     startDate: formData.get("startDate") || undefined,
     endDate: formData.get("endDate") || undefined,
+    customerId: clearableField(formData, "customerId"),
+    customerAddressId: clearableField(formData, "customerAddressId"),
   });
 }
 

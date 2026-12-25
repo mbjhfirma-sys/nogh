@@ -13,13 +13,35 @@ function requireOwner(session: AppSession) {
 type ProjectNode = { id: number; parentProjectId: number | null };
 
 /**
+ * dedupeTagProjectIds only removes the primary project id and duplicates -
+ * it never checks organization membership, so every caller-supplied tag id
+ * needs this before it reaches extraWorkCaseTags. Without it, a foreign
+ * project id creates a cross-org tag row, and deleteProject's cascade
+ * delete on extraWorkCaseTags (scoped by projectId, not organizationId)
+ * could then delete another organization's tag row outright.
+ */
+async function requireProjectsInOrganization(projectIds: number[], organizationId: number): Promise<void> {
+  if (projectIds.length === 0) return;
+  const found = await db
+    .select({ id: projects.id })
+    .from(projects)
+    .where(and(inArray(projects.id, projectIds), eq(projects.organizationId, organizationId)));
+  if (found.length !== projectIds.length) {
+    throw new Error("Projekt findes ikke");
+  }
+}
+
+/**
  * The whole project list in one round trip - this app's scale (a small
  * carpentry firm's project list) makes an in-memory walk cheaper and far
  * fewer network round trips than resolving tree relationships one row at a
  * time (matches the same approach listSchedulableProjects already uses).
  */
-async function getAllProjectNodes(): Promise<Map<number, ProjectNode>> {
-  const rows = await db.select({ id: projects.id, parentProjectId: projects.parentProjectId }).from(projects);
+async function getAllProjectNodes(organizationId: number): Promise<Map<number, ProjectNode>> {
+  const rows = await db
+    .select({ id: projects.id, parentProjectId: projects.parentProjectId })
+    .from(projects)
+    .where(eq(projects.organizationId, organizationId));
   return new Map(rows.map((r) => [r.id, r]));
 }
 
@@ -59,22 +81,31 @@ function treeIdsOf(rootId: number, byId: Map<number, ProjectNode>): number[] {
  * able to log against an extra-work case the owner created on the umbrella
  * project, for example.
  */
-export async function canLogExtraWork(userId: number, caseProjectId: number): Promise<boolean> {
-  const byId = await getAllProjectNodes();
+export async function canLogExtraWork(organizationId: number, userId: number, caseProjectId: number): Promise<boolean> {
+  const byId = await getAllProjectNodes(organizationId);
   const treeIds = treeIdsOf(rootOf(caseProjectId, byId), byId);
   const [assignment] = await db
     .select({ id: projectAssignments.id })
     .from(projectAssignments)
     .where(
-      and(eq(projectAssignments.userId, userId), inArray(projectAssignments.projectId, treeIds), isNull(projectAssignments.removedAt))
+      and(
+        eq(projectAssignments.userId, userId),
+        inArray(projectAssignments.projectId, treeIds),
+        isNull(projectAssignments.removedAt),
+        eq(projectAssignments.organizationId, organizationId)
+      )
     )
     .limit(1);
   return !!assignment;
 }
 
-export async function getExtraWorkCaseById(caseId: number) {
-  const [row] = await db.select().from(extraWorkCases).where(eq(extraWorkCases.id, caseId)).limit(1);
-  return row ?? null;
+export async function getExtraWorkCaseById(organizationId: number, caseId: number) {
+  const [row] = await db
+    .select()
+    .from(extraWorkCases)
+    .where(and(eq(extraWorkCases.id, caseId), eq(extraWorkCases.organizationId, organizationId)))
+    .limit(1);
+  return row;
 }
 
 /** Secondary tag ids: distinct, and never the primary (that would be redundant). Order preserved. */
@@ -97,7 +128,11 @@ export async function createExtraWorkCase(
   requireOwner(session);
   if (!data.title.trim()) throw new Error("Titel er påkrævet");
 
-  const [project] = await db.select({ id: projects.id }).from(projects).where(eq(projects.id, data.projectId)).limit(1);
+  const [project] = await db
+    .select({ id: projects.id })
+    .from(projects)
+    .where(and(eq(projects.id, data.projectId), eq(projects.organizationId, session.user.organizationId)))
+    .limit(1);
   if (!project) throw new Error("Projekt findes ikke");
 
   const values = {
@@ -109,6 +144,7 @@ export async function createExtraWorkCase(
   };
 
   const tagIds = dedupeTagProjectIds(data.projectId, data.tagProjectIds);
+  await requireProjectsInOrganization(tagIds, session.user.organizationId);
   if (tagIds.length === 0) {
     const [created] = await db.insert(extraWorkCases).values(values).returning();
     return created;
@@ -145,11 +181,17 @@ export async function getExtraWorkLocationOptions(
   projectId: number
 ): Promise<{ topId: number; topName: string; bloks: { id: number; name: string }[] }> {
   await getProjectDetail(session, projectId);
-  const byId = await getAllProjectNodes();
+  const byId = await getAllProjectNodes(session.user.organizationId);
   const topId = rootOf(projectId, byId);
 
-  const [topRow] = await db.select({ id: projects.id, name: projects.name }).from(projects).where(eq(projects.id, topId));
-  const bloks = await db.select({ id: projects.id, name: projects.name }).from(projects).where(eq(projects.parentProjectId, topId));
+  const [topRow] = await db
+    .select({ id: projects.id, name: projects.name })
+    .from(projects)
+    .where(and(eq(projects.id, topId), eq(projects.organizationId, session.user.organizationId)));
+  const bloks = await db
+    .select({ id: projects.id, name: projects.name })
+    .from(projects)
+    .where(and(eq(projects.parentProjectId, topId), eq(projects.organizationId, session.user.organizationId)));
 
   return { topId: topRow.id, topName: topRow.name, bloks };
 }
@@ -157,7 +199,7 @@ export async function getExtraWorkLocationOptions(
 /** Every extra-work case anywhere in projectId's tree (its own node, its Etaper, and their Bloks). */
 export async function listExtraWorkCasesForProject(session: AppSession, projectId: number) {
   await getProjectDetail(session, projectId);
-  const byId = await getAllProjectNodes();
+  const byId = await getAllProjectNodes(session.user.organizationId);
   const treeIds = treeIdsOf(rootOf(projectId, byId), byId);
 
   const caseRowShape = {
@@ -174,7 +216,7 @@ export async function listExtraWorkCasesForProject(session: AppSession, projectI
     .select(caseRowShape)
     .from(extraWorkCases)
     .innerJoin(projects, eq(extraWorkCases.projectId, projects.id))
-    .where(inArray(extraWorkCases.projectId, treeIds));
+    .where(and(inArray(extraWorkCases.projectId, treeIds), eq(extraWorkCases.organizationId, session.user.organizationId)));
 
   // A case also tagged (not primary) to a node in this tree - e.g. one that
   // genuinely spans two Bloks - shows up here too, without appearing twice:
@@ -184,7 +226,7 @@ export async function listExtraWorkCasesForProject(session: AppSession, projectI
   const tagMatches = await db
     .select({ extraWorkCaseId: extraWorkCaseTags.extraWorkCaseId })
     .from(extraWorkCaseTags)
-    .where(inArray(extraWorkCaseTags.projectId, treeIds));
+    .where(and(inArray(extraWorkCaseTags.projectId, treeIds), eq(extraWorkCaseTags.organizationId, session.user.organizationId)));
   const taggedOnlyIds = [...new Set(tagMatches.map((t) => t.extraWorkCaseId))].filter((id) => !primaryIds.has(id));
 
   const byTag =
@@ -193,7 +235,7 @@ export async function listExtraWorkCasesForProject(session: AppSession, projectI
           .select(caseRowShape)
           .from(extraWorkCases)
           .innerJoin(projects, eq(extraWorkCases.projectId, projects.id))
-          .where(inArray(extraWorkCases.id, taggedOnlyIds))
+          .where(and(inArray(extraWorkCases.id, taggedOnlyIds), eq(extraWorkCases.organizationId, session.user.organizationId)))
       : [];
 
   return [...byPrimary, ...byTag];
@@ -211,7 +253,7 @@ export async function listAllOpenExtraWorkCases(session: AppSession) {
     })
     .from(extraWorkCases)
     .innerJoin(projects, eq(extraWorkCases.projectId, projects.id))
-    .where(eq(extraWorkCases.status, "open"));
+    .where(and(eq(extraWorkCases.status, "open"), eq(extraWorkCases.organizationId, session.user.organizationId)));
 }
 
 /** Open extra-work cases the calling carpenter may log time against, across every project they're assigned to. */
@@ -219,10 +261,16 @@ export async function listMyOpenExtraWorkCases(session: AppSession) {
   const assignments = await db
     .select({ projectId: projectAssignments.projectId })
     .from(projectAssignments)
-    .where(and(eq(projectAssignments.userId, session.user.id), isNull(projectAssignments.removedAt)));
+    .where(
+      and(
+        eq(projectAssignments.userId, session.user.id),
+        isNull(projectAssignments.removedAt),
+        eq(projectAssignments.organizationId, session.user.organizationId)
+      )
+    );
   if (assignments.length === 0) return [];
 
-  const byId = await getAllProjectNodes();
+  const byId = await getAllProjectNodes(session.user.organizationId);
   const treeIds = new Set<number>();
   for (const a of assignments) {
     for (const id of treeIdsOf(rootOf(a.projectId, byId), byId)) treeIds.add(id);
@@ -238,12 +286,22 @@ export async function listMyOpenExtraWorkCases(session: AppSession) {
     })
     .from(extraWorkCases)
     .innerJoin(projects, eq(extraWorkCases.projectId, projects.id))
-    .where(and(inArray(extraWorkCases.projectId, [...treeIds]), eq(extraWorkCases.status, "open")));
+    .where(
+      and(
+        inArray(extraWorkCases.projectId, [...treeIds]),
+        eq(extraWorkCases.status, "open"),
+        eq(extraWorkCases.organizationId, session.user.organizationId)
+      )
+    );
 }
 
 export async function updateExtraWorkCaseStatus(session: AppSession, caseId: number, status: "open" | "completed") {
   requireOwner(session);
-  const [updated] = await db.update(extraWorkCases).set({ status }).where(eq(extraWorkCases.id, caseId)).returning();
+  const [updated] = await db
+    .update(extraWorkCases)
+    .set({ status })
+    .where(and(eq(extraWorkCases.id, caseId), eq(extraWorkCases.organizationId, session.user.organizationId)))
+    .returning();
   if (!updated) throw new Error("Ekstraopgave findes ikke");
   return updated;
 }
@@ -258,7 +316,7 @@ export async function updateExtraWorkCase(
   const [updated] = await db
     .update(extraWorkCases)
     .set({ title: data.title.trim(), description: data.description?.trim() || null })
-    .where(eq(extraWorkCases.id, caseId))
+    .where(and(eq(extraWorkCases.id, caseId), eq(extraWorkCases.organizationId, session.user.organizationId)))
     .returning();
   if (!updated) throw new Error("Ekstraopgave findes ikke");
   return updated;
@@ -286,28 +344,53 @@ export async function updateExtraWorkCaseLocation(
 ) {
   requireOwner(session);
 
-  const existing = await getExtraWorkCaseById(caseId);
+  const existing = await getExtraWorkCaseById(session.user.organizationId, caseId);
   if (!existing) throw new Error("Ekstraopgave findes ikke");
 
-  const [project] = await db.select({ id: projects.id }).from(projects).where(eq(projects.id, newProjectId)).limit(1);
+  const [project] = await db
+    .select({ id: projects.id })
+    .from(projects)
+    .where(and(eq(projects.id, newProjectId), eq(projects.organizationId, session.user.organizationId)))
+    .limit(1);
   if (!project) throw new Error("Projekt findes ikke");
 
   const tagIds = dedupeTagProjectIds(newProjectId, tagProjectIds);
+  await requireProjectsInOrganization(tagIds, session.user.organizationId);
 
   if (tagIds.length > 0) {
     const [updatedRows] = await db.batch([
-      db.update(extraWorkCases).set({ projectId: newProjectId }).where(eq(extraWorkCases.id, caseId)).returning(),
-      db.update(timeEntries).set({ projectId: newProjectId }).where(eq(timeEntries.extraWorkCaseId, caseId)),
-      db.delete(extraWorkCaseTags).where(eq(extraWorkCaseTags.extraWorkCaseId, caseId)),
-      db.insert(extraWorkCaseTags).values(tagIds.map((projectId) => ({ extraWorkCaseId: caseId, projectId }))),
+      db
+        .update(extraWorkCases)
+        .set({ projectId: newProjectId })
+        .where(and(eq(extraWorkCases.id, caseId), eq(extraWorkCases.organizationId, session.user.organizationId)))
+        .returning(),
+      db
+        .update(timeEntries)
+        .set({ projectId: newProjectId })
+        .where(and(eq(timeEntries.extraWorkCaseId, caseId), eq(timeEntries.organizationId, session.user.organizationId))),
+      db
+        .delete(extraWorkCaseTags)
+        .where(and(eq(extraWorkCaseTags.extraWorkCaseId, caseId), eq(extraWorkCaseTags.organizationId, session.user.organizationId))),
+      db.insert(extraWorkCaseTags).values(
+        tagIds.map((projectId) => ({ organizationId: session.user.organizationId, extraWorkCaseId: caseId, projectId }))
+      ),
     ]);
     return updatedRows[0];
   }
 
   const [updatedRows] = await db.batch([
-    db.update(extraWorkCases).set({ projectId: newProjectId }).where(eq(extraWorkCases.id, caseId)).returning(),
-    db.update(timeEntries).set({ projectId: newProjectId }).where(eq(timeEntries.extraWorkCaseId, caseId)),
-    db.delete(extraWorkCaseTags).where(eq(extraWorkCaseTags.extraWorkCaseId, caseId)),
+    db
+      .update(extraWorkCases)
+      .set({ projectId: newProjectId })
+      .where(and(eq(extraWorkCases.id, caseId), eq(extraWorkCases.organizationId, session.user.organizationId)))
+      .returning(),
+    db
+      .update(timeEntries)
+      .set({ projectId: newProjectId })
+      .where(and(eq(timeEntries.extraWorkCaseId, caseId), eq(timeEntries.organizationId, session.user.organizationId))),
+    db
+      .delete(extraWorkCaseTags)
+      .where(and(eq(extraWorkCaseTags.extraWorkCaseId, caseId), eq(extraWorkCaseTags.organizationId, session.user.organizationId))),
   ]);
   return updatedRows[0];
 }
@@ -326,10 +409,10 @@ export async function deleteExtraWorkCase(session: AppSession, caseId: number) {
   await db
     .update(timeEntries)
     .set({ extraWorkCaseId: null, bonusEligible: true })
-    .where(eq(timeEntries.extraWorkCaseId, caseId));
+    .where(and(eq(timeEntries.extraWorkCaseId, caseId), eq(timeEntries.organizationId, session.user.organizationId)));
   const [deleted] = await db
     .delete(extraWorkCases)
-    .where(eq(extraWorkCases.id, caseId))
+    .where(and(eq(extraWorkCases.id, caseId), eq(extraWorkCases.organizationId, session.user.organizationId)))
     .returning({ id: extraWorkCases.id });
   if (!deleted) throw new Error("Ekstraopgave findes ikke");
 }
@@ -347,7 +430,13 @@ export async function getExtraWorkCaseHours(session: AppSession, caseId: number)
     })
     .from(timeEntries)
     .innerJoin(users, eq(timeEntries.userId, users.id))
-    .where(and(eq(timeEntries.extraWorkCaseId, caseId), eq(timeEntries.type, "work")));
+    .where(
+      and(
+        eq(timeEntries.extraWorkCaseId, caseId),
+        eq(timeEntries.type, "work"),
+        eq(timeEntries.organizationId, session.user.organizationId)
+      )
+    );
 
   const byUser = new Map<number, { userId: number; userName: string; totalMinutes: number }>();
   const now = new Date();
@@ -376,7 +465,7 @@ export async function getExtraWorkCaseTagsByCaseIds(session: AppSession, caseIds
   const rows = await db
     .select({ extraWorkCaseId: extraWorkCaseTags.extraWorkCaseId, projectId: extraWorkCaseTags.projectId })
     .from(extraWorkCaseTags)
-    .where(inArray(extraWorkCaseTags.extraWorkCaseId, caseIds));
+    .where(and(inArray(extraWorkCaseTags.extraWorkCaseId, caseIds), eq(extraWorkCaseTags.organizationId, session.user.organizationId)));
 
   const byCase = new Map<number, number[]>();
   for (const row of rows) {
@@ -400,7 +489,13 @@ export async function getExtraWorkCaseHoursTotals(session: AppSession, caseIds: 
       endedAt: timeEntries.endedAt,
     })
     .from(timeEntries)
-    .where(and(inArray(timeEntries.extraWorkCaseId, caseIds), eq(timeEntries.type, "work")));
+    .where(
+      and(
+        inArray(timeEntries.extraWorkCaseId, caseIds),
+        eq(timeEntries.type, "work"),
+        eq(timeEntries.organizationId, session.user.organizationId)
+      )
+    );
 
   const now = new Date();
   const totals = new Map<number, number>();

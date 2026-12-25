@@ -1,7 +1,9 @@
-import { and, desc, eq, isNotNull, sql } from "drizzle-orm";
+import { and, desc, eq, isNotNull, isNull, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { timeEntries, projectPhotos, projectNotes, projects, tasks, users, extraWorkCases } from "@/db/schema";
 import { formatCopenhagenTime, formatCopenhagenDayLabel } from "@/lib/time";
+import { computeTimeBalance } from "@/lib/time-balance";
+import { getProjectTimeTargetSplit } from "./projects";
 import type { AppSession } from "./session";
 
 function requireOwner(session: AppSession) {
@@ -37,7 +39,7 @@ export async function getRecentActivity(session: AppSession, limit = 6): Promise
       .innerJoin(users, eq(timeEntries.userId, users.id))
       .innerJoin(projects, eq(timeEntries.projectId, projects.id))
       .leftJoin(extraWorkCases, eq(timeEntries.extraWorkCaseId, extraWorkCases.id))
-      .where(eq(timeEntries.type, "work"))
+      .where(and(eq(timeEntries.type, "work"), eq(projects.organizationId, session.user.organizationId)))
       .orderBy(desc(timeEntries.startedAt))
       .limit(limit),
     db
@@ -49,6 +51,7 @@ export async function getRecentActivity(session: AppSession, limit = 6): Promise
       .from(projectPhotos)
       .innerJoin(users, eq(projectPhotos.userId, users.id))
       .innerJoin(projects, eq(projectPhotos.projectId, projects.id))
+      .where(eq(projects.organizationId, session.user.organizationId))
       .orderBy(desc(projectPhotos.createdAt))
       .limit(limit),
     db
@@ -60,6 +63,7 @@ export async function getRecentActivity(session: AppSession, limit = 6): Promise
       .from(projectNotes)
       .innerJoin(users, eq(projectNotes.userId, users.id))
       .innerJoin(projects, eq(projectNotes.projectId, projects.id))
+      .where(eq(projects.organizationId, session.user.organizationId))
       .orderBy(desc(projectNotes.createdAt))
       .limit(limit),
   ]);
@@ -111,11 +115,84 @@ export async function getActiveProjectsWithProgress(session: AppSession): Promis
     })
     .from(projects)
     .leftJoin(tasks, eq(tasks.projectId, projects.id))
-    .where(eq(projects.status, "active"))
+    .where(and(eq(projects.status, "active"), eq(projects.organizationId, session.user.organizationId)))
     .groupBy(projects.id, projects.name, projects.address);
 
   return rows.map((r) => ({
     ...r,
     progressPct: r.taskCount > 0 ? Math.round((r.completedTaskCount / r.taskCount) * 100) : 0,
   }));
+}
+
+export type ProjectBonusStatus = "on-track" | "over-target";
+
+export type ActiveProjectBonusSummary = {
+  id: number;
+  name: string;
+  targetMinutes: number;
+  usedMinutes: number;
+  percentUsed: number;
+  potentialBonusMinutes: number;
+  overTargetMinutes: number;
+  status: ProjectBonusStatus;
+};
+
+export type ActiveProjectsBonusOverview = {
+  projects: ActiveProjectBonusSummary[];
+};
+
+/**
+ * Bonus/time-target standing across every active, top-level project that has
+ * a target set (projects.targetMinutes) - the dashboard's bonus overview card.
+ * Scoped to top-level projects only (parentProjectId null): getProjectTimeTargetSplit
+ * already rolls each one's own hours up with its Etape/Blok descendants', so
+ * including those descendants here too, if they separately carry their own
+ * target, would double-count the same logged minutes in both rows.
+ *
+ * Hours only, no kroner conversion - lib/data/settings.ts's getBonusRatePerHour
+ * already reads organizations.bonusRatePerHour and could feed computeBonusAmount
+ * a kr figure, but nothing here calls either yet; this is an unimplemented
+ * feature, not a blocked one. TimeTargetCard already treats kr as secondary to
+ * the hours figure, so omitting it here doesn't lose the primary signal.
+ *
+ * One getProjectTimeTargetSplit call per active top-level project - no single
+ * aggregate query exists for this - which is fine at this app's dashboard
+ * scale (a small firm's handful of active jobs).
+ */
+export async function getActiveProjectsBonusOverview(session: AppSession): Promise<ActiveProjectsBonusOverview> {
+  requireOwner(session);
+
+  const active = await db
+    .select({ id: projects.id, name: projects.name })
+    .from(projects)
+    .where(
+      and(
+        eq(projects.status, "active"),
+        eq(projects.organizationId, session.user.organizationId),
+        isNull(projects.parentProjectId)
+      )
+    );
+
+  const summaries = await Promise.all(
+    active.map(async (p): Promise<ActiveProjectBonusSummary | null> => {
+      const split = await getProjectTimeTargetSplit(session, p.id);
+      if (split.targetMinutes == null) return null;
+
+      const balance = computeTimeBalance(split.targetMinutes, split.productionMinutes, split.extraMinutes);
+      return {
+        id: p.id,
+        name: p.name,
+        targetMinutes: split.targetMinutes,
+        usedMinutes: split.productionMinutes,
+        percentUsed: balance.percentUsed,
+        potentialBonusMinutes: balance.potentialBonusMinutes,
+        overTargetMinutes: balance.hoursOverTargetMinutes,
+        status: balance.timeBalanceMinutes < 0 ? "over-target" : "on-track",
+      };
+    })
+  );
+
+  return {
+    projects: summaries.filter((s): s is ActiveProjectBonusSummary => s !== null),
+  };
 }

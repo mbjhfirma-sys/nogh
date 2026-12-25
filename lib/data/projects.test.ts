@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from "vitest";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import {
   createTestUser,
   createTestProject,
@@ -10,6 +10,8 @@ import {
   deleteAllPhotosForProject,
   deleteAllDocumentsForProject,
   deleteAllNotesForProject,
+  createTestCustomer,
+  deleteTestCustomer,
 } from "@/db/test-helpers";
 import {
   projects,
@@ -43,23 +45,32 @@ import {
   deleteProject,
   listAllProjectNodesForComparison,
   assignEmployeeToProject,
+  ensureProjectAssignment,
+  bulkAssignEmployeesToProject,
 } from "./projects";
 import { createExtraWorkCase } from "./extra-work";
+import { createCustomerAddress } from "./customers";
 import type { AppSession } from "./session";
 
 const cleanupUsers: number[] = [];
 const cleanupProjects: number[] = [];
 const cleanupOrgs: number[] = [];
+const cleanupCustomers: number[] = [];
 
 afterEach(async () => {
   const projectIds = cleanupProjects.splice(0);
   const userIds = cleanupUsers.splice(0);
   const orgIds = cleanupOrgs.splice(0);
+  const customerIds = cleanupCustomers.splice(0);
   await Promise.all(projectIds.map(deleteAllAssignmentsForProject));
   await Promise.all(projectIds.map(deleteTestProject));
+  // Customers after projects: projects.customerId/customerAddressId reference
+  // customers/customer_addresses with no cascade, so a still-referencing
+  // project row would block this delete.
+  await Promise.all(customerIds.map(deleteTestCustomer));
   await Promise.all(userIds.map(deleteTestUser));
-  // Orgs last: users/projects above still reference their organization_id
-  // row until their own deletes above have committed.
+  // Orgs last: users/projects/customers above still reference their
+  // organization_id row until their own deletes above have committed.
   await Promise.all(orgIds.map((id) => db.delete(organizations).where(eq(organizations.id, id))));
 });
 
@@ -156,6 +167,26 @@ describe("createProject", () => {
     cleanupUsers.push(owner.id);
 
     await expect(createProject(sessionFor(owner), { name: "No Address" })).rejects.toThrow("Adresse er påkrævet");
+  });
+
+  it("accepts a project's own organization's customerId and customerAddressId", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const session: AppSession = { user: { id: owner.id, role: "owner", organizationId: owner.organizationId } };
+    const customer = await createTestCustomer({ organizationId: owner.organizationId });
+    cleanupCustomers.push(customer.id);
+    const address = await createCustomerAddress(session, customer.id, { address: "Testvej 5" });
+
+    const project = await createProject(session, {
+      name: "x",
+      address: "y",
+      customerId: customer.id,
+      customerAddressId: address.id,
+    });
+    cleanupProjects.push(project.id);
+
+    expect(project.customerId).toBe(customer.id);
+    expect(project.customerAddressId).toBe(address.id);
   });
 });
 
@@ -882,6 +913,43 @@ describe("organization boundary", () => {
     ).rejects.toThrow("Overordnet projekt findes ikke");
   });
 
+  it("refuses to create a project with another organization's customerId, and creates no row", async () => {
+    const ownerA = await createTestUser({ role: "owner" });
+    cleanupUsers.push(ownerA.id);
+    const { orgB } = await createOrgBFixtures();
+    const customerB = await createTestCustomer({ organizationId: orgB.id });
+    cleanupCustomers.push(customerB.id);
+
+    await expect(
+      createProject(sessionFor(ownerA), { name: "x", address: "y", customerId: customerB.id })
+    ).rejects.toThrow("Not authorized");
+
+    const leaked = await db.select().from(projects).where(eq(projects.customerId, customerB.id));
+    expect(leaked).toHaveLength(0);
+  });
+
+  it("refuses to update a project with another organization's customerAddressId, and leaves it unchanged", async () => {
+    const ownerA = await createTestUser({ role: "owner" });
+    cleanupUsers.push(ownerA.id);
+    const projectA = await createTestProject();
+    cleanupProjects.push(projectA.id);
+    const { orgB, ownerB } = await createOrgBFixtures();
+    const customerB = await createTestCustomer({ organizationId: orgB.id });
+    cleanupCustomers.push(customerB.id);
+    const addressB = await createCustomerAddress(sessionFor(ownerB), customerB.id, { address: "Org B Address" });
+
+    await expect(
+      updateProject(sessionFor(ownerA), projectA.id, {
+        name: projectA.name,
+        address: projectA.address,
+        customerAddressId: addressB.id,
+      })
+    ).rejects.toThrow("Not authorized");
+
+    const [reloaded] = await db.select().from(projects).where(eq(projects.id, projectA.id));
+    expect(reloaded.customerAddressId).toBeNull();
+  });
+
   it("refuses to assign an employee to another organization's project", async () => {
     const ownerA = await createTestUser({ role: "owner" });
     cleanupUsers.push(ownerA.id);
@@ -892,5 +960,131 @@ describe("organization boundary", () => {
     await expect(assignEmployeeToProject(sessionFor(ownerA), orgBProject.id, carpenterA.id)).rejects.toThrow(
       "Project not found"
     );
+  });
+
+  it("refuses to assign another organization's user to an in-organization project", async () => {
+    const ownerA = await createTestUser({ role: "owner" });
+    cleanupUsers.push(ownerA.id);
+    const projectA = await createTestProject();
+    cleanupProjects.push(projectA.id);
+    const { ownerB } = await createOrgBFixtures();
+
+    await expect(assignEmployeeToProject(sessionFor(ownerA), projectA.id, ownerB.id)).rejects.toThrow("Not authorized");
+
+    const leaked = await db
+      .select()
+      .from(projectAssignments)
+      .where(and(eq(projectAssignments.projectId, projectA.id), eq(projectAssignments.userId, ownerB.id)));
+    expect(leaked).toHaveLength(0);
+  });
+
+  it("refuses bulk-assigning another organization's user to an in-organization project", async () => {
+    const ownerA = await createTestUser({ role: "owner" });
+    cleanupUsers.push(ownerA.id);
+    const carpenterA = await createTestUser({ role: "carpenter" });
+    cleanupUsers.push(carpenterA.id);
+    const projectA = await createTestProject();
+    cleanupProjects.push(projectA.id);
+    const { ownerB } = await createOrgBFixtures();
+
+    await expect(
+      bulkAssignEmployeesToProject(sessionFor(ownerA), projectA.id, [carpenterA.id, ownerB.id])
+    ).rejects.toThrow("Not authorized");
+  });
+
+  it("ensureProjectAssignment refuses another organization's user for an in-organization project", async () => {
+    const ownerA = await createTestUser({ role: "owner" });
+    cleanupUsers.push(ownerA.id);
+    const projectA = await createTestProject();
+    cleanupProjects.push(projectA.id);
+    const { ownerB } = await createOrgBFixtures();
+
+    await expect(ensureProjectAssignment(sessionFor(ownerA), projectA.id, ownerB.id)).rejects.toThrow("Not authorized");
+
+    const leaked = await db
+      .select()
+      .from(projectAssignments)
+      .where(and(eq(projectAssignments.projectId, projectA.id), eq(projectAssignments.userId, ownerB.id)));
+    expect(leaked).toHaveLength(0);
+  });
+});
+
+describe("project customer and address link", () => {
+  const MISMATCH = "Adressen tilhører ikke den valgte kunde";
+
+  async function setup() {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const session = sessionFor(owner);
+    const customerA = await createTestCustomer({ organizationId: owner.organizationId });
+    const customerB = await createTestCustomer({ organizationId: owner.organizationId });
+    cleanupCustomers.push(customerA.id, customerB.id);
+    const addressA = await createCustomerAddress(session, customerA.id, { address: "A-vej 1" });
+    const addressB = await createCustomerAddress(session, customerB.id, { address: "B-vej 1" });
+    const project = await createTestProject({ organizationId: owner.organizationId });
+    cleanupProjects.push(project.id);
+    const base = { name: project.name, address: project.address };
+    await updateProject(session, project.id, { ...base, customerId: customerA.id, customerAddressId: addressA.id });
+    const link = async () => {
+      const [row] = await db.select().from(projects).where(eq(projects.id, project.id));
+      return [row.customerId, row.customerAddressId];
+    };
+    return { session, customerA, customerB, addressA, addressB, project, base, link };
+  }
+
+  it("unlinks the customer and address when both are explicitly null", async () => {
+    const { session, project, base, link } = await setup();
+    await updateProject(session, project.id, { ...base, customerId: null, customerAddressId: null });
+    expect(await link()).toEqual([null, null]);
+  });
+
+  it("clears only the address when only the address is null", async () => {
+    const { session, project, base, customerA, link } = await setup();
+    await updateProject(session, project.id, { ...base, customerId: customerA.id, customerAddressId: null });
+    expect(await link()).toEqual([customerA.id, null]);
+  });
+
+  it("keeps the link when neither field is supplied, or the same customer is resubmitted without an address", async () => {
+    const { session, project, base, customerA, addressA, link } = await setup();
+    await updateProject(session, project.id, base);
+    expect(await link()).toEqual([customerA.id, addressA.id]);
+    await updateProject(session, project.id, { ...base, customerId: customerA.id });
+    expect(await link()).toEqual([customerA.id, addressA.id]);
+  });
+
+  it("drops the previous customer's address when the customer changes or is removed without a new address", async () => {
+    const { session, project, base, customerA, customerB, addressA, link } = await setup();
+    await updateProject(session, project.id, { ...base, customerId: customerB.id });
+    expect(await link()).toEqual([customerB.id, null]);
+
+    await updateProject(session, project.id, { ...base, customerId: customerA.id, customerAddressId: addressA.id });
+    await updateProject(session, project.id, { ...base, customerId: null });
+    expect(await link()).toEqual([null, null]);
+  });
+
+  it("rejects an update pairing a customer with another customer's address, and changes nothing", async () => {
+    const { session, project, base, customerA, customerB, addressA, addressB, link } = await setup();
+    const renamed = { ...base, name: "Omdøbt" };
+
+    await expect(
+      updateProject(session, project.id, { ...renamed, customerId: customerB.id, customerAddressId: addressA.id })
+    ).rejects.toThrow(MISMATCH);
+    // Checked against the stored customer when the caller doesn't supply one.
+    await expect(updateProject(session, project.id, { ...renamed, customerAddressId: addressB.id })).rejects.toThrow(MISMATCH);
+    await expect(
+      updateProject(session, project.id, { ...renamed, customerId: null, customerAddressId: addressA.id })
+    ).rejects.toThrow(MISMATCH);
+
+    expect(await link()).toEqual([customerA.id, addressA.id]);
+    const [row] = await db.select().from(projects).where(eq(projects.id, project.id));
+    expect(row.name).toBe(project.name);
+  });
+
+  it("rejects creating a project with another customer's address, and creates no row", async () => {
+    const { session, customerB, addressA } = await setup();
+    await expect(
+      createProject(session, { name: "x", address: "y", customerId: customerB.id, customerAddressId: addressA.id })
+    ).rejects.toThrow(MISMATCH);
+    expect(await db.select().from(projects).where(eq(projects.customerId, customerB.id))).toHaveLength(0);
   });
 });

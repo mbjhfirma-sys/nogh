@@ -1059,7 +1059,16 @@ describe("organization isolation", () => {
   }
 
   it("owner-wide reads never surface another organization's carpenters, projects or time entries", async () => {
-    const owner = await createTestUser({ role: "owner" });
+    // A dedicated org A, not the shared default org: getTodayTotalMinutes is
+    // an org-wide aggregate, and the default org is also where every other
+    // test file that doesn't care about org isolation lands its own fixtures.
+    // Under full-suite concurrency, some other file's own open-ended entry
+    // landing in the shared default org between the two reads below would
+    // shift the aggregate by that entry's minutes - indistinguishable from a
+    // real leak by this test's own before/after delta check, but not one.
+    const [orgA] = await db.insert(organizations).values({ name: "Org A (time-entries.test)" }).returning();
+    cleanupOrgs.push(orgA.id);
+    const owner = await createTestUser({ role: "owner", organizationId: orgA.id });
     cleanupUsers.push(owner.id);
     const session = ownerSession(owner);
     const weekStart = getMondayOf(new Date());
