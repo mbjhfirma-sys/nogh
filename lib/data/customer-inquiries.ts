@@ -1,4 +1,4 @@
-import { and, eq, lt, notInArray } from "drizzle-orm";
+import { and, desc, eq, lt, notInArray } from "drizzle-orm";
 import { db } from "@/db";
 import { customers, customerInquiries } from "@/db/schema";
 import type { AppSession } from "./session";
@@ -40,7 +40,11 @@ export type CustomerInquiry = {
 
 export async function listInquiries(session: AppSession): Promise<CustomerInquiry[]> {
   requireOwner(session);
-  return db.select().from(customerInquiries).where(eq(customerInquiries.organizationId, session.user.organizationId));
+  return db
+    .select()
+    .from(customerInquiries)
+    .where(eq(customerInquiries.organizationId, session.user.organizationId))
+    .orderBy(desc(customerInquiries.id));
 }
 
 export async function createInquiry(
@@ -76,15 +80,17 @@ export async function createInquiry(
   return created;
 }
 
+/** followUpAt: null clears it, a date reschedules it, and leaving it out keeps it as it is. */
 export async function updateInquiryStatus(
   session: AppSession,
   inquiryId: number,
-  status: "new" | "contacted" | "converted" | "closed"
+  status: "new" | "contacted" | "converted" | "closed",
+  data: { followUpAt?: Date | null } = {}
 ): Promise<CustomerInquiry> {
   requireOwner(session);
   const [updated] = await db
     .update(customerInquiries)
-    .set({ status })
+    .set({ status, followUpAt: data.followUpAt })
     .where(and(eq(customerInquiries.id, inquiryId), eq(customerInquiries.organizationId, session.user.organizationId)))
     .returning();
   if (!updated) throw new Error("Inquiry not found");

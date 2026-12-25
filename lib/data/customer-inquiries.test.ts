@@ -146,4 +146,37 @@ describe("customer-inquiries data layer", () => {
     const results = await getOverdueFollowUps(session);
     expect(results.map((r) => r.id)).toEqual([overdueOpen.id]);
   });
+
+  it("stops showing an inquiry as overdue once its followUpAt is cleared, and only clears it when asked", async () => {
+    const [org] = await db.insert(organizations).values({ name: "Org (customer-inquiries.test clearing)" }).returning();
+    cleanupOrgs.push(org.id);
+    const owner = await createTestUser({ role: "owner", organizationId: org.id });
+    cleanupUsers.push(owner.id);
+    const session = ownerSession(owner);
+    const inquiry = await createInquiry(session, { subject: "Overskredet", followUpAt: new Date(Date.now() - 86_400_000) });
+    cleanupInquiries.push(inquiry.id);
+
+    await updateInquiryStatus(session, inquiry.id, "contacted");
+    expect((await getOverdueFollowUps(session)).map((i) => i.id)).toEqual([inquiry.id]);
+
+    const updated = await updateInquiryStatus(session, inquiry.id, "contacted", { followUpAt: null });
+    expect(updated.followUpAt).toBeNull();
+    expect(await getOverdueFollowUps(session)).toEqual([]);
+  });
+
+  it("lists inquiries newest first, regardless of later edits", async () => {
+    const [org] = await db.insert(organizations).values({ name: "Org (customer-inquiries.test ordering)" }).returning();
+    cleanupOrgs.push(org.id);
+    const owner = await createTestUser({ role: "owner", organizationId: org.id });
+    cleanupUsers.push(owner.id);
+    const session = ownerSession(owner);
+    const ids: number[] = [];
+    for (const subject of ["Første", "Anden", "Tredje"]) {
+      const inquiry = await createInquiry(session, { subject });
+      cleanupInquiries.push(inquiry.id);
+      ids.unshift(inquiry.id);
+    }
+    await updateInquiryStatus(session, ids[1], "contacted");
+    expect((await listInquiries(session)).map((i) => i.id)).toEqual(ids);
+  });
 });

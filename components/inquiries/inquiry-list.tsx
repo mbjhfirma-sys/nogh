@@ -7,7 +7,7 @@ import { Card } from "@/components/ui/card";
 import { useToast } from "@/components/ui/toast";
 import { formatCopenhagenDayLabel } from "@/lib/time";
 import { NewInquiryDialog } from "./new-inquiry-dialog";
-import { sendInquiryFollowUpAction } from "@/app/(owner)/henvendelser/actions";
+import { sendInquiryFollowUpAction, updateInquiryStatusAction } from "@/app/(owner)/henvendelser/actions";
 import type { CustomerInquiry } from "@/lib/data/customer-inquiries";
 import type { Customer } from "@/lib/data/customers";
 
@@ -40,6 +40,23 @@ export function InquiryList({
 }) {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [composerInquiryId, setComposerInquiryId] = useState<number | null>(null);
+  const [pendingInquiryId, setPendingInquiryId] = useState<number | null>(null);
+  const { showToast } = useToast();
+
+  async function handleStatusChange(inquiryId: number, status: "converted" | "closed") {
+    setPendingInquiryId(inquiryId);
+    try {
+      const result = await updateInquiryStatusAction(inquiryId, status);
+      if (result.error) {
+        showToast(result.error, "error");
+      } else {
+        setComposerInquiryId((current) => (current === inquiryId ? null : current));
+        showToast(status === "converted" ? "Henvendelse markeret som konverteret" : "Henvendelse markeret som lukket");
+      }
+    } finally {
+      setPendingInquiryId(null);
+    }
+  }
 
   const overdueSet = useMemo(() => new Set(overdueInquiryIds), [overdueInquiryIds]);
   const customerById = useMemo(() => new Map(customers.map((c) => [c.id, c])), [customers]);
@@ -129,20 +146,38 @@ export function InquiryList({
                         <p className="font-body-md text-body-md text-on-surface-variant">{inquiry.description}</p>
                       )}
 
-                      <div className="flex items-center justify-between gap-3">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
                         <p className="font-body-md text-[12px] text-on-surface-variant">
                           {inquiry.followUpAt
                             ? `Opfølgning: ${formatCopenhagenDayLabel(inquiry.followUpAt)}`
                             : "Ingen opfølgningsdato"}
                         </p>
                         {canFollowUp && (
-                          <Button
-                            type="button"
-                            variant="secondary"
-                            onClick={() => setComposerInquiryId(composerInquiryId === inquiry.id ? null : inquiry.id)}
-                          >
-                            Send opfølgning
-                          </Button>
+                          <div className="flex flex-wrap justify-end gap-2">
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              disabled={pendingInquiryId === inquiry.id}
+                              onClick={() => handleStatusChange(inquiry.id, "converted")}
+                            >
+                              Markér som konverteret
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              disabled={pendingInquiryId === inquiry.id}
+                              onClick={() => handleStatusChange(inquiry.id, "closed")}
+                            >
+                              Markér som lukket
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              onClick={() => setComposerInquiryId(composerInquiryId === inquiry.id ? null : inquiry.id)}
+                            >
+                              Send opfølgning
+                            </Button>
+                          </div>
                         )}
                       </div>
 

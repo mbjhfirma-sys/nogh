@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { copenhagenDateString, formatCopenhagenTime } from "@/lib/time";
 import { parseCreateInquiryInput } from "./validation";
 
 function formDataFrom(values: Record<string, string>): FormData {
@@ -29,5 +30,22 @@ describe("parseCreateInquiryInput", () => {
     const result = parseCreateInquiryInput(formDataFrom({ subject: "Køkkenrenovering" }));
     expect(result.success).toBe(false);
     if (!result.success) expect(result.error.issues[0]?.message).toBe("Angiv en kunde eller kontaktoplysninger");
+  });
+
+  it.each(["2026-07-01", "2026-12-01"])("reads the follow-up date %s as the end of that day in Copenhagen", (date) => {
+    const result = parseCreateInquiryInput(formDataFrom({ subject: "x", customerId: "3", followUpAt: date }));
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(copenhagenDateString(result.data.followUpAt!)).toBe(date);
+      expect(formatCopenhagenTime(result.data.followUpAt!)).toBe("23:59");
+    }
+  });
+
+  it("rejects an impossible follow-up date, and treats a blank one as not given", () => {
+    const invalid = parseCreateInquiryInput(formDataFrom({ subject: "x", customerId: "3", followUpAt: "2026-02-31" }));
+    expect(invalid.success).toBe(false);
+    if (!invalid.success) expect(invalid.error.issues[0]?.message).toBe("Ugyldig opfølgningsdato");
+    const blank = parseCreateInquiryInput(formDataFrom({ subject: "x", customerId: "3", followUpAt: "" }));
+    expect(blank.success && blank.data.followUpAt).toBeUndefined();
   });
 });

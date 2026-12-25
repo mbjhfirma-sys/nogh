@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { copenhagenDateTimeToUTC } from "@/lib/time";
 
 export const createInquirySchema = z
   .object({
@@ -8,7 +9,12 @@ export const createInquirySchema = z
     contactPhone: z.string().trim().optional(),
     subject: z.string().min(1, "Emne er påkrævet"),
     description: z.string().trim().optional(),
-    followUpAt: z.coerce.date().optional(),
+    // A plain "YYYY-MM-DD" from the date input. Stored as the last minute of that
+    // day in Copenhagen, so a follow-up only counts as overdue once its day is over.
+    followUpAt: z.iso
+      .date("Ugyldig opfølgningsdato")
+      .transform((date) => copenhagenDateTimeToUTC(date, "23:59"))
+      .optional(),
   })
   .refine((data) => data.customerId !== undefined || !!(data.contactName || data.contactEmail || data.contactPhone), {
     message: "Angiv en kunde eller kontaktoplysninger",

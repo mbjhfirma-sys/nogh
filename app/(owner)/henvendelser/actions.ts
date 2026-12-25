@@ -1,8 +1,9 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { z } from "zod";
 import { requireOwnerSession } from "@/lib/data/session";
-import { createInquiry, listInquiries, updateInquiryStatus } from "@/lib/data/customer-inquiries";
+import { createInquiry, listInquiries, updateInquiryStatus, type CustomerInquiry } from "@/lib/data/customer-inquiries";
 import { getCustomerDetail } from "@/lib/data/customers";
 import { sendEmailToCustomer, sendSmsToCustomer } from "@/lib/data/customer-communications";
 import { sendEmail } from "@/lib/email";
@@ -33,6 +34,27 @@ export async function createInquiryAction(formData: FormData): Promise<CreateInq
     await createInquiry(session, parsed.data);
   } catch (err) {
     return { error: err instanceof Error ? err.message : "Kunne ikke oprette henvendelse" };
+  }
+  revalidatePath("/henvendelser");
+  notifyChange();
+  return {};
+}
+
+const inquiryStatusSchema = z.enum(["new", "contacted", "converted", "closed"]);
+
+export type UpdateInquiryStatusResult = { error?: string };
+
+export async function updateInquiryStatusAction(
+  inquiryId: number,
+  status: CustomerInquiry["status"]
+): Promise<UpdateInquiryStatusResult> {
+  const parsed = inquiryStatusSchema.safeParse(status);
+  if (!parsed.success) return { error: "Ugyldig status" };
+  const session = await requireOwnerSession();
+  try {
+    await updateInquiryStatus(session, inquiryId, parsed.data);
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : "Kunne ikke opdatere henvendelse" };
   }
   revalidatePath("/henvendelser");
   notifyChange();
@@ -82,7 +104,9 @@ export async function sendInquiryFollowUpAction(
       }
     }
 
-    await updateInquiryStatus(session, inquiryId, "contacted");
+    // The planned follow-up has now happened - left in place, its date would keep
+    // the inquiry flagged as overdue.
+    await updateInquiryStatus(session, inquiryId, "contacted", { followUpAt: null });
   } catch (err) {
     return { error: err instanceof Error ? err.message : "Kunne ikke sende opfølgning" };
   }
