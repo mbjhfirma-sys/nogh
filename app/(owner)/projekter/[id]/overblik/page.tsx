@@ -19,6 +19,7 @@ import {
   getExtraWorkLocationOptions,
 } from "@/lib/data/extra-work";
 import { listCarpenters } from "@/lib/data/users";
+import { listCustomers } from "@/lib/data/customers";
 import { getBonusRatePerHour } from "@/lib/data/settings";
 import { getCopenhagenWeekdayForecast } from "@/lib/weather";
 import { copenhagenDateString, formatRelativeCopenhagen } from "@/lib/time";
@@ -86,6 +87,7 @@ export default async function ProjectOverviewPage({ params }: { params: Promise<
     bonusRatePerHour,
     phases,
     locationOptions,
+    customers,
   ] = await Promise.all([
     getProjectDetail(session, projectId),
     getProjectAssignees(session, projectId),
@@ -104,6 +106,7 @@ export default async function ProjectOverviewPage({ params }: { params: Promise<
     // [] for one without needing to wait on `depth` first.
     getProjectPhaseSummaries(session, projectId),
     getExtraWorkLocationOptions(session, projectId),
+    listCustomers(session),
   ]);
   const [extraWorkCaseHours, extraWorkCaseTags] = await Promise.all([
     getExtraWorkCaseHoursTotals(
@@ -219,7 +222,7 @@ export default async function ProjectOverviewPage({ params }: { params: Promise<
                 <h4 className="font-label-md text-label-md text-on-surface-variant uppercase">
                   {phaseSectionLabel} {phases.length > 0 ? `(${phases.length})` : ""}
                 </h4>
-                <NewProjectDialog parentProjectId={project.id} label={phaseLabel} />
+                <NewProjectDialog parentProjectId={project.id} label={phaseLabel} customers={customers} />
               </div>
               {phases.length === 0 ? (
                 <div className="border border-dashed border-outline-variant rounded-lg p-6 text-center">

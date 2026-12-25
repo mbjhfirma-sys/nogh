@@ -12,6 +12,8 @@ export const createProjectSchema = z
     startDate: z.string().optional(),
     endDate: z.string().optional(),
     parentProjectId: z.coerce.number().optional(),
+    customerId: z.coerce.number().optional(),
+    customerAddressId: z.coerce.number().optional(),
   })
   .refine((data) => data.parentProjectId != null || !!data.address?.trim(), {
     message: "Adresse er påkrævet",
@@ -26,6 +28,8 @@ export function parseCreateProjectInput(formData: FormData) {
     startDate: formData.get("startDate") || undefined,
     endDate: formData.get("endDate") || undefined,
     parentProjectId: formData.get("parentProjectId") || undefined,
+    customerId: formData.get("customerId") || undefined,
+    customerAddressId: formData.get("customerAddressId") || undefined,
   });
 }
 
@@ -35,6 +39,8 @@ export const updateProjectSchema = z.object({
   description: z.string().optional(),
   startDate: z.string().optional(),
   endDate: z.string().optional(),
+  customerId: z.coerce.number().optional(),
+  customerAddressId: z.coerce.number().optional(),
 });
 
 export function parseUpdateProjectInput(formData: FormData) {
@@ -44,6 +50,8 @@ export function parseUpdateProjectInput(formData: FormData) {
     description: formData.get("description") || undefined,
     startDate: formData.get("startDate") || undefined,
     endDate: formData.get("endDate") || undefined,
+    customerId: formData.get("customerId") || undefined,
+    customerAddressId: formData.get("customerAddressId") || undefined,
   });
 }
 

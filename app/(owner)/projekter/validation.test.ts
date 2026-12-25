@@ -32,6 +32,26 @@ describe("parseCreateProjectInput", () => {
     const result = parseCreateProjectInput(formDataFrom({ name: "Etape 1", parentProjectId: "1" }));
     expect(result.success).toBe(true);
   });
+
+  it("accepts optional numeric customerId and customerAddressId", () => {
+    const result = parseCreateProjectInput(
+      formDataFrom({ name: "Nyt tag", address: "Strandvej 42", customerId: "3", customerAddressId: "7" }),
+    );
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.data.customerId).toBe(3);
+      expect(result.data.customerAddressId).toBe(7);
+    }
+  });
+
+  it("leaves customerId and customerAddressId undefined when absent", () => {
+    const result = parseCreateProjectInput(formDataFrom({ name: "Nyt tag", address: "Strandvej 42" }));
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.data.customerId).toBeUndefined();
+      expect(result.data.customerAddressId).toBeUndefined();
+    }
+  });
 });
 
 describe("parseUpdateProjectTargetInput", () => {

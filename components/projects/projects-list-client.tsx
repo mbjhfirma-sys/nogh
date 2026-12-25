@@ -7,6 +7,7 @@ import { Avatar } from "@/components/ui/avatar";
 import { NewProjectDialog } from "./new-project-dialog";
 import { formatRelativeCopenhagen } from "@/lib/time";
 import type { ProjectOverviewRow, ProjectPhaseRow } from "@/lib/data/projects";
+import type { Customer } from "@/lib/data/customers";
 
 export type { ProjectOverviewRow };
 
@@ -74,7 +75,13 @@ function Row({ row, indent = false }: { row: ProjectOverviewRow | ProjectPhaseRo
   );
 }
 
-export function ProjectsListClient({ projects }: { projects: ProjectOverviewRow[] }) {
+export function ProjectsListClient({
+  projects,
+  customers = [],
+}: {
+  projects: ProjectOverviewRow[];
+  customers?: Customer[];
+}) {
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
   const [sortAsc, setSortAsc] = useState(true);
@@ -124,7 +131,7 @@ export function ProjectsListClient({ projects }: { projects: ProjectOverviewRow[
               className="flex-1 min-w-0 bg-transparent outline-none font-body-md text-body-md text-on-surface placeholder:text-on-surface-variant"
             />
           </div>
-          <NewProjectDialog />
+          <NewProjectDialog customers={customers} />
         </div>
       </div>
 

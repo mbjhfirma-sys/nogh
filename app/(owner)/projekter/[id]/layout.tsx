@@ -2,6 +2,7 @@ import { notFound } from "next/navigation";
 import Link from "next/link";
 import { requireOwnerSession } from "@/lib/data/session";
 import { getProjectDetail } from "@/lib/data/projects";
+import { listCustomers } from "@/lib/data/customers";
 import { Badge } from "@/components/ui/badge";
 import { ProjectTabs } from "@/components/projects/project-tabs";
 import { ProjectActionsMenu } from "@/components/projects/project-actions-menu";
@@ -27,9 +28,11 @@ export default async function ProjectDetailLayout({
   const session = await requireOwnerSession();
   let project;
   let parent;
+  let customers;
   try {
     project = await getProjectDetail(session, projectId);
     parent = project.parentProjectId != null ? await getProjectDetail(session, project.parentProjectId) : null;
+    customers = await listCustomers(session);
   } catch {
     notFound();
   }
@@ -61,6 +64,9 @@ export default async function ProjectDetailLayout({
             description={project.description}
             startDate={project.startDate}
             endDate={project.endDate}
+            customers={customers}
+            customerId={project.customerId}
+            customerAddressId={project.customerAddressId}
           />
           <ProjectActionsMenu projectId={projectId} status={project.status} />
         </div>

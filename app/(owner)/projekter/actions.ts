@@ -14,6 +14,7 @@ import {
   bulkAssignEmployeesToProject,
   replaceProjectAssignment,
 } from "@/lib/data/projects";
+import { listAddressesForCustomer, type CustomerAddress } from "@/lib/data/customers";
 import {
   createExtraWorkCase,
   updateExtraWorkCaseStatus,
@@ -55,6 +56,18 @@ export async function createProjectAction(formData: FormData): Promise<CreatePro
   }
   notifyChange();
   return {};
+}
+
+export type ListCustomerAddressesResult = { data?: CustomerAddress[]; error?: string };
+
+export async function listCustomerAddressesAction(customerId: number): Promise<ListCustomerAddressesResult> {
+  const session = await requireOwnerSession();
+  try {
+    const data = await listAddressesForCustomer(session, customerId);
+    return { data };
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : "Kunne ikke hente adresser" };
+  }
 }
 
 export type ProjectActionResult = { error?: string };
