@@ -13,6 +13,7 @@ import {
   type CreateQuoteInput,
   type UpdateQuoteDraftInput,
 } from "@/lib/data/quotes";
+import { notifyChange } from "@/lib/realtime";
 import { createQuoteSchema, updateQuoteDraftSchema } from "./validation";
 
 export type QuoteActionResult = { data?: Quote; error?: string };
@@ -28,6 +29,7 @@ export async function createQuoteAction(input: CreateQuoteInput): Promise<QuoteA
     const quote = await createQuote(session, parsed.data);
     revalidatePath("/tilbud");
     revalidatePath(`/tilbud/${quote.id}`);
+    notifyChange();
     return { data: quote };
   } catch (err) {
     return { error: err instanceof Error ? err.message : "Kunne ikke oprette tilbud" };
@@ -48,6 +50,7 @@ export async function updateQuoteDraftAction(
     const quote = await updateQuoteDraft(session, quoteId, parsed.data);
     revalidatePath("/tilbud");
     revalidatePath(`/tilbud/${quoteId}`);
+    notifyChange();
     return { data: quote };
   } catch (err) {
     return { error: err instanceof Error ? err.message : "Kunne ikke opdatere tilbud" };
@@ -61,6 +64,7 @@ export async function createNewVersionAction(quoteId: number): Promise<QuoteActi
     revalidatePath("/tilbud");
     revalidatePath(`/tilbud/${quoteId}`);
     revalidatePath(`/tilbud/${quote.id}`);
+    notifyChange();
     return { data: quote };
   } catch (err) {
     return { error: err instanceof Error ? err.message : "Kunne ikke oprette ny version" };
@@ -77,6 +81,7 @@ export async function duplicateQuoteAction(
     const quote = await duplicateQuote(session, quoteId, targetCustomerId, targetCustomerAddressId);
     revalidatePath("/tilbud");
     revalidatePath(`/tilbud/${quote.id}`);
+    notifyChange();
     return { data: quote };
   } catch (err) {
     return { error: err instanceof Error ? err.message : "Kunne ikke kopiere tilbud" };
@@ -89,6 +94,7 @@ export async function sendQuoteAction(quoteId: number): Promise<QuoteActionResul
     const quote = await sendQuote(session, quoteId);
     revalidatePath("/tilbud");
     revalidatePath(`/tilbud/${quoteId}`);
+    notifyChange();
     return { data: quote };
   } catch (err) {
     return { error: err instanceof Error ? err.message : "Kunne ikke sende tilbud" };
@@ -101,6 +107,7 @@ export async function sendQuoteFollowUpAction(quoteId: number): Promise<QuoteAct
     const quote = await sendQuoteFollowUp(session, quoteId);
     revalidatePath("/tilbud");
     revalidatePath(`/tilbud/${quoteId}`);
+    notifyChange();
     return { data: quote };
   } catch (err) {
     return { error: err instanceof Error ? err.message : "Kunne ikke sende påmindelse" };

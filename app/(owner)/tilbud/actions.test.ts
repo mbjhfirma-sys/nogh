@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
+vi.mock("@/lib/realtime", () => ({ notifyChange: vi.fn() }));
 vi.mock("@/lib/data/session", () => ({
   requireOwnerSession: vi.fn().mockResolvedValue({ user: { id: 1, role: "owner" } }),
 }));
@@ -21,6 +22,7 @@ import {
   sendQuote,
   sendQuoteFollowUp,
 } from "@/lib/data/quotes";
+import { notifyChange } from "@/lib/realtime";
 import {
   createQuoteAction,
   updateQuoteDraftAction,
@@ -40,12 +42,14 @@ const validLineItem = {
 describe("createQuoteAction", () => {
   beforeEach(() => {
     vi.mocked(createQuote).mockReset();
+    vi.mocked(notifyChange).mockClear();
   });
 
   it("returns an error without calling createQuote when validation fails", async () => {
     const result = await createQuoteAction({ customerId: 1, title: "", lineItems: [] });
     expect(result.error).toBeTruthy();
     expect(createQuote).not.toHaveBeenCalled();
+    expect(notifyChange).not.toHaveBeenCalled();
   });
 
   it("calls createQuote with the validated data and returns it as data", async () => {
@@ -57,24 +61,28 @@ describe("createQuoteAction", () => {
       expect.objectContaining({ customerId: 1, title: "Nyt tag" })
     );
     expect(result.data).toEqual(quote);
+    expect(notifyChange).toHaveBeenCalledTimes(1);
   });
 
-  it("returns the thrown message as an error instead of throwing", async () => {
+  it("returns the thrown message as an error instead of throwing, without notifying", async () => {
     vi.mocked(createQuote).mockRejectedValueOnce(new Error("Adressen tilhører ikke den valgte kunde"));
     const result = await createQuoteAction({ customerId: 1, title: "Nyt tag", lineItems: [] });
     expect(result.error).toBe("Adressen tilhører ikke den valgte kunde");
+    expect(notifyChange).not.toHaveBeenCalled();
   });
 });
 
 describe("updateQuoteDraftAction", () => {
   beforeEach(() => {
     vi.mocked(updateQuoteDraft).mockReset();
+    vi.mocked(notifyChange).mockClear();
   });
 
   it("returns an error without calling updateQuoteDraft when validation fails", async () => {
     const result = await updateQuoteDraftAction(1, { title: "", lineItems: [] });
     expect(result.error).toBeTruthy();
     expect(updateQuoteDraft).not.toHaveBeenCalled();
+    expect(notifyChange).not.toHaveBeenCalled();
   });
 
   it("calls updateQuoteDraft with the quote id and validated data", async () => {
@@ -87,18 +95,21 @@ describe("updateQuoteDraftAction", () => {
       expect.objectContaining({ title: "Nyt tag" })
     );
     expect(result.data).toEqual(quote);
+    expect(notifyChange).toHaveBeenCalledTimes(1);
   });
 
-  it("returns the thrown message as an error instead of throwing", async () => {
+  it("returns the thrown message as an error instead of throwing, without notifying", async () => {
     vi.mocked(updateQuoteDraft).mockRejectedValueOnce(new Error("Kun kladder kan redigeres"));
     const result = await updateQuoteDraftAction(1, { title: "Nyt tag", lineItems: [] });
     expect(result.error).toBe("Kun kladder kan redigeres");
+    expect(notifyChange).not.toHaveBeenCalled();
   });
 });
 
 describe("createNewVersionAction", () => {
   beforeEach(() => {
     vi.mocked(createNewVersion).mockReset();
+    vi.mocked(notifyChange).mockClear();
   });
 
   it("calls createNewVersion with the quote id", async () => {
@@ -107,20 +118,23 @@ describe("createNewVersionAction", () => {
     const result = await createNewVersionAction(1);
     expect(createNewVersion).toHaveBeenCalledWith(expect.anything(), 1);
     expect(result.data).toEqual(quote);
+    expect(notifyChange).toHaveBeenCalledTimes(1);
   });
 
-  it("returns the thrown message as an error instead of throwing", async () => {
+  it("returns the thrown message as an error instead of throwing, without notifying", async () => {
     vi.mocked(createNewVersion).mockRejectedValueOnce(
       new Error("Et udkast redigeres direkte - det kan ikke få en ny version")
     );
     const result = await createNewVersionAction(1);
     expect(result.error).toBe("Et udkast redigeres direkte - det kan ikke få en ny version");
+    expect(notifyChange).not.toHaveBeenCalled();
   });
 });
 
 describe("duplicateQuoteAction", () => {
   beforeEach(() => {
     vi.mocked(duplicateQuote).mockReset();
+    vi.mocked(notifyChange).mockClear();
   });
 
   it("calls duplicateQuote with the quote id, target customer and address", async () => {
@@ -129,18 +143,21 @@ describe("duplicateQuoteAction", () => {
     const result = await duplicateQuoteAction(1, 5, 9);
     expect(duplicateQuote).toHaveBeenCalledWith(expect.anything(), 1, 5, 9);
     expect(result.data).toEqual(quote);
+    expect(notifyChange).toHaveBeenCalledTimes(1);
   });
 
-  it("returns the thrown message as an error instead of throwing", async () => {
+  it("returns the thrown message as an error instead of throwing, without notifying", async () => {
     vi.mocked(duplicateQuote).mockRejectedValueOnce(new Error("Quote not found"));
     const result = await duplicateQuoteAction(1, 5);
     expect(result.error).toBe("Quote not found");
+    expect(notifyChange).not.toHaveBeenCalled();
   });
 });
 
 describe("sendQuoteAction", () => {
   beforeEach(() => {
     vi.mocked(sendQuote).mockReset();
+    vi.mocked(notifyChange).mockClear();
   });
 
   it("calls sendQuote with the quote id", async () => {
@@ -149,18 +166,21 @@ describe("sendQuoteAction", () => {
     const result = await sendQuoteAction(1);
     expect(sendQuote).toHaveBeenCalledWith(expect.anything(), 1);
     expect(result.data).toEqual(quote);
+    expect(notifyChange).toHaveBeenCalledTimes(1);
   });
 
-  it("returns the thrown message as an error instead of throwing", async () => {
+  it("returns the thrown message as an error instead of throwing, without notifying", async () => {
     vi.mocked(sendQuote).mockRejectedValueOnce(new Error("Kunden har ingen e-mailadresse"));
     const result = await sendQuoteAction(1);
     expect(result.error).toBe("Kunden har ingen e-mailadresse");
+    expect(notifyChange).not.toHaveBeenCalled();
   });
 });
 
 describe("sendQuoteFollowUpAction", () => {
   beforeEach(() => {
     vi.mocked(sendQuoteFollowUp).mockReset();
+    vi.mocked(notifyChange).mockClear();
   });
 
   it("calls sendQuoteFollowUp with the quote id", async () => {
@@ -169,11 +189,13 @@ describe("sendQuoteFollowUpAction", () => {
     const result = await sendQuoteFollowUpAction(1);
     expect(sendQuoteFollowUp).toHaveBeenCalledWith(expect.anything(), 1);
     expect(result.data).toEqual(quote);
+    expect(notifyChange).toHaveBeenCalledTimes(1);
   });
 
-  it("returns the thrown message as an error instead of throwing", async () => {
+  it("returns the thrown message as an error instead of throwing, without notifying", async () => {
     vi.mocked(sendQuoteFollowUp).mockRejectedValueOnce(new Error("Kun afsendte tilbud kan få en påmindelse"));
     const result = await sendQuoteFollowUpAction(1);
     expect(result.error).toBe("Kun afsendte tilbud kan få en påmindelse");
+    expect(notifyChange).not.toHaveBeenCalled();
   });
 });
