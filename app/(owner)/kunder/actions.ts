@@ -20,7 +20,7 @@ import {
 import { lookupCvr, type CvrLookupResult } from "@/lib/cvr-lookup";
 import { importCustomersFromExcel, type ImportRowResult } from "@/lib/customer-import";
 import { notifyChange } from "@/lib/realtime";
-import { parseCreateCustomerInput } from "./validation";
+import { parseCreateCustomerInput, parseUpdateCustomerInput } from "./validation";
 
 function optionalTrimmed(value: FormDataEntryValue | null): string | undefined {
   const s = typeof value === "string" ? value.trim() : "";
@@ -65,7 +65,7 @@ export async function lookupCvrAction(cvr: string): Promise<LookupCvrActionResul
 }
 
 export async function updateCustomerAction(customerId: number, formData: FormData): Promise<CreateCustomerResult> {
-  const parsed = parseCreateCustomerInput(formData);
+  const parsed = parseUpdateCustomerInput(formData);
   if (!parsed.success) {
     return { error: parsed.error.issues[0]?.message ?? "Ugyldige data" };
   }

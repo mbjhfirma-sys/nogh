@@ -80,7 +80,11 @@ export type CustomerDetail = Customer & {
 
 export async function listCustomers(session: AppSession): Promise<Customer[]> {
   requireOwner(session);
-  return db.select().from(customers).where(eq(customers.organizationId, session.user.organizationId));
+  return db
+    .select()
+    .from(customers)
+    .where(eq(customers.organizationId, session.user.organizationId))
+    .orderBy(desc(customers.id));
 }
 
 export async function createCustomer(
@@ -115,23 +119,27 @@ export async function createCustomer(
   return created;
 }
 
+/** In every update below, null clears an optional field and undefined leaves it as it is. */
 export async function updateCustomer(
   session: AppSession,
   customerId: number,
   data: Partial<{
     type: "private" | "business";
     name: string;
-    cvr: string;
-    email: string;
-    phone: string;
-    discountPercent: number;
-    discountNote: string;
+    cvr: string | null;
+    email: string | null;
+    phone: string | null;
+    discountPercent: number | null;
+    discountNote: string | null;
   }>
 ): Promise<Customer> {
   requireOwner(session);
+  const name = data.name?.trim();
+  if (name === "") throw new Error("Navn er påkrævet");
+
   const [updated] = await db
     .update(customers)
-    .set(data)
+    .set({ ...data, name })
     .where(and(eq(customers.id, customerId), eq(customers.organizationId, session.user.organizationId)))
     .returning();
   if (!updated) throw new Error("Customer not found");
@@ -166,7 +174,7 @@ export async function getCustomerDetail(session: AppSession, customerId: number)
     db
       .select({ id: projects.id, name: projects.name, address: projects.address, status: projects.status })
       .from(projects)
-      .where(eq(projects.customerId, customerId)),
+      .where(and(eq(projects.customerId, customerId), eq(projects.organizationId, session.user.organizationId))),
   ]);
 
   return { ...customer, contacts, addresses, projects: customerProjects };
@@ -198,7 +206,7 @@ export async function createCustomerContact(
 export async function updateCustomerContact(
   session: AppSession,
   contactId: number,
-  data: Partial<{ name: string; title: string; email: string; phone: string; isPrimary: boolean }>
+  data: Partial<{ name: string; title: string | null; email: string | null; phone: string | null; isPrimary: boolean }>
 ): Promise<CustomerContact> {
   requireOwner(session);
   const [updated] = await db
@@ -235,7 +243,7 @@ export async function createCustomerAddress(
 export async function updateCustomerAddress(
   session: AppSession,
   addressId: number,
-  data: Partial<{ label: string; address: string; isBilling: boolean; ean: string }>
+  data: Partial<{ label: string | null; address: string; isBilling: boolean; ean: string | null }>
 ): Promise<CustomerAddress> {
   requireOwner(session);
   const [updated] = await db
@@ -280,7 +288,7 @@ export async function getAddressHistory(session: AppSession, addressId: number):
   const addressProjects = await db
     .select({ id: projects.id, name: projects.name, status: projects.status, createdAt: projects.createdAt })
     .from(projects)
-    .where(eq(projects.customerAddressId, addressId))
+    .where(and(eq(projects.customerAddressId, addressId), eq(projects.organizationId, session.user.organizationId)))
     .orderBy(desc(projects.id));
 
   if (addressProjects.length === 0) return [];

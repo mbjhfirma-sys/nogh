@@ -29,3 +29,34 @@ export function parseCreateCustomerInput(formData: FormData) {
     discountNote: formData.get("discountNote") || undefined,
   });
 }
+
+export const updateCustomerSchema = createCustomerSchema.extend({
+  cvr: createCustomerSchema.shape.cvr.nullable(),
+  email: createCustomerSchema.shape.email.nullable(),
+  phone: createCustomerSchema.shape.phone.nullable(),
+  discountPercent: createCustomerSchema.shape.discountPercent.nullable(),
+  discountNote: createCustomerSchema.shape.discountNote.nullable(),
+});
+
+/**
+ * For update forms: a field submitted blank means "clear this" (null), while one
+ * missing from the form altogether means "leave it alone" (undefined). Drizzle's
+ * .set() makes the same distinction - it writes null but skips undefined.
+ */
+function clearableField(formData: FormData, name: string) {
+  if (!formData.has(name)) return undefined;
+  const value = formData.get(name);
+  return typeof value === "string" && value.trim() === "" ? null : value;
+}
+
+export function parseUpdateCustomerInput(formData: FormData) {
+  return updateCustomerSchema.safeParse({
+    type: formData.get("type"),
+    name: formData.get("name"),
+    cvr: clearableField(formData, "cvr"),
+    email: clearableField(formData, "email"),
+    phone: clearableField(formData, "phone"),
+    discountPercent: clearableField(formData, "discountPercent"),
+    discountNote: clearableField(formData, "discountNote"),
+  });
+}

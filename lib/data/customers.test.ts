@@ -84,6 +84,56 @@ describe("customers data layer", () => {
     );
   });
 
+  it("lists customers newest first, regardless of later edits", async () => {
+    const owner = await createOwnerInNewOrg(cleanupOrgs, cleanupUsers, "Org (customers.test ordering)");
+    const session = ownerSession(owner);
+    const ids: number[] = [];
+    for (const name of ["Første", "Anden", "Tredje"]) {
+      const created = await createCustomer(session, { type: "private", name });
+      cleanupCustomers.push(created.id);
+      ids.unshift(created.id);
+    }
+    await updateCustomer(session, ids[1], { phone: "12345678" });
+    expect((await listCustomers(session)).map((c) => c.id)).toEqual(ids);
+  });
+
+  it("rejects a blank name on update, trims a padded one, and allows an update without a name", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const customer = await createTestCustomer({ organizationId: owner.organizationId });
+    cleanupCustomers.push(customer.id);
+    const session = ownerSession(owner);
+
+    await expect(updateCustomer(session, customer.id, { name: "   " })).rejects.toThrow("Navn er påkrævet");
+    expect((await getCustomerDetail(session, customer.id)).name).toBe(customer.name);
+    expect((await updateCustomer(session, customer.id, { name: "  Ny  " })).name).toBe("Ny");
+    expect((await updateCustomer(session, customer.id, { phone: "1" })).name).toBe("Ny");
+  });
+
+  it("clears optional customer, contact and address fields set to null, and leaves undefined ones alone", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const session = ownerSession(owner);
+    const filled = { cvr: "12345678", email: "a@b.dk", phone: "12345678", discountPercent: 10, discountNote: "Fast" };
+    const customer = await createCustomer(session, { type: "business", name: "Ryddes", ...filled });
+    cleanupCustomers.push(customer.id);
+    const contact = await createCustomerContact(session, customer.id, { name: "Bo", title: "Chef", email: "bo@b.dk" });
+    const address = await createCustomerAddress(session, customer.id, { address: "Vej 1", label: "Lager", ean: "579" });
+
+    await updateCustomer(session, customer.id, { type: "business", cvr: undefined, phone: undefined });
+    expect(await getCustomerDetail(session, customer.id)).toMatchObject(filled);
+
+    const cleared = { cvr: null, email: null, phone: null, discountPercent: null, discountNote: null };
+    await updateCustomer(session, customer.id, cleared);
+    await updateCustomerContact(session, contact.id, { title: null, email: null });
+    await updateCustomerAddress(session, address.id, { label: null, ean: null });
+
+    const detail = await getCustomerDetail(session, customer.id);
+    expect(detail).toMatchObject(cleared);
+    expect(detail.contacts[0]).toMatchObject({ name: "Bo", title: null, email: null });
+    expect(detail.addresses[0]).toMatchObject({ address: "Vej 1", label: null, ean: null });
+  });
+
   it("rejects a carpenter session for every customer mutation and read", async () => {
     const carpenter = await createTestUser({ role: "carpenter" });
     cleanupUsers.push(carpenter.id);
@@ -293,6 +343,33 @@ describe("organization boundary", () => {
 
     const fromB = await listCustomers(ownerSession(ownerB));
     expect(fromB.some((c) => c.id === customerA.id)).toBe(false);
+  });
+});
+
+describe("projects linked across organizations", () => {
+  it("keeps another organization's project out of the customer detail and address history, even if a row links it", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const session = ownerSession(owner);
+    const customer = await createTestCustomer({ organizationId: owner.organizationId });
+    cleanupCustomers.push(customer.id);
+    const address = await createCustomerAddress(session, customer.id, { address: "Grænsevej 1" });
+    const ownerB = await createOwnerInNewOrg(cleanupOrgs, cleanupUsers, "Org B (customers.test corrupt link)");
+    // Inserted directly: every lib/data write already refuses this pairing.
+    const [foreign] = await db
+      .insert(projects)
+      .values({
+        organizationId: ownerB.organizationId,
+        name: "Fremmed",
+        address: "x",
+        customerId: customer.id,
+        customerAddressId: address.id,
+      })
+      .returning();
+    cleanupProjects.push(foreign.id);
+
+    expect((await getCustomerDetail(session, customer.id)).projects).toEqual([]);
+    expect(await getAddressHistory(session, address.id)).toEqual([]);
   });
 });
 

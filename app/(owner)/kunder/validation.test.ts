@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { parseCreateCustomerInput } from "./validation";
+import { parseCreateCustomerInput, parseUpdateCustomerInput } from "./validation";
 
 function formDataFrom(values: Record<string, string>): FormData {
   const fd = new FormData();
@@ -67,5 +67,40 @@ describe("parseCreateCustomerInput", () => {
       formDataFrom({ type: "private", name: "Mette Nielsen", discountPercent: "10", discountNote: "Fast kunde" })
     );
     expect(result.success).toBe(true);
+  });
+});
+
+describe("parseUpdateCustomerInput", () => {
+  it("maps submitted-but-blank fields to null, so the update clears them", () => {
+    const result = parseUpdateCustomerInput(
+      formDataFrom({ type: "business", name: "Hansen", cvr: "", email: "  ", phone: "", discountPercent: "", discountNote: "" })
+    );
+    expect(result.success && result.data).toEqual({
+      type: "business",
+      name: "Hansen",
+      cvr: null,
+      email: null,
+      phone: null,
+      discountPercent: null,
+      discountNote: null,
+    });
+  });
+
+  it("leaves fields absent from the form undefined, so the update doesn't touch them", () => {
+    const result = parseUpdateCustomerInput(formDataFrom({ type: "business", name: "Hansen" }));
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.data.cvr).toBeUndefined();
+      expect(result.data.discountPercent).toBeUndefined();
+    }
+  });
+
+  it("still validates filled-in values, and keeps a discount of 0", () => {
+    const base = { type: "business", name: "Hansen" };
+    expect(parseUpdateCustomerInput(formDataFrom({ ...base, cvr: "123" })).success).toBe(false);
+    expect(parseUpdateCustomerInput(formDataFrom({ ...base, email: "nope" })).success).toBe(false);
+    expect(parseUpdateCustomerInput(formDataFrom({ ...base, discountPercent: "101" })).success).toBe(false);
+    const zero = parseUpdateCustomerInput(formDataFrom({ ...base, discountPercent: "0" }));
+    expect(zero.success && zero.data.discountPercent).toBe(0);
   });
 });
