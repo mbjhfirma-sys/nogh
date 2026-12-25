@@ -49,6 +49,16 @@ was still asserting on.
   subscribes with. If any of the six is missing, both sides degrade silently to
   no live updates rather than throwing — see the missing-env-var guards in those
   two files. Must be set on the production host too, not just `.env.local`.
+- `RESEND_API_KEY`, `RESEND_FROM_EMAIL` — Resend email credentials, read by
+  `lib/email.ts`'s `sendEmail()` (`RESEND_FROM_EMAIL` is the verified sender, e.g.
+  `Nogh <noreply@…>`). **Not currently configured in this environment** — if either is
+  missing, `sendEmail()` logs a warning and returns `null` without throwing, so email
+  silently degrades to disabled rather than breaking the action that sent it.
+  Must be set on the production host too, not just `.env.local`.
+- `GATEWAYAPI_API_TOKEN` — GatewayAPI SMS token, read by `lib/sms.ts`'s `sendSms()`.
+  **Not currently configured in this environment** — if missing, `sendSms()` logs a
+  warning and returns `null` without throwing (same degrade-silently framing as above).
+  Must be set on the production host too, not just `.env.local`.
 
 ## Architecture
 
