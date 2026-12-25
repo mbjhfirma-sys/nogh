@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useLayoutEffect, useRef } from "react";
 import { signOutAction } from "@/app/actions";
 import { Avatar } from "@/components/ui/avatar";
 
@@ -41,7 +42,7 @@ const ICON_ON = { fontVariationSettings: "'FILL' 1, 'wght' 500, 'GRAD' 0, 'opsz'
 
 function rowClasses(isActive: boolean) {
   return isActive
-    ? "bg-primary-container text-on-primary"
+    ? "text-primary"
     : "text-on-primary-container hover:bg-primary-container/60 hover:text-on-primary";
 }
 
@@ -49,19 +50,6 @@ function tooltipClasses(collapsed: boolean) {
   return `absolute left-full top-1/2 ml-2 -translate-x-1 -translate-y-1/2 whitespace-nowrap rounded-lg bg-on-surface px-2.5 py-1.5 text-label-md font-medium text-white opacity-0 shadow-sm pointer-events-none transition-[opacity,transform] duration-150 ease-in-out z-50 hidden ${
     collapsed ? "lg:block lg:group-hover:opacity-100 lg:group-hover:translate-x-0" : ""
   }`;
-}
-
-// A short tick standing in for the sliding "pill" of the original design: a measuring-rule mark
-// that extends and brightens on the active row instead of a highlight that travels between rows.
-function Tick({ active, collapsed }: { active: boolean; collapsed: boolean }) {
-  return (
-    <span
-      aria-hidden="true"
-      className={`block shrink-0 rounded-full bg-on-primary transition-all duration-200 ${
-        active ? "h-5 w-[3px] opacity-100" : "h-2 w-[3px] opacity-30"
-      } ${collapsed ? "lg:hidden" : ""}`}
-    />
-  );
 }
 
 export function SidebarV2({
@@ -80,6 +68,24 @@ export function SidebarV2({
   userName: string;
 }) {
   const pathname = usePathname();
+  const navListRef = useRef<HTMLDivElement>(null);
+  const pillRef = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    const container = navListRef.current;
+    const pill = pillRef.current;
+    if (!container || !pill) return;
+    const active = container.querySelector<HTMLElement>('[aria-current="page"]');
+    if (!active) {
+      pill.style.opacity = "0";
+      return;
+    }
+    const containerRect = container.getBoundingClientRect();
+    const activeRect = active.getBoundingClientRect();
+    pill.style.transform = `translateY(${activeRect.top - containerRect.top}px)`;
+    pill.style.height = `${activeRect.height}px`;
+    pill.style.opacity = "1";
+  }, [pathname, collapsed]);
 
   return (
     <>
@@ -157,7 +163,12 @@ export function SidebarV2({
           </Link>
         </div>
 
-        <div className="relative flex-1 overflow-y-auto overflow-x-hidden px-2.5 pb-2 flex flex-col gap-0.5">
+        <div ref={navListRef} className="relative flex-1 overflow-y-auto overflow-x-hidden px-2.5 pb-2 flex flex-col gap-0.5">
+          <div
+            ref={pillRef}
+            style={{ opacity: 0 }}
+            className="absolute left-2.5 right-2.5 rounded-lg bg-white -z-10 transition-[transform,height] duration-300"
+          />
           {NAV_GROUPS.map((group, groupIndex) => (
             <div key={group.label ?? `group-${groupIndex}`} className={groupIndex > 0 ? "mt-4" : ""}>
               {group.label && (
@@ -183,7 +194,6 @@ export function SidebarV2({
                         isActive
                       )} ${collapsed ? "lg:justify-center" : ""}`}
                     >
-                      <Tick active={isActive} collapsed={collapsed} />
                       <span
                         className="material-symbols-outlined text-[20px] shrink-0"
                         style={isActive ? ICON_ON : ICON_REST}
@@ -235,7 +245,6 @@ export function SidebarV2({
                   isActive
                 )} ${collapsed ? "lg:justify-center" : ""}`}
               >
-                <Tick active={isActive} collapsed={collapsed} />
                 <span
                   className="material-symbols-outlined text-[20px] shrink-0"
                   style={isActive ? ICON_ON : ICON_REST}
@@ -258,7 +267,6 @@ export function SidebarV2({
                 false
               )} ${collapsed ? "lg:justify-center" : ""}`}
             >
-              <Tick active={false} collapsed={collapsed} />
               <span className="material-symbols-outlined text-[20px] shrink-0" style={ICON_REST}>
                 logout
               </span>

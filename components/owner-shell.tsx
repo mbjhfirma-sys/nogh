@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Sidebar } from "@/components/sidebar";
+import { SidebarV2 as Sidebar } from "@/components/sidebar-v2";
 import { TopAppBar } from "@/components/top-app-bar";
 import type { Notification } from "@/lib/data/notifications";
 
