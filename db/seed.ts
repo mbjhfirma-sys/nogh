@@ -13,6 +13,8 @@ import {
   customerNotes,
   customerInquiries,
   customerCommunications,
+  quotes,
+  quoteLineItems,
 } from "./schema";
 import { hashPassword } from "@/lib/password";
 import { normalizeEmail } from "@/lib/username";
@@ -24,6 +26,12 @@ async function main() {
   await db.delete(scheduleEntries);
   await db.delete(tasks);
   await db.delete(projectAssignments);
+  // Quotes reference customers, customerAddresses and projects, so they must
+  // be deleted before all three - including the projects delete right below
+  // (quotes is the referencing/child side of that FK, so it goes first even
+  // though it also references projects).
+  await db.delete(quoteLineItems);
+  await db.delete(quotes);
   await db.delete(projects);
   // After projects (which reference customers and their addresses), before users
   // (who authored the notes and communications).

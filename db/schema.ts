@@ -29,6 +29,7 @@ export const customerTypeEnum = pgEnum("customer_type", ["private", "business"])
 export const customerInquiryStatusEnum = pgEnum("customer_inquiry_status", ["new", "contacted", "converted", "closed"]);
 export const communicationChannelEnum = pgEnum("communication_channel", ["email", "sms", "manual"]);
 export const communicationStatusEnum = pgEnum("communication_status", ["sent", "delivered", "bounced", "failed", "logged"]);
+export const quoteStatusEnum = pgEnum("quote_status", ["draft", "sent", "accepted", "rejected"]);
 
 // The tenant root - one row per firm using the platform. Every tenant-owned
 // table below carries its own organizationId (denormalized, not derived via
@@ -466,3 +467,62 @@ export const externalContacts = pgTable("external_contacts", {
   phone: text("phone"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
+
+// A priced quote ("tilbud") for a customer, with its own versioned line
+// items. Sent to the customer via a one-time accessToken link that lets them
+// accept or reject without an account; acceptance converts the quote into a
+// real project (projectId below, set once that happens).
+export const quotes = pgTable(
+  "quotes",
+  {
+    id: serial("id").primaryKey(),
+    organizationId: integer("organization_id").notNull().references(() => organizations.id),
+    customerId: integer("customer_id").notNull().references(() => customers.id),
+    customerAddressId: integer("customer_address_id").references(() => customerAddresses.id),
+    quoteNumber: text("quote_number").notNull(),
+    version: integer("version").notNull().default(1),
+    title: text("title").notNull(),
+    status: quoteStatusEnum("status").notNull().default("draft"),
+    // Quote-level discount, same convention as customers.discountPercent -
+    // percent as a real (e.g. 10 = 10%), null = no discount.
+    discountPercent: real("discount_percent"),
+    // Null until the quote is sent (see sentAt). Unique so the customer-facing
+    // link can look the quote up by token alone - Postgres allows any number
+    // of NULLs under a unique constraint, which is exactly what a never-sent
+    // draft quote needs.
+    accessToken: text("access_token").unique(),
+    sentAt: timestamp("sent_at"),
+    respondedAt: timestamp("responded_at"),
+    respondedByName: text("responded_by_name"),
+    respondedByIp: text("responded_by_ip"),
+    rejectionReason: text("rejection_reason"),
+    followUpAt: timestamp("follow_up_at"),
+    projectId: integer("project_id").references(() => projects.id),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  },
+  (t) => ({
+    customerIdIdx: index("quotes_customer_id_idx").on(t.customerId),
+    organizationIdIdx: index("quotes_organization_id_idx").on(t.organizationId),
+  })
+);
+
+export const quoteLineItems = pgTable(
+  "quote_line_items",
+  {
+    id: serial("id").primaryKey(),
+    organizationId: integer("organization_id").notNull().references(() => organizations.id),
+    quoteId: integer("quote_id").notNull().references(() => quotes.id),
+    position: integer("position").notNull(),
+    description: text("description").notNull(),
+    category: text("category"),
+    quantity: real("quantity").notNull().default(1),
+    unit: text("unit"),
+    costPricePerUnit: real("cost_price_per_unit").notNull(),
+    sellPricePerUnit: real("sell_price_per_unit").notNull(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => ({
+    quoteIdIdx: index("quote_line_items_quote_id_idx").on(t.quoteId),
+  })
+);
