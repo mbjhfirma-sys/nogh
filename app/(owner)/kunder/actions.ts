@@ -6,6 +6,8 @@ import {
   createCustomer,
   createCustomerAddress,
   updateCustomer,
+  updateCustomerAddress,
+  updateCustomerContact,
   createCustomerContact,
   type CustomerContact,
   type CustomerAddress,
@@ -102,6 +104,31 @@ export async function createContactAction(customerId: number, formData: FormData
   return {};
 }
 
+// The edit forms always submit every field, so a blank one means "clear this".
+export async function updateContactAction(
+  customerId: number,
+  contactId: number,
+  formData: FormData
+): Promise<ContactActionResult> {
+  const name = optionalTrimmed(formData.get("name"));
+  if (!name) return { error: "Navn er påkrævet" };
+  const session = await requireOwnerSession();
+  try {
+    await updateCustomerContact(session, contactId, {
+      name,
+      title: optionalTrimmed(formData.get("title")) ?? null,
+      email: optionalTrimmed(formData.get("email")) ?? null,
+      phone: optionalTrimmed(formData.get("phone")) ?? null,
+      isPrimary: formData.get("isPrimary") === "on",
+    });
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : "Kunne ikke opdatere kontakt" };
+  }
+  revalidatePath(`/kunder/${customerId}`);
+  notifyChange();
+  return {};
+}
+
 export async function createAddressAction(customerId: number, formData: FormData): Promise<ContactActionResult> {
   const address = optionalTrimmed(formData.get("address"));
   if (!address) return { error: "Adresse er påkrævet" };
@@ -115,6 +142,29 @@ export async function createAddressAction(customerId: number, formData: FormData
     });
   } catch (err) {
     return { error: err instanceof Error ? err.message : "Kunne ikke oprette adresse" };
+  }
+  revalidatePath(`/kunder/${customerId}`);
+  notifyChange();
+  return {};
+}
+
+export async function updateAddressAction(
+  customerId: number,
+  addressId: number,
+  formData: FormData
+): Promise<ContactActionResult> {
+  const address = optionalTrimmed(formData.get("address"));
+  if (!address) return { error: "Adresse er påkrævet" };
+  const session = await requireOwnerSession();
+  try {
+    await updateCustomerAddress(session, addressId, {
+      address,
+      label: optionalTrimmed(formData.get("label")) ?? null,
+      isBilling: formData.get("isBilling") === "on",
+      ean: optionalTrimmed(formData.get("ean")) ?? null,
+    });
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : "Kunne ikke opdatere adresse" };
   }
   revalidatePath(`/kunder/${customerId}`);
   notifyChange();

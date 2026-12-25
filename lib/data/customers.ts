@@ -161,7 +161,8 @@ export async function getCustomerDetail(session: AppSession, customerId: number)
       .from(customerContacts)
       .where(
         and(eq(customerContacts.customerId, customerId), eq(customerContacts.organizationId, session.user.organizationId))
-      ),
+      )
+      .orderBy(customerContacts.id),
     db
       .select()
       .from(customerAddresses)
@@ -170,7 +171,8 @@ export async function getCustomerDetail(session: AppSession, customerId: number)
           eq(customerAddresses.customerId, customerId),
           eq(customerAddresses.organizationId, session.user.organizationId)
         )
-      ),
+      )
+      .orderBy(customerAddresses.id),
     db
       .select({ id: projects.id, name: projects.name, address: projects.address, status: projects.status })
       .from(projects)

@@ -20,19 +20,29 @@ export function ContactList({
   customerId,
   contacts,
   onAdd,
+  onEdit,
 }: {
   customerId: number;
   contacts: ContactListItem[];
   onAdd: (customerId: number, formData: FormData) => Promise<{ error?: string }>;
+  onEdit: (customerId: number, contactId: number, formData: FormData) => Promise<{ error?: string }>;
 }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
+  // The contact the dialog is editing, or null when it is adding a new one.
+  const [editing, setEditing] = useState<ContactListItem | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  function openDialog(contact: ContactListItem | null) {
+    setEditing(contact);
+    setError(null);
+    setOpen(true);
+  }
 
   return (
     <div className="space-y-gutter">
       <div className="flex justify-end">
-        <Button onClick={() => setOpen(true)}>Tilføj kontakt</Button>
+        <Button onClick={() => openDialog(null)}>Tilføj kontakt</Button>
       </div>
 
       {contacts.length === 0 ? (
@@ -54,6 +64,9 @@ export function ContactList({
                   {contact.phone && <p>{contact.phone}</p>}
                 </div>
               </div>
+              <Button type="button" variant="secondary" onClick={() => openDialog(contact)}>
+                Rediger
+              </Button>
             </Card>
           ))}
         </div>
@@ -62,11 +75,15 @@ export function ContactList({
       {open && (
         <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4">
           <div className="bg-surface-container-lowest rounded-xl p-container-padding w-full max-w-md space-y-4">
-            <h3 className="font-headline-md text-headline-md text-on-surface">Tilføj kontakt</h3>
+            <h3 className="font-headline-md text-headline-md text-on-surface">
+              {editing ? "Rediger kontakt" : "Tilføj kontakt"}
+            </h3>
             <form
               className="space-y-4"
               action={async (formData) => {
-                const result = await onAdd(customerId, formData);
+                const result = editing
+                  ? await onEdit(customerId, editing.id, formData)
+                  : await onAdd(customerId, formData);
                 if (result.error) {
                   setError(result.error);
                 } else {
@@ -78,22 +95,22 @@ export function ContactList({
             >
               <div>
                 <label className="block font-label-md text-label-md text-on-surface-variant mb-1">Navn</label>
-                <Input name="name" required />
+                <Input name="name" defaultValue={editing?.name ?? ""} required />
               </div>
               <div>
                 <label className="block font-label-md text-label-md text-on-surface-variant mb-1">Titel</label>
-                <Input name="title" />
+                <Input name="title" defaultValue={editing?.title ?? ""} />
               </div>
               <div>
                 <label className="block font-label-md text-label-md text-on-surface-variant mb-1">E-mail</label>
-                <Input name="email" type="email" autoCapitalize="none" autoCorrect="off" />
+                <Input name="email" defaultValue={editing?.email ?? ""} type="email" autoCapitalize="none" autoCorrect="off" />
               </div>
               <div>
                 <label className="block font-label-md text-label-md text-on-surface-variant mb-1">Telefon</label>
-                <Input name="phone" type="tel" />
+                <Input name="phone" defaultValue={editing?.phone ?? ""} type="tel" />
               </div>
               <label className="flex items-center gap-2 font-body-md text-body-md text-on-surface">
-                <input type="checkbox" name="isPrimary" />
+                <input type="checkbox" name="isPrimary" defaultChecked={editing?.isPrimary ?? false} />
                 Primær kontakt
               </label>
               {error && <p className="font-body-md text-body-md text-error">{error}</p>}
@@ -108,7 +125,7 @@ export function ContactList({
                 >
                   Annuller
                 </Button>
-                <Button type="submit">Tilføj</Button>
+                <Button type="submit">{editing ? "Gem" : "Tilføj"}</Button>
               </div>
             </form>
           </div>

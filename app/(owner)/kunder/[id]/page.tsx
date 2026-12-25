@@ -13,7 +13,9 @@ import { CustomerNoteList } from "@/components/customers/customer-note-list";
 import { CommunicationLog } from "@/components/customers/communication-log";
 import {
   createContactAction,
+  updateContactAction,
   createAddressAction,
+  updateAddressAction,
   addCustomerNoteAction,
   logCommunicationAction,
   sendEmailCustomerAction,
@@ -97,8 +99,22 @@ export default async function CustomerDetailPage({ params }: { params: Promise<{
             )}
           </div>
         }
-        kontakter={<ContactList customerId={customerId} contacts={detail.contacts} onAdd={createContactAction} />}
-        adresser={<AddressList customerId={customerId} addresses={detail.addresses} onAdd={createAddressAction} />}
+        kontakter={
+          <ContactList
+            customerId={customerId}
+            contacts={detail.contacts}
+            onAdd={createContactAction}
+            onEdit={updateContactAction}
+          />
+        }
+        adresser={
+          <AddressList
+            customerId={customerId}
+            addresses={detail.addresses}
+            onAdd={createAddressAction}
+            onEdit={updateAddressAction}
+          />
+        }
         noter={<CustomerNoteList customerId={customerId} initialNotes={notes} onAdd={addCustomerNoteAction} />}
         kommunikation={
           <CommunicationLog
