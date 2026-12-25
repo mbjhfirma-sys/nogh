@@ -1,0 +1,167 @@
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { QuoteEditor } from "./quote-editor";
+import { listCustomerAddressesAction } from "@/app/(owner)/projekter/actions";
+import { createQuoteAction, updateQuoteDraftAction } from "@/app/(owner)/tilbud/actions";
+import type { Customer, CustomerAddress } from "@/lib/data/customers";
+
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }) }));
+vi.mock("@/components/ui/toast", () => ({ useToast: () => ({ showToast: vi.fn() }) }));
+vi.mock("@/app/(owner)/projekter/actions", () => ({ listCustomerAddressesAction: vi.fn() }));
+vi.mock("@/app/(owner)/tilbud/actions", () => ({
+  createQuoteAction: vi.fn(),
+  updateQuoteDraftAction: vi.fn(),
+}));
+
+const customers: Customer[] = [
+  { id: 1, name: "Kunde A" } as Customer,
+  { id: 2, name: "Kunde B" } as Customer,
+];
+
+beforeEach(() => {
+  vi.mocked(listCustomerAddressesAction).mockReset().mockResolvedValue({ data: [] });
+  vi.mocked(createQuoteAction).mockReset();
+  vi.mocked(updateQuoteDraftAction).mockReset();
+});
+
+/** Reads a QuoteTotalsCard Stat's rendered value from its label, relying on
+ * the card's own label/value sibling <p> structure rather than a selector
+ * tied to quote-editor.tsx's internals. */
+function statValue(label: string): string {
+  return screen.getByText(label).nextElementSibling?.textContent ?? "";
+}
+
+function selects(container: HTMLElement) {
+  return {
+    customer: container.querySelector<HTMLSelectElement>('select[name="customerId"]')!,
+    address: container.querySelector<HTMLSelectElement>('select[name="customerAddressId"]')!,
+  };
+}
+
+function inputs(container: HTMLElement) {
+  return {
+    title: container.querySelector<HTMLInputElement>('input[name="title"]')!,
+    discount: container.querySelector<HTMLInputElement>('input[name="discountPercent"]')!,
+  };
+}
+
+describe("QuoteEditor", () => {
+  it("recomputes totals live as a line item is edited, a row is added, and a row is removed", () => {
+    render(<QuoteEditor customers={customers} />);
+
+    const quantity = () => screen.getAllByLabelText("Antal");
+    const cost = () => screen.getAllByLabelText("Kostpris pr. enhed");
+    const sell = () => screen.getAllByLabelText("Salgspris pr. enhed");
+
+    fireEvent.change(quantity()[0], { target: { value: "2" } });
+    fireEvent.change(cost()[0], { target: { value: "100" } });
+    fireEvent.change(sell()[0], { target: { value: "200" } });
+
+    expect(statValue("Kostpris")).toBe("200 kr.");
+    expect(statValue("Salgspris")).toBe("400 kr.");
+
+    fireEvent.click(screen.getByText("Tilføj linje"));
+    expect(quantity().length).toBe(2);
+
+    fireEvent.change(quantity()[1], { target: { value: "1" } });
+    fireEvent.change(cost()[1], { target: { value: "50" } });
+    fireEvent.change(sell()[1], { target: { value: "150" } });
+
+    expect(statValue("Kostpris")).toBe("250 kr.");
+    expect(statValue("Salgspris")).toBe("550 kr.");
+
+    fireEvent.click(screen.getAllByLabelText("Fjern linje")[1]);
+    expect(quantity().length).toBe(1);
+    expect(statValue("Kostpris")).toBe("200 kr.");
+    expect(statValue("Salgspris")).toBe("400 kr.");
+  });
+
+  it("submits the full form state to createQuoteAction on create, including the chosen address and discount", async () => {
+    vi.mocked(listCustomerAddressesAction).mockResolvedValue({
+      data: [{ id: 10, customerId: 1, address: "Vej 1" } as CustomerAddress],
+    });
+    vi.mocked(createQuoteAction).mockResolvedValue({ data: { id: 42 } as never });
+
+    const { container } = render(<QuoteEditor customers={customers} />);
+    const { customer, address } = selects(container);
+    const { title, discount } = inputs(container);
+
+    fireEvent.change(customer, { target: { value: "1" } });
+    await waitFor(() => expect(address.disabled).toBe(false));
+    fireEvent.change(address, { target: { value: "10" } });
+    fireEvent.change(title, { target: { value: "Nyt tag" } });
+    fireEvent.change(discount, { target: { value: "10" } });
+
+    fireEvent.change(screen.getAllByLabelText("Beskrivelse")[0], { target: { value: "Tømrerarbejde" } });
+    fireEvent.change(screen.getAllByLabelText("Antal")[0], { target: { value: "2" } });
+    fireEvent.change(screen.getAllByLabelText("Kostpris pr. enhed")[0], { target: { value: "100" } });
+    fireEvent.change(screen.getAllByLabelText("Salgspris pr. enhed")[0], { target: { value: "200" } });
+
+    fireEvent.click(screen.getByText("Opret tilbud"));
+
+    await waitFor(() => expect(createQuoteAction).toHaveBeenCalledTimes(1));
+    expect(createQuoteAction).toHaveBeenCalledWith({
+      customerId: 1,
+      customerAddressId: 10,
+      title: "Nyt tag",
+      discountPercent: 10,
+      lineItems: [
+        { description: "Tømrerarbejde", category: "", quantity: 2, unit: "", costPricePerUnit: 100, sellPricePerUnit: 200 },
+      ],
+    });
+  });
+
+  it("resubmits the full form state on update - an unchanged address and discount are included, not omitted, when only the title changes", async () => {
+    vi.mocked(listCustomerAddressesAction).mockResolvedValue({
+      data: [{ id: 10, customerId: 1, address: "Vej 1" } as CustomerAddress],
+    });
+    vi.mocked(updateQuoteDraftAction).mockResolvedValue({ data: { id: 7 } as never });
+
+    const quote = {
+      id: 7,
+      customerId: 1,
+      customerAddressId: 10,
+      title: "Gammel titel",
+      discountPercent: 15,
+      status: "draft",
+      lineItems: [
+        { id: 1, description: "Materialer", category: null, quantity: 5, unit: "stk", costPricePerUnit: 100, sellPricePerUnit: 150 },
+      ],
+    } as never;
+
+    const { container } = render(<QuoteEditor customers={customers} quote={quote} />);
+    await waitFor(() => expect(listCustomerAddressesAction).toHaveBeenCalledWith(1));
+
+    const { title } = inputs(container);
+    fireEvent.change(title, { target: { value: "Ny titel" } });
+    fireEvent.click(screen.getByText("Gem"));
+
+    await waitFor(() => expect(updateQuoteDraftAction).toHaveBeenCalledTimes(1));
+    expect(updateQuoteDraftAction).toHaveBeenCalledWith(7, {
+      customerId: 1,
+      customerAddressId: 10,
+      title: "Ny titel",
+      discountPercent: 15,
+      lineItems: [
+        { description: "Materialer", category: "", quantity: 5, unit: "stk", costPricePerUnit: 100, sellPricePerUnit: 150 },
+      ],
+    });
+  });
+
+  it("disables editing and the save action for a quote that is no longer a draft", () => {
+    const quote = {
+      id: 8,
+      customerId: 1,
+      customerAddressId: null,
+      title: "Sendt tilbud",
+      discountPercent: null,
+      status: "sent",
+      lineItems: [],
+    } as never;
+
+    const { container } = render(<QuoteEditor customers={customers} quote={quote} />);
+    expect(screen.getByText("Kun kladder kan redigeres.")).toBeInTheDocument();
+    expect(inputs(container).title.disabled).toBe(true);
+    expect(screen.queryByText("Gem")).not.toBeInTheDocument();
+  });
+});
