@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -35,20 +35,29 @@ export function EditProjectDialog({
   const [customerId, setCustomerId] = useState(initialCustomerId != null ? String(initialCustomerId) : "");
   const [addresses, setAddresses] = useState<CustomerAddress[]>([]);
   const [addressesPending, setAddressesPending] = useState(false);
+  const [addressesError, setAddressesError] = useState<string | null>(null);
+  // Bumped per load, so a slow response for a since-deselected customer is dropped.
+  const latestLoad = useRef(0);
   const { showToast } = useToast();
+  const initialCustomerIdString = initialCustomerId != null ? String(initialCustomerId) : "";
 
   async function loadAddresses(id: string) {
-    if (!id) {
-      setAddresses([]);
-      return;
-    }
-    setAddressesPending(true);
+    const load = ++latestLoad.current;
+    setAddresses([]);
+    setAddressesError(null);
+    setAddressesPending(!!id);
+    if (!id) return;
+
+    let result: Awaited<ReturnType<typeof listCustomerAddressesAction>>;
     try {
-      const result = await listCustomerAddressesAction(Number(id));
-      setAddresses(result.data ?? []);
-    } finally {
-      setAddressesPending(false);
+      result = await listCustomerAddressesAction(Number(id));
+    } catch {
+      result = { error: "Kunne ikke hente adresser" };
     }
+    if (load !== latestLoad.current) return;
+    setAddresses(result.data ?? []);
+    setAddressesError(result.error ?? null);
+    setAddressesPending(false);
   }
 
   function handleOpen() {
@@ -56,12 +65,17 @@ export function EditProjectDialog({
     if (initialCustomerId != null) loadAddresses(String(initialCustomerId));
   }
 
+  function handleCancel() {
+    setCustomerId(initialCustomerIdString);
+    setError(null);
+    setOpen(false);
+  }
+
   async function handleCustomerChange(value: string) {
     setCustomerId(value);
     await loadAddresses(value);
   }
 
-  const initialCustomerIdString = initialCustomerId != null ? String(initialCustomerId) : "";
   const addressDefaultValue =
     customerId === initialCustomerIdString && customerAddressId != null ? String(customerAddressId) : "";
 
@@ -76,7 +90,12 @@ export function EditProjectDialog({
             <h3 className="font-headline-md text-headline-md text-on-surface">Rediger projekt</h3>
             <form
               className="space-y-4"
-              action={async (formData) => {
+              // onSubmit rather than action: React resets an action's form even when it
+              // returns an error, which would flip both selects back to "Ingen" - and
+              // saving again would then unlink the customer and address.
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const formData = new FormData(e.currentTarget);
                 const result = await updateProjectAction(projectId, formData);
                 if (result.error) {
                   setError(result.error);
@@ -142,7 +161,9 @@ export function EditProjectDialog({
                     <select
                       key={`${customerId}-${addressesPending}`}
                       name="customerAddressId"
-                      disabled={!customerId || addressesPending}
+                      // Also disabled after a failed load: an enabled select with no
+                      // options would submit "Ingen" and clear the saved address.
+                      disabled={!customerId || addressesPending || addressesError !== null}
                       defaultValue={addressDefaultValue}
                       className="w-full bg-surface-container-lowest border border-outline-variant rounded-lg px-3 py-2 font-body-md text-body-md text-on-surface focus:outline-none focus:border-primary disabled:opacity-50"
                     >
@@ -153,12 +174,15 @@ export function EditProjectDialog({
                         </option>
                       ))}
                     </select>
+                    {addressesError && (
+                      <p className="font-body-md text-[12px] text-error mt-1">{addressesError}</p>
+                    )}
                   </div>
                 </div>
               )}
               {error && <p className="font-body-md text-body-md text-error">{error}</p>}
               <div className="flex justify-end gap-2 pt-2">
-                <Button type="button" variant="secondary" onClick={() => setOpen(false)}>
+                <Button type="button" variant="secondary" onClick={handleCancel}>
                   Annuller
                 </Button>
                 <Button type="submit">Gem</Button>

@@ -1008,3 +1008,83 @@ describe("organization boundary", () => {
     expect(leaked).toHaveLength(0);
   });
 });
+
+describe("project customer and address link", () => {
+  const MISMATCH = "Adressen tilhører ikke den valgte kunde";
+
+  async function setup() {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const session = sessionFor(owner);
+    const customerA = await createTestCustomer({ organizationId: owner.organizationId });
+    const customerB = await createTestCustomer({ organizationId: owner.organizationId });
+    cleanupCustomers.push(customerA.id, customerB.id);
+    const addressA = await createCustomerAddress(session, customerA.id, { address: "A-vej 1" });
+    const addressB = await createCustomerAddress(session, customerB.id, { address: "B-vej 1" });
+    const project = await createTestProject({ organizationId: owner.organizationId });
+    cleanupProjects.push(project.id);
+    const base = { name: project.name, address: project.address };
+    await updateProject(session, project.id, { ...base, customerId: customerA.id, customerAddressId: addressA.id });
+    const link = async () => {
+      const [row] = await db.select().from(projects).where(eq(projects.id, project.id));
+      return [row.customerId, row.customerAddressId];
+    };
+    return { session, customerA, customerB, addressA, addressB, project, base, link };
+  }
+
+  it("unlinks the customer and address when both are explicitly null", async () => {
+    const { session, project, base, link } = await setup();
+    await updateProject(session, project.id, { ...base, customerId: null, customerAddressId: null });
+    expect(await link()).toEqual([null, null]);
+  });
+
+  it("clears only the address when only the address is null", async () => {
+    const { session, project, base, customerA, link } = await setup();
+    await updateProject(session, project.id, { ...base, customerId: customerA.id, customerAddressId: null });
+    expect(await link()).toEqual([customerA.id, null]);
+  });
+
+  it("keeps the link when neither field is supplied, or the same customer is resubmitted without an address", async () => {
+    const { session, project, base, customerA, addressA, link } = await setup();
+    await updateProject(session, project.id, base);
+    expect(await link()).toEqual([customerA.id, addressA.id]);
+    await updateProject(session, project.id, { ...base, customerId: customerA.id });
+    expect(await link()).toEqual([customerA.id, addressA.id]);
+  });
+
+  it("drops the previous customer's address when the customer changes or is removed without a new address", async () => {
+    const { session, project, base, customerA, customerB, addressA, link } = await setup();
+    await updateProject(session, project.id, { ...base, customerId: customerB.id });
+    expect(await link()).toEqual([customerB.id, null]);
+
+    await updateProject(session, project.id, { ...base, customerId: customerA.id, customerAddressId: addressA.id });
+    await updateProject(session, project.id, { ...base, customerId: null });
+    expect(await link()).toEqual([null, null]);
+  });
+
+  it("rejects an update pairing a customer with another customer's address, and changes nothing", async () => {
+    const { session, project, base, customerA, customerB, addressA, addressB, link } = await setup();
+    const renamed = { ...base, name: "Omdøbt" };
+
+    await expect(
+      updateProject(session, project.id, { ...renamed, customerId: customerB.id, customerAddressId: addressA.id })
+    ).rejects.toThrow(MISMATCH);
+    // Checked against the stored customer when the caller doesn't supply one.
+    await expect(updateProject(session, project.id, { ...renamed, customerAddressId: addressB.id })).rejects.toThrow(MISMATCH);
+    await expect(
+      updateProject(session, project.id, { ...renamed, customerId: null, customerAddressId: addressA.id })
+    ).rejects.toThrow(MISMATCH);
+
+    expect(await link()).toEqual([customerA.id, addressA.id]);
+    const [row] = await db.select().from(projects).where(eq(projects.id, project.id));
+    expect(row.name).toBe(project.name);
+  });
+
+  it("rejects creating a project with another customer's address, and creates no row", async () => {
+    const { session, customerB, addressA } = await setup();
+    await expect(
+      createProject(session, { name: "x", address: "y", customerId: customerB.id, customerAddressId: addressA.id })
+    ).rejects.toThrow(MISMATCH);
+    expect(await db.select().from(projects).where(eq(projects.customerId, customerB.id))).toHaveLength(0);
+  });
+});

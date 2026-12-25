@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   parseCreateProjectInput,
+  parseUpdateProjectInput,
   parseUpdateProjectTargetInput,
   parseCreateExtraWorkCaseInput,
   parseUpdateExtraWorkCaseLocationInput,
@@ -121,5 +122,32 @@ describe("parseUpdateExtraWorkCaseLocationInput", () => {
   it("rejects a missing newProjectId", () => {
     const result = parseUpdateExtraWorkCaseLocationInput(new FormData());
     expect(result.success).toBe(false);
+  });
+});
+
+describe("parseUpdateProjectInput", () => {
+  const base = { name: "Nyt tag", address: "Strandvej 42" };
+
+  it("maps \"Ingen\" in the customer and address selects to null, so the update unlinks them", () => {
+    const result = parseUpdateProjectInput(formDataFrom({ ...base, customerId: "", customerAddressId: "" }));
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.data.customerId).toBeNull();
+      expect(result.data.customerAddressId).toBeNull();
+    }
+  });
+
+  it("leaves selects that weren't submitted (not rendered, or disabled) undefined", () => {
+    const result = parseUpdateProjectInput(formDataFrom(base));
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.data.customerId).toBeUndefined();
+      expect(result.data.customerAddressId).toBeUndefined();
+    }
+  });
+
+  it("coerces chosen ids to numbers", () => {
+    const result = parseUpdateProjectInput(formDataFrom({ ...base, customerId: "3", customerAddressId: "7" }));
+    expect(result.success && result.data).toMatchObject({ customerId: 3, customerAddressId: 7 });
   });
 });

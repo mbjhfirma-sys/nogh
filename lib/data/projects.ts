@@ -75,15 +75,22 @@ async function requireCustomerInOrganization(customerId: number, organizationId:
   if (!customer) throw new Error("Not authorized");
 }
 
-/** Same risk as requireCustomerInOrganization, for the customerAddressId createProject/updateProject also take as-is. */
-async function requireCustomerAddressInOrganization(addressId: number, organizationId: number): Promise<void> {
+/**
+ * Same risk as requireCustomerInOrganization, for the customerAddressId
+ * createProject/updateProject also take as-is. Returns the customer the address
+ * belongs to, so the caller can check it against the project's own.
+ */
+async function requireCustomerAddressInOrganization(addressId: number, organizationId: number): Promise<number> {
   const [address] = await db
-    .select({ id: customerAddresses.id })
+    .select({ customerId: customerAddresses.customerId })
     .from(customerAddresses)
     .where(and(eq(customerAddresses.id, addressId), eq(customerAddresses.organizationId, organizationId)))
     .limit(1);
   if (!address) throw new Error("Not authorized");
+  return address.customerId;
 }
+
+const ADDRESS_CUSTOMER_MISMATCH = "Adressen tilhører ikke den valgte kunde";
 
 /** Postgres foreign_key_violation (23503). The driver wraps the raw pg error under `.cause`, so check both levels. */
 function isForeignKeyViolation(err: unknown): boolean {
@@ -858,7 +865,8 @@ export async function createProject(
     await requireCustomerInOrganization(data.customerId, session.user.organizationId);
   }
   if (data.customerAddressId != null) {
-    await requireCustomerAddressInOrganization(data.customerAddressId, session.user.organizationId);
+    const addressCustomerId = await requireCustomerAddressInOrganization(data.customerAddressId, session.user.organizationId);
+    if (data.customerId != null && addressCustomerId !== data.customerId) throw new Error(ADDRESS_CUSTOMER_MISMATCH);
   }
 
   const [project] = await db
@@ -1174,8 +1182,9 @@ export async function updateProject(
     description?: string;
     startDate?: string;
     endDate?: string;
-    customerId?: number;
-    customerAddressId?: number;
+    // null unlinks; undefined leaves the current link as it is.
+    customerId?: number | null;
+    customerAddressId?: number | null;
   }
 ) {
   requireOwner(session);
@@ -1185,8 +1194,27 @@ export async function updateProject(
   if (data.customerId != null) {
     await requireCustomerInOrganization(data.customerId, session.user.organizationId);
   }
-  if (data.customerAddressId != null) {
-    await requireCustomerAddressInOrganization(data.customerAddressId, session.user.organizationId);
+
+  let customerAddressId = data.customerAddressId;
+  if (data.customerId !== undefined || customerAddressId != null) {
+    const [current] = await db
+      .select({ customerId: projects.customerId })
+      .from(projects)
+      .where(and(eq(projects.id, projectId), eq(projects.organizationId, session.user.organizationId)))
+      .limit(1);
+    if (!current) throw new Error("Project not found");
+
+    if (customerAddressId != null) {
+      const addressCustomerId = await requireCustomerAddressInOrganization(customerAddressId, session.user.organizationId);
+      const customerId = data.customerId === undefined ? current.customerId : data.customerId;
+      // A project with an address but no customer is only acceptable when that is
+      // how it already was - not when this very call removes the customer.
+      const customerMatters = customerId != null || data.customerId === null;
+      if (customerMatters && addressCustomerId !== customerId) throw new Error(ADDRESS_CUSTOMER_MISMATCH);
+    } else if (data.customerId !== current.customerId) {
+      // The stored address belongs to the previous customer.
+      customerAddressId = null;
+    }
   }
 
   const [updated] = await db
@@ -1198,7 +1226,7 @@ export async function updateProject(
       startDate: data.startDate,
       endDate: data.endDate,
       customerId: data.customerId,
-      customerAddressId: data.customerAddressId,
+      customerAddressId,
     })
     .where(and(eq(projects.id, projectId), eq(projects.organizationId, session.user.organizationId)))
     .returning();
