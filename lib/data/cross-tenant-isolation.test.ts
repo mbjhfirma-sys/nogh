@@ -21,12 +21,18 @@ import {
   externalContacts,
   scheduleEntries,
   tasks,
+  customers,
+  customerContacts,
+  customerAddresses,
+  customerNotes,
+  customerInquiries,
+  customerCommunications,
 } from "@/db/schema";
 import { createTestUser, createTestProject, deleteTestUser, deleteTestProject, deleteAllAssignmentsForProject } from "@/db/test-helpers";
 import type { AppSession } from "./session";
 
 import { getActiveProjectsWithProgress } from "./dashboard";
-import { listProjects } from "./projects";
+import { listProjects, createProject, updateProject } from "./projects";
 import { listCarpenters } from "./users";
 import { listMaterialRequests } from "./materials";
 import { listAllOpenExtraWorkCases } from "./extra-work";
@@ -35,6 +41,10 @@ import { listExternalContacts } from "./external-contacts";
 import { getTodayTeamStatus } from "./time-entries";
 import { moveScheduleEntry } from "./schedule";
 import { reorderTasks } from "./tasks";
+import { listCustomers, getCustomerDetail, createCustomerContact, createCustomerAddress } from "./customers";
+import { createCustomerNote } from "./customer-notes";
+import { listInquiries } from "./customer-inquiries";
+import { POST as postResendWebhook } from "@/app/api/webhooks/resend/route";
 
 function sessionFor(user: { id: number; organizationId: number }): AppSession {
   return { user: { id: user.id, role: "owner", organizationId: user.organizationId } };
@@ -101,10 +111,73 @@ async function seedOrg(label: "A" | "B") {
     .values({ organizationId: org.id, projectId: project.id, title: `Org ${label} Task` })
     .returning();
 
-  return { org, owner, carpenter1, carpenter2, project, entry, extraWorkCase, materialRequest, message, externalContact, scheduleEntry, task };
+  const [customer] = await db
+    .insert(customers)
+    .values({ organizationId: org.id, type: "business", name: `Org ${label} Customer` })
+    .returning();
+
+  const [contact] = await db
+    .insert(customerContacts)
+    .values({ organizationId: org.id, customerId: customer.id, name: `Org ${label} Contact Person` })
+    .returning();
+
+  const [address] = await db
+    .insert(customerAddresses)
+    .values({ organizationId: org.id, customerId: customer.id, address: `Org ${label} Customer Address 1` })
+    .returning();
+
+  const [note] = await db
+    .insert(customerNotes)
+    .values({ organizationId: org.id, customerId: customer.id, userId: owner.id, body: `Org ${label} customer note` })
+    .returning();
+
+  const [inquiry] = await db
+    .insert(customerInquiries)
+    .values({ organizationId: org.id, customerId: customer.id, subject: `Org ${label} inquiry` })
+    .returning();
+
+  const [communication] = await db
+    .insert(customerCommunications)
+    .values({
+      organizationId: org.id,
+      customerId: customer.id,
+      channel: "email",
+      body: `Org ${label} communication`,
+      sentByUserId: owner.id,
+      providerMessageId: `cross-tenant-${label}`,
+      status: "sent",
+    })
+    .returning();
+
+  return {
+    org,
+    owner,
+    carpenter1,
+    carpenter2,
+    project,
+    entry,
+    extraWorkCase,
+    materialRequest,
+    message,
+    externalContact,
+    scheduleEntry,
+    task,
+    customer,
+    contact,
+    address,
+    note,
+    inquiry,
+    communication,
+  };
 }
 
 async function teardownOrg(fx: OrgFixtures) {
+  await db.delete(customerCommunications).where(eq(customerCommunications.id, fx.communication.id));
+  await db.delete(customerInquiries).where(eq(customerInquiries.id, fx.inquiry.id));
+  await db.delete(customerNotes).where(eq(customerNotes.id, fx.note.id));
+  await db.delete(customerAddresses).where(eq(customerAddresses.id, fx.address.id));
+  await db.delete(customerContacts).where(eq(customerContacts.id, fx.contact.id));
+  await db.delete(customers).where(eq(customers.id, fx.customer.id));
   await db.delete(timeEntries).where(eq(timeEntries.id, fx.entry.id));
   await db.delete(materialRequests).where(eq(materialRequests.id, fx.materialRequest.id));
   await db.delete(extraWorkCases).where(eq(extraWorkCases.id, fx.extraWorkCase.id));
@@ -160,6 +233,12 @@ describe("cross-tenant isolation", () => {
 
     const teamStatus = await getTodayTeamStatus(sessionA());
     expect(teamStatus.some((s) => s.user.id === orgB.carpenter1.id || s.user.id === orgB.carpenter2.id)).toBe(false);
+
+    const customersList = await listCustomers(sessionA());
+    expect(customersList.some((c) => c.id === orgB.customer.id)).toBe(false);
+
+    const inquiriesList = await listInquiries(sessionA());
+    expect(inquiriesList.some((i) => i.id === orgB.inquiry.id)).toBe(false);
   });
 
   it("no lib/data mutation can modify or move organization B's rows via an organization A session", async () => {
@@ -177,5 +256,75 @@ describe("cross-tenant isolation", () => {
 
     const [taskAfter] = await db.select().from(tasks).where(eq(tasks.id, orgB.task.id));
     expect(taskAfter.position).toBe(0);
+  });
+
+  it("getCustomerDetail throws for a cross-organization customer id even for an owner", async () => {
+    const sessionA = () => sessionFor(orgA.owner);
+    await expect(getCustomerDetail(sessionA(), orgB.customer.id)).rejects.toThrow();
+  });
+
+  it("createCustomerContact/createCustomerAddress/createCustomerNote all reject a foreign customerId and create no row", async () => {
+    const sessionA = () => sessionFor(orgA.owner);
+
+    await expect(createCustomerContact(sessionA(), orgB.customer.id, { name: "x" })).rejects.toThrow();
+    await expect(createCustomerAddress(sessionA(), orgB.customer.id, { address: "x" })).rejects.toThrow();
+    await expect(createCustomerNote(sessionA(), orgB.customer.id, "x")).rejects.toThrow();
+
+    // Org B's customer already has exactly one of each from its own fixture -
+    // confirm the rejected calls above didn't add a second row alongside it.
+    const contactsAfter = await db.select().from(customerContacts).where(eq(customerContacts.customerId, orgB.customer.id));
+    expect(contactsAfter).toHaveLength(1);
+
+    const addressesAfter = await db.select().from(customerAddresses).where(eq(customerAddresses.customerId, orgB.customer.id));
+    expect(addressesAfter).toHaveLength(1);
+
+    const notesAfter = await db.select().from(customerNotes).where(eq(customerNotes.customerId, orgB.customer.id));
+    expect(notesAfter).toHaveLength(1);
+  });
+
+  it("createProject/updateProject reject a foreign customerId or customerAddressId and create/change no row", async () => {
+    const sessionA = () => sessionFor(orgA.owner);
+
+    await expect(createProject(sessionA(), { name: "x", address: "y", customerId: orgB.customer.id })).rejects.toThrow();
+    await expect(createProject(sessionA(), { name: "x", address: "y", customerAddressId: orgB.address.id })).rejects.toThrow();
+    await expect(
+      updateProject(sessionA(), orgA.project.id, { name: orgA.project.name, address: orgA.project.address, customerId: orgB.customer.id })
+    ).rejects.toThrow();
+    await expect(
+      updateProject(sessionA(), orgA.project.id, {
+        name: orgA.project.name,
+        address: orgA.project.address,
+        customerAddressId: orgB.address.id,
+      })
+    ).rejects.toThrow();
+
+    const [projectAfter] = await db.select().from(projects).where(eq(projects.id, orgA.project.id));
+    expect(projectAfter.customerId).toBeNull();
+    expect(projectAfter.customerAddressId).toBeNull();
+  });
+
+  it("a webhook payload naming organization B's providerMessageId updates only that one row, with no organization check involved at all", async () => {
+    // Already proven generically in Task 8's own tests (no session/org is even
+    // available to an inbound webhook); this case confirms the two
+    // independently-seeded organizations' providerMessageId values never
+    // collide with each other in the shared customer_communications table.
+    const request = new Request("http://localhost/api/webhooks/resend", {
+      method: "POST",
+      body: JSON.stringify({ type: "email.delivered", data: { email_id: orgB.communication.providerMessageId } }),
+    });
+    const response = await postResendWebhook(request);
+    expect(response.status).toBe(200);
+
+    const [communicationBAfter] = await db
+      .select()
+      .from(customerCommunications)
+      .where(eq(customerCommunications.id, orgB.communication.id));
+    expect(communicationBAfter.status).toBe("delivered");
+
+    const [communicationAAfter] = await db
+      .select()
+      .from(customerCommunications)
+      .where(eq(customerCommunications.id, orgA.communication.id));
+    expect(communicationAAfter.status).toBe("sent");
   });
 });
