@@ -19,6 +19,8 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { href: "/kalender", label: "Kalender", icon: "calendar_today" },
       { href: "/projekter", label: "Projekter", icon: "architecture" },
+      { href: "/kunder", label: "Kunder", icon: "contacts" },
+      { href: "/henvendelser", label: "Henvendelser", icon: "contact_mail" },
       { href: "/timer", label: "Timer", icon: "schedule" },
       { href: "/materialer", label: "Materialer", icon: "inventory_2" },
     ],

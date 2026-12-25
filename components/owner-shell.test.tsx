@@ -14,6 +14,18 @@ const baseProps = {
   searchCarpenters: [],
 };
 
+describe("OwnerShell navigation", () => {
+  beforeEach(() => cleanup());
+
+  it.each([
+    ["Kunder", "/kunder"],
+    ["Henvendelser", "/henvendelser"],
+  ])("links to %s", (name, href) => {
+    render(<OwnerShell {...baseProps}><div /></OwnerShell>);
+    expect(screen.getByRole("link", { name })).toHaveAttribute("href", href);
+  });
+});
+
 describe("OwnerShell collapse persistence", () => {
   beforeEach(() => {
     cleanup();
