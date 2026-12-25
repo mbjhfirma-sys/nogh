@@ -9,6 +9,7 @@ import {
   duplicateQuote,
   sendQuote,
   sendQuoteFollowUp,
+  listQuoteVersions,
   type Quote,
   type CreateQuoteInput,
   type UpdateQuoteDraftInput,
@@ -111,5 +112,18 @@ export async function sendQuoteFollowUpAction(quoteId: number): Promise<QuoteAct
     return { data: quote };
   } catch (err) {
     return { error: err instanceof Error ? err.message : "Kunne ikke sende påmindelse" };
+  }
+}
+
+// A read, unlike every other wrapper above - no revalidatePath/notifyChange.
+export async function listQuoteVersionsAction(
+  quoteNumber: string
+): Promise<{ data?: Quote[]; error?: string }> {
+  const session = await requireOwnerSession();
+  try {
+    const versions = await listQuoteVersions(session, quoteNumber);
+    return { data: versions };
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : "Kunne ikke hente versioner" };
   }
 }

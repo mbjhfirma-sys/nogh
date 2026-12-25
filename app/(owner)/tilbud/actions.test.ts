@@ -12,6 +12,7 @@ vi.mock("@/lib/data/quotes", () => ({
   duplicateQuote: vi.fn(),
   sendQuote: vi.fn(),
   sendQuoteFollowUp: vi.fn(),
+  listQuoteVersions: vi.fn(),
 }));
 
 import {
@@ -21,6 +22,7 @@ import {
   duplicateQuote,
   sendQuote,
   sendQuoteFollowUp,
+  listQuoteVersions,
 } from "@/lib/data/quotes";
 import { notifyChange } from "@/lib/realtime";
 import {
@@ -30,6 +32,7 @@ import {
   duplicateQuoteAction,
   sendQuoteAction,
   sendQuoteFollowUpAction,
+  listQuoteVersionsAction,
 } from "./actions";
 
 const validLineItem = {
@@ -197,5 +200,28 @@ describe("sendQuoteFollowUpAction", () => {
     const result = await sendQuoteFollowUpAction(1);
     expect(result.error).toBe("Kun afsendte tilbud kan få en påmindelse");
     expect(notifyChange).not.toHaveBeenCalled();
+  });
+});
+
+describe("listQuoteVersionsAction", () => {
+  beforeEach(() => {
+    vi.mocked(listQuoteVersions).mockReset();
+  });
+
+  it("calls listQuoteVersions with the quote number and returns the versions as data", async () => {
+    const versions = [
+      { id: 1, quoteNumber: "2026-0001", version: 1 },
+      { id: 2, quoteNumber: "2026-0001", version: 2 },
+    ] as never;
+    vi.mocked(listQuoteVersions).mockResolvedValueOnce(versions);
+    const result = await listQuoteVersionsAction("2026-0001");
+    expect(listQuoteVersions).toHaveBeenCalledWith(expect.anything(), "2026-0001");
+    expect(result.data).toEqual(versions);
+  });
+
+  it("returns the thrown message as an error instead of throwing", async () => {
+    vi.mocked(listQuoteVersions).mockRejectedValueOnce(new Error("Not authorized"));
+    const result = await listQuoteVersionsAction("2026-0001");
+    expect(result.error).toBe("Not authorized");
   });
 });

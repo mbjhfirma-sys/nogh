@@ -3,8 +3,12 @@ import Link from "next/link";
 import { requireOwnerSession } from "@/lib/data/session";
 import { getQuoteDetail } from "@/lib/data/quotes";
 import { listCustomers } from "@/lib/data/customers";
+import { computeQuoteTotals } from "@/lib/quote-calculations";
 import { QuoteEditor } from "@/components/quotes/quote-editor";
 import { QuoteStatusBadge } from "@/components/quotes/quote-status-badge";
+import { SendQuoteDialog } from "@/components/quotes/send-quote-dialog";
+import { DuplicateQuoteDialog } from "@/components/quotes/duplicate-quote-dialog";
+import { QuoteVersionHistory } from "@/components/quotes/quote-version-history";
 
 export default async function QuoteDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -20,6 +24,8 @@ export default async function QuoteDetailPage({ params }: { params: Promise<{ id
   }
 
   const customers = await listCustomers(session);
+  const customer = customers.find((c) => c.id === quote.customerId);
+  const totals = computeQuoteTotals(quote.lineItems, quote.discountPercent);
 
   return (
     <div className="space-y-section-gap">
@@ -31,15 +37,34 @@ export default async function QuoteDetailPage({ params }: { params: Promise<{ id
           <span className="material-symbols-outlined text-[16px]">arrow_back</span>
           Tilbud
         </Link>
-        <div className="flex items-center gap-3">
-          <h2 className="font-headline-lg text-headline-lg text-on-surface">
-            {quote.quoteNumber} · v{quote.version}
-          </h2>
-          <QuoteStatusBadge status={quote.status} />
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <h2 className="font-headline-lg text-headline-lg text-on-surface">
+              {quote.quoteNumber} · v{quote.version}
+            </h2>
+            <QuoteStatusBadge status={quote.status} />
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {/* Duplicating is offered regardless of status - it substitutes for a
+                template, same as lib/data/quotes.ts's own duplicateQuote comment
+                describes, so it's just as useful from a draft as from a sent/
+                accepted/rejected quote. */}
+            <DuplicateQuoteDialog quoteId={quote.id} customers={customers} />
+            <SendQuoteDialog
+              quoteId={quote.id}
+              status={quote.status}
+              customerName={customer?.name ?? ""}
+              customerEmail={customer?.email ?? null}
+              lineItemCount={quote.lineItems.length}
+              totalInclVat={totals.totalInclVat}
+            />
+          </div>
         </div>
       </div>
 
       <QuoteEditor customers={customers} quote={quote} />
+
+      <QuoteVersionHistory quoteNumber={quote.quoteNumber} currentQuoteId={quote.id} />
     </div>
   );
 }
