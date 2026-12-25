@@ -1,0 +1,241 @@
+import { describe, it, expect, afterEach } from "vitest";
+import { eq, inArray } from "drizzle-orm";
+import { createTestUser, deleteTestUser, createTestCustomer, deleteTestCustomer } from "@/db/test-helpers";
+import { quotes, quoteLineItems, organizations } from "@/db/schema";
+import { db } from "@/db";
+import { createQuote, getQuoteDetail, listQuotes, updateQuoteDraft } from "./quotes";
+import { createCustomerAddress } from "./customers";
+import type { AppSession } from "./session";
+
+const cleanupQuotes: number[] = [];
+const cleanupCustomers: number[] = [];
+const cleanupUsers: number[] = [];
+const cleanupOrgs: number[] = [];
+
+afterEach(async () => {
+  for (const ids of [cleanupQuotes.splice(0)]) {
+    if (ids.length === 0) continue;
+    await db.delete(quoteLineItems).where(inArray(quoteLineItems.quoteId, ids));
+    await db.delete(quotes).where(inArray(quotes.id, ids));
+  }
+  for (const id of cleanupCustomers.splice(0)) await deleteTestCustomer(id);
+  for (const id of cleanupUsers.splice(0)) await deleteTestUser(id);
+  // Orgs last: users/customers above still reference their organization_id
+  // row until their own deletes above have committed.
+  for (const id of cleanupOrgs.splice(0)) await db.delete(organizations).where(eq(organizations.id, id));
+});
+
+function ownerSession(user: { id: number; organizationId: number }): AppSession {
+  return { user: { id: user.id, role: "owner", organizationId: user.organizationId } };
+}
+function carpenterSession(user: { id: number; organizationId: number }): AppSession {
+  return { user: { id: user.id, role: "carpenter", organizationId: user.organizationId } };
+}
+
+// createTestUser({ role: "owner" }) with no organizationId override resolves
+// through db/test-helpers.ts's memoized getDefaultOrganizationId() - two such
+// calls land in the SAME organization, not different ones. Any test that
+// sweeps a broad, org-wide read (listQuotes, the quoteNumber sequence) needs
+// its own dedicated organization instead - same convention lib/data/customers.test.ts
+// and lib/data/tasks.test.ts already use for their own "organization boundary" blocks.
+async function createOwnerInNewOrg(cleanupOrgs: number[], cleanupUsers: number[], label: string) {
+  const [org] = await db.insert(organizations).values({ name: label }).returning();
+  cleanupOrgs.push(org.id);
+  const owner = await createTestUser({ role: "owner", organizationId: org.id });
+  cleanupUsers.push(owner.id);
+  return owner;
+}
+
+describe("quotes data layer", () => {
+  it("creates a quote with two line items, and getQuoteDetail returns both", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const customer = await createTestCustomer({ organizationId: owner.organizationId });
+    cleanupCustomers.push(customer.id);
+    const session = ownerSession(owner);
+
+    const quote = await createQuote(session, {
+      customerId: customer.id,
+      title: "Tilbud på køkken",
+      lineItems: [
+        { description: "Materialer", quantity: 10, costPricePerUnit: 100, sellPricePerUnit: 150 },
+        { description: "Arbejdsløn", quantity: 5, unit: "timer", costPricePerUnit: 300, sellPricePerUnit: 450 },
+      ],
+    });
+    cleanupQuotes.push(quote.id);
+
+    expect(quote.status).toBe("draft");
+    expect(quote.version).toBe(1);
+    expect(quote.quoteNumber).toMatch(/^\d{4}-\d{4}$/);
+    expect(quote.customerId).toBe(customer.id);
+
+    const detail = await getQuoteDetail(session, quote.id);
+    expect(detail.lineItems).toHaveLength(2);
+    expect(detail.lineItems.map((l) => l.description).sort()).toEqual(["Arbejdsløn", "Materialer"]);
+  });
+
+  it("rejects a customerId belonging to a different organization, and inserts no row", async () => {
+    const ownerA = await createTestUser({ role: "owner" });
+    cleanupUsers.push(ownerA.id);
+    const ownerB = await createOwnerInNewOrg(cleanupOrgs, cleanupUsers, "Org B (quotes.test createQuote customerId)");
+    const customerB = await createTestCustomer({ organizationId: ownerB.organizationId });
+    cleanupCustomers.push(customerB.id);
+
+    await expect(
+      createQuote(ownerSession(ownerA), { customerId: customerB.id, title: "x", lineItems: [] })
+    ).rejects.toThrow();
+
+    const rows = await db.select().from(quotes).where(eq(quotes.customerId, customerB.id));
+    expect(rows).toHaveLength(0);
+  });
+
+  it("rejects a customerAddressId that belongs to a different customer than the given customerId, and inserts no row", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const session = ownerSession(owner);
+    const customerA = await createTestCustomer({ organizationId: owner.organizationId });
+    cleanupCustomers.push(customerA.id);
+    const customerB = await createTestCustomer({ organizationId: owner.organizationId });
+    cleanupCustomers.push(customerB.id);
+    const addressB = await createCustomerAddress(session, customerB.id, { address: "Fejlvej 1" });
+
+    await expect(
+      createQuote(session, { customerId: customerA.id, customerAddressId: addressB.id, title: "x", lineItems: [] })
+    ).rejects.toThrow("Adressen tilhører ikke den valgte kunde");
+
+    const rows = await db.select().from(quotes).where(eq(quotes.customerId, customerA.id));
+    expect(rows).toHaveLength(0);
+  });
+
+  it("gives sequential quoteNumbers per organization per year, independently per organization", async () => {
+    const year = new Date().getFullYear();
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const customer = await createTestCustomer({ organizationId: owner.organizationId });
+    cleanupCustomers.push(customer.id);
+    const session = ownerSession(owner);
+
+    const q1 = await createQuote(session, { customerId: customer.id, title: "Et", lineItems: [] });
+    cleanupQuotes.push(q1.id);
+    const q2 = await createQuote(session, { customerId: customer.id, title: "To", lineItems: [] });
+    cleanupQuotes.push(q2.id);
+
+    expect(q1.quoteNumber.startsWith(`${year}-`)).toBe(true);
+    const n1 = parseInt(q1.quoteNumber.split("-")[1], 10);
+    const n2 = parseInt(q2.quoteNumber.split("-")[1], 10);
+    expect(n2).toBe(n1 + 1);
+
+    const ownerB = await createOwnerInNewOrg(cleanupOrgs, cleanupUsers, "Org B (quotes.test sequence)");
+    const customerB = await createTestCustomer({ organizationId: ownerB.organizationId });
+    cleanupCustomers.push(customerB.id);
+    const qB = await createQuote(ownerSession(ownerB), { customerId: customerB.id, title: "B", lineItems: [] });
+    cleanupQuotes.push(qB.id);
+
+    expect(qB.quoteNumber).toBe(`${year}-0001`);
+  });
+
+  it("updates a draft's title and replaces its line items entirely", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const customer = await createTestCustomer({ organizationId: owner.organizationId });
+    cleanupCustomers.push(customer.id);
+    const session = ownerSession(owner);
+
+    const quote = await createQuote(session, {
+      customerId: customer.id,
+      title: "Oprindelig titel",
+      lineItems: [
+        { description: "A", quantity: 1, costPricePerUnit: 10, sellPricePerUnit: 20 },
+        { description: "B", quantity: 1, costPricePerUnit: 10, sellPricePerUnit: 20 },
+        { description: "C", quantity: 1, costPricePerUnit: 10, sellPricePerUnit: 20 },
+      ],
+    });
+    cleanupQuotes.push(quote.id);
+
+    const updated = await updateQuoteDraft(session, quote.id, {
+      title: "Ny titel",
+      lineItems: [{ description: "Kun denne", quantity: 2, costPricePerUnit: 50, sellPricePerUnit: 80 }],
+    });
+    expect(updated.title).toBe("Ny titel");
+
+    const detail = await getQuoteDetail(session, quote.id);
+    expect(detail.lineItems).toHaveLength(1);
+    expect(detail.lineItems[0].description).toBe("Kun denne");
+  });
+
+  it("refuses to update a quote that isn't a draft, and changes nothing", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const customer = await createTestCustomer({ organizationId: owner.organizationId });
+    cleanupCustomers.push(customer.id);
+    const session = ownerSession(owner);
+
+    const quote = await createQuote(session, {
+      customerId: customer.id,
+      title: "Original",
+      lineItems: [{ description: "A", quantity: 1, costPricePerUnit: 10, sellPricePerUnit: 20 }],
+    });
+    cleanupQuotes.push(quote.id);
+    await db.update(quotes).set({ status: "sent" }).where(eq(quotes.id, quote.id));
+
+    await expect(updateQuoteDraft(session, quote.id, { title: "Hacked", lineItems: [] })).rejects.toThrow(
+      "Kun kladder kan redigeres"
+    );
+
+    const detail = await getQuoteDetail(session, quote.id);
+    expect(detail.title).toBe("Original");
+    expect(detail.lineItems).toHaveLength(1);
+  });
+
+  it("lists only the caller's organization's quotes, newest first", async () => {
+    const owner = await createOwnerInNewOrg(cleanupOrgs, cleanupUsers, "Org (quotes.test listQuotes)");
+    const session = ownerSession(owner);
+    const customer = await createTestCustomer({ organizationId: owner.organizationId });
+    cleanupCustomers.push(customer.id);
+
+    const ids: number[] = [];
+    for (const title of ["Første", "Anden", "Tredje"]) {
+      const q = await createQuote(session, { customerId: customer.id, title, lineItems: [] });
+      cleanupQuotes.push(q.id);
+      ids.unshift(q.id);
+    }
+
+    const ownerB = await createOwnerInNewOrg(cleanupOrgs, cleanupUsers, "Org B (quotes.test listQuotes)");
+    const customerB = await createTestCustomer({ organizationId: ownerB.organizationId });
+    cleanupCustomers.push(customerB.id);
+    const qB = await createQuote(ownerSession(ownerB), { customerId: customerB.id, title: "B", lineItems: [] });
+    cleanupQuotes.push(qB.id);
+
+    const list = await listQuotes(session);
+    expect(list.map((q) => q.id)).toEqual(ids);
+  });
+
+  it("throws the same not-found error whether a quote id doesn't exist or belongs to another organization", async () => {
+    const ownerA = await createTestUser({ role: "owner" });
+    cleanupUsers.push(ownerA.id);
+    const ownerB = await createOwnerInNewOrg(cleanupOrgs, cleanupUsers, "Org B (quotes.test getQuoteDetail)");
+    const customerB = await createTestCustomer({ organizationId: ownerB.organizationId });
+    cleanupCustomers.push(customerB.id);
+    const quoteB = await createQuote(ownerSession(ownerB), { customerId: customerB.id, title: "B", lineItems: [] });
+    cleanupQuotes.push(quoteB.id);
+
+    await expect(getQuoteDetail(ownerSession(ownerA), 999999999)).rejects.toThrow("Quote not found");
+    await expect(getQuoteDetail(ownerSession(ownerA), quoteB.id)).rejects.toThrow("Quote not found");
+  });
+
+  it("rejects a carpenter session for every quote mutation and read", async () => {
+    const carpenter = await createTestUser({ role: "carpenter" });
+    cleanupUsers.push(carpenter.id);
+    const customer = await createTestCustomer({ organizationId: carpenter.organizationId });
+    cleanupCustomers.push(customer.id);
+
+    await expect(
+      createQuote(carpenterSession(carpenter), { customerId: customer.id, title: "x", lineItems: [] })
+    ).rejects.toThrow("Not authorized");
+    await expect(listQuotes(carpenterSession(carpenter))).rejects.toThrow("Not authorized");
+    await expect(getQuoteDetail(carpenterSession(carpenter), 1)).rejects.toThrow("Not authorized");
+    await expect(
+      updateQuoteDraft(carpenterSession(carpenter), 1, { title: "x", lineItems: [] })
+    ).rejects.toThrow("Not authorized");
+  });
+});
