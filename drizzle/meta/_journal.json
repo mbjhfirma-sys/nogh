@@ -183,6 +183,13 @@
       "when": 1798131258179,
       "tag": "0025_fat_firelord",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1798164847866,
+      "tag": "0026_certain_tarot",
+      "breakpoints": true
     }
   ]
 }
