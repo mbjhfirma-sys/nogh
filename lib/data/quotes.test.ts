@@ -27,6 +27,7 @@ import {
   getQuoteByToken,
   acceptQuoteByToken,
   rejectQuoteByToken,
+  getOverdueQuoteFollowUps,
   QUOTE_FOLLOW_UP_DELAY_DAYS,
 } from "./quotes";
 import { createCustomerAddress } from "./customers";
@@ -116,6 +117,7 @@ async function importMockedSendQuote(result: { ok: true; providerMessageId: stri
     sendQuote: mod.sendQuote,
     createQuote: mod.createQuote,
     getQuoteByToken: mod.getQuoteByToken,
+    sendQuoteFollowUp: mod.sendQuoteFollowUp,
   };
 }
 
@@ -660,6 +662,112 @@ describe("quotes data layer", () => {
       cleanupQuotes.push(quoteB.id);
 
       await expect(sendQuoteMocked(ownerSession(ownerA), quoteB.id)).rejects.toThrow("Quote not found");
+      expect(sendEmailMock).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("getOverdueQuoteFollowUps", () => {
+    it("returns a sent quote whose followUpAt is in the past, excludes one whose followUpAt is in the future, and excludes an accepted one despite a stale followUpAt", async () => {
+      const owner = await createTestUser({ role: "owner" });
+      cleanupUsers.push(owner.id);
+      const customer = await createTestCustomer({ organizationId: owner.organizationId });
+      cleanupCustomers.push(customer.id);
+      const session = ownerSession(owner);
+
+      const past = new Date(Date.now() - 24 * 60 * 60 * 1000);
+      const future = new Date(Date.now() + 24 * 60 * 60 * 1000);
+
+      const overdue = await createQuote(session, { customerId: customer.id, title: "Overdue", lineItems: [] });
+      cleanupQuotes.push(overdue.id);
+      await db.update(quotes).set({ status: "sent", followUpAt: past }).where(eq(quotes.id, overdue.id));
+
+      const notYetDue = await createQuote(session, { customerId: customer.id, title: "Not yet due", lineItems: [] });
+      cleanupQuotes.push(notYetDue.id);
+      await db.update(quotes).set({ status: "sent", followUpAt: future }).where(eq(quotes.id, notYetDue.id));
+
+      const accepted = await createQuote(session, { customerId: customer.id, title: "Accepted", lineItems: [] });
+      cleanupQuotes.push(accepted.id);
+      await db.update(quotes).set({ status: "accepted", followUpAt: past }).where(eq(quotes.id, accepted.id));
+
+      const result = await getOverdueQuoteFollowUps(session);
+      const resultIds = result.map((q) => q.id);
+
+      expect(resultIds).toContain(overdue.id);
+      expect(resultIds).not.toContain(notYetDue.id);
+      expect(resultIds).not.toContain(accepted.id);
+    });
+  });
+
+  describe("sendQuoteFollowUp", () => {
+    it("sends a reminder email reusing the existing access token, logs a communication, and reschedules followUpAt later", async () => {
+      const { sendEmailMock, createQuote: createQuoteMocked, sendQuoteFollowUp: sendQuoteFollowUpMocked } =
+        await importMockedSendQuote({ ok: true, providerMessageId: "followup-msg" });
+
+      const owner = await createTestUser({ role: "owner" });
+      cleanupUsers.push(owner.id);
+      const customer = await createTestCustomer({ organizationId: owner.organizationId });
+      cleanupCustomers.push(customer.id);
+      await db.update(customers).set({ email: "kunde-followup@example.com" }).where(eq(customers.id, customer.id));
+      const session = ownerSession(owner);
+      const quote = await createQuoteMocked(session, {
+        customerId: customer.id,
+        title: "Tilbud til påmindelse",
+        lineItems: [{ description: "Træ", quantity: 1, costPricePerUnit: 100, sellPricePerUnit: 150 }],
+      });
+      cleanupQuotes.push(quote.id);
+
+      const originalFollowUpAt = new Date(Date.now() - 24 * 60 * 60 * 1000);
+      await db
+        .update(quotes)
+        .set({ status: "sent", accessToken: "followup-test-token", followUpAt: originalFollowUpAt })
+        .where(eq(quotes.id, quote.id));
+
+      const before = Date.now();
+      const result = await sendQuoteFollowUpMocked(session, quote.id);
+
+      expect(sendEmailMock).toHaveBeenCalledTimes(1);
+      const [to] = sendEmailMock.mock.calls[0];
+      expect(to).toBe("kunde-followup@example.com");
+
+      // Not a re-send: the original link/token stays valid, so the reminder
+      // reuses it rather than generating a fresh one.
+      expect(result.accessToken).toBe("followup-test-token");
+
+      const commRows = await db
+        .select()
+        .from(customerCommunications)
+        .where(eq(customerCommunications.customerId, customer.id));
+      expect(commRows).toHaveLength(1);
+      expect(commRows[0].channel).toBe("email");
+      expect(commRows[0].status).toBe("sent");
+      expect(commRows[0].providerMessageId).toBe("followup-msg-1");
+
+      const newFollowUpMs = new Date(result.followUpAt as unknown as string).getTime();
+      expect(newFollowUpMs).toBeGreaterThan(originalFollowUpAt.getTime());
+      const expectedFollowUpMs = before + QUOTE_FOLLOW_UP_DELAY_DAYS * 24 * 60 * 60 * 1000;
+      expect(Math.abs(newFollowUpMs - expectedFollowUpMs)).toBeLessThan(5000);
+    });
+
+    it("throws for a quote that isn't \"sent\", and sends no email", async () => {
+      const { sendEmailMock, createQuote: createQuoteMocked, sendQuoteFollowUp: sendQuoteFollowUpMocked } =
+        await importMockedSendQuote({ ok: true, providerMessageId: "followup-msg" });
+
+      const owner = await createTestUser({ role: "owner" });
+      cleanupUsers.push(owner.id);
+      const customer = await createTestCustomer({ organizationId: owner.organizationId });
+      cleanupCustomers.push(customer.id);
+      // Set so a rejection here can only be the status guard, not the
+      // unrelated "no email" check sendQuoteFollowUp also makes.
+      await db.update(customers).set({ email: "kunde-draft@example.com" }).where(eq(customers.id, customer.id));
+      const session = ownerSession(owner);
+      const quote = await createQuoteMocked(session, {
+        customerId: customer.id,
+        title: "Tilbud stadig kladde",
+        lineItems: [{ description: "Træ", quantity: 1, costPricePerUnit: 100, sellPricePerUnit: 150 }],
+      });
+      cleanupQuotes.push(quote.id);
+
+      await expect(sendQuoteFollowUpMocked(session, quote.id)).rejects.toThrow();
       expect(sendEmailMock).not.toHaveBeenCalled();
     });
   });

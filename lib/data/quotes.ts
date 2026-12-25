@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { and, desc, eq, like, sql } from "drizzle-orm";
+import { and, desc, eq, like, lt, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { quotes, quoteLineItems, customers, customerAddresses, customerContacts, customerCommunications } from "@/db/schema";
 import { sendEmail } from "@/lib/email";
@@ -382,6 +382,7 @@ export async function updateQuoteDraft(
 const QUOTE_NO_LINE_ITEMS = "Et tilbud uden linjer kan ikke sendes";
 const QUOTE_CUSTOMER_NO_EMAIL = "Kunden har ingen e-mailadresse";
 const QUOTE_ALREADY_RESPONDED = "Tilbuddet er allerede besvaret og kan ikke sendes igen";
+const QUOTE_FOLLOW_UP_NOT_SENT = "Kun afsendte tilbud kan få en påmindelse";
 
 /**
  * The email address a sent quote goes to: the customer's primary contact
@@ -500,6 +501,87 @@ export async function sendQuote(session: AppSession, quoteId: number): Promise<Q
     db
       .update(quotes)
       .set({ status: "sent", accessToken, sentAt: now, followUpAt, updatedAt: now })
+      .where(and(eq(quotes.id, quoteId), eq(quotes.organizationId, organizationId)))
+      .returning(),
+    db.insert(customerCommunications).values({
+      organizationId,
+      customerId: quote.customerId,
+      channel: "email",
+      subject,
+      body,
+      status: "sent",
+      providerMessageId: result.providerMessageId,
+      sentByUserId: session.user.id,
+    }),
+  ]);
+
+  return updatedRows[0];
+}
+
+/**
+ * Sent quotes overdue for a follow-up reminder: same org-scoped,
+ * status/followUpAt-in-the-past shape as customer-inquiries.ts's own
+ * getOverdueFollowUps, adapted to quotes' own status enum ("sent" rather
+ * than "not closed/converted" - accepted/rejected quotes need no reminder).
+ * A null followUpAt (draft quotes, or any quote never sent) never matches
+ * lt(), so it's excluded without a separate check.
+ */
+export async function getOverdueQuoteFollowUps(session: AppSession): Promise<Quote[]> {
+  requireOwner(session);
+  const organizationId = session.user.organizationId;
+  return db
+    .select()
+    .from(quotes)
+    .where(and(eq(quotes.organizationId, organizationId), eq(quotes.status, "sent"), lt(quotes.followUpAt, new Date())));
+}
+
+/**
+ * Sends a short reminder email for an already-"sent" quote - not a re-send:
+ * it reuses the quote's existing accessToken (the original link is still
+ * valid) rather than generating a new one, and never calls sendQuote.
+ * Same shape as sendQuote's own update+log, batched together for the same
+ * reason (this driver's neon-http db has no db.transaction; db.batch is
+ * its atomic mechanism) - a failed send leaves followUpAt untouched and
+ * writes no log row.
+ */
+export async function sendQuoteFollowUp(session: AppSession, quoteId: number): Promise<Quote> {
+  requireOwner(session);
+  const organizationId = session.user.organizationId;
+
+  const [quote] = await db
+    .select()
+    .from(quotes)
+    .where(and(eq(quotes.id, quoteId), eq(quotes.organizationId, organizationId)))
+    .limit(1);
+  if (!quote) throw new Error("Quote not found");
+  if (quote.status !== "sent") throw new Error(QUOTE_FOLLOW_UP_NOT_SENT);
+
+  const [customer] = await db
+    .select({ name: customers.name, email: customers.email })
+    .from(customers)
+    .where(and(eq(customers.id, quote.customerId), eq(customers.organizationId, organizationId)))
+    .limit(1);
+  const to = await resolveQuoteRecipientEmail(quote.customerId, customer.email, organizationId);
+  if (!to) throw new Error(QUOTE_CUSTOMER_NO_EMAIL);
+
+  const link = `${APP_URL}/tilbud/${quote.accessToken}`;
+  const subject = `Påmindelse: Tilbud ${quote.quoteNumber}`;
+  const body =
+    `Hej,\n\n` +
+    `Vi har endnu ikke hørt fra dig vedrørende tilbud ${quote.quoteNumber} (version ${quote.version}): ${quote.title}.\n\n` +
+    `Du kan se og besvare tilbuddet her: ${link}\n\n` +
+    `Med venlig hilsen`;
+
+  const result = await sendEmail(to, subject, body);
+  if (!result.ok) throw new Error(result.error);
+
+  const now = new Date();
+  const followUpAt = new Date(now.getTime() + QUOTE_FOLLOW_UP_DELAY_DAYS * 24 * 60 * 60 * 1000);
+
+  const [updatedRows] = await db.batch([
+    db
+      .update(quotes)
+      .set({ followUpAt, updatedAt: now })
       .where(and(eq(quotes.id, quoteId), eq(quotes.organizationId, organizationId)))
       .returning(),
     db.insert(customerCommunications).values({
