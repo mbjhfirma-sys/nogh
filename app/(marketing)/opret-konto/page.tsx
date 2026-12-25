@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import type { FormEvent, InputHTMLAttributes } from "react";
 import Link from "next/link";
 import { clsx } from "clsx";
+import { CheckIcon } from "@/components/marketing/brand";
 
 /**
  * TODO(backend): purely presentational for now - local state only, no
@@ -94,17 +95,17 @@ function validateOwner(data: OwnerData): OwnerErrors {
 }
 
 const inputBaseClasses =
-  "w-full rounded-lg border bg-surface-container-lowest px-3.5 py-2.5 text-body-lg text-on-background placeholder:text-on-surface-variant/60 transition focus:outline-none focus:ring-2 focus:ring-tertiary/30";
+  "h-[52px] w-full rounded-[7px] border bg-white px-4 text-[17px] text-mk-ink placeholder:text-mk-body/60 transition focus:outline-none focus:ring-2 focus:ring-mk-rust/30";
 
 function fieldBorderClasses(hasError: boolean) {
-  return hasError ? "border-error focus:border-error" : "border-outline-variant focus:border-tertiary";
+  return hasError ? "border-error focus:border-error" : "border-[#b5a99f] focus:border-mk-rust";
 }
 
 const primaryButtonClasses =
-  "rounded-lg bg-tertiary text-body-lg font-medium text-on-tertiary transition hover:bg-tertiary-container focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tertiary/40 focus-visible:ring-offset-2";
+  "rounded-[7px] bg-mk-rust text-[17px] font-semibold text-white transition-colors hover:bg-mk-rust-dark focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-mk-rust";
 
 const secondaryButtonClasses =
-  "rounded-lg border border-outline-variant text-body-lg font-medium text-on-surface-variant transition hover:bg-surface-container focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tertiary/40 focus-visible:ring-offset-2";
+  "rounded-[7px] border-2 border-mk-rust text-[17px] font-semibold text-mk-rust transition-colors hover:bg-mk-rust hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-mk-rust";
 
 interface FieldProps extends InputHTMLAttributes<HTMLInputElement> {
   id: string;
@@ -117,7 +118,7 @@ function Field({ id, label, error, hint, className, ...inputProps }: FieldProps)
   const describedBy = error ? `${id}-error` : hint ? `${id}-hint` : undefined;
   return (
     <div>
-      <label htmlFor={id} className="mb-1.5 block text-body-md font-medium text-on-background">
+      <label htmlFor={id} className="mb-2 block text-[16px] font-semibold text-mk-ink">
         {label}
       </label>
       <input
@@ -128,11 +129,11 @@ function Field({ id, label, error, hint, className, ...inputProps }: FieldProps)
         {...inputProps}
       />
       {error ? (
-        <p id={`${id}-error`} className="mt-1.5 text-label-md text-error">
+        <p id={`${id}-error`} className="mt-1.5 text-[14px] text-error">
           {error}
         </p>
       ) : hint ? (
-        <p id={`${id}-hint`} className="mt-1.5 text-label-md text-on-surface-variant">
+        <p id={`${id}-hint`} className="mt-1.5 text-[14px] text-mk-body">
           {hint}
         </p>
       ) : null}
@@ -157,10 +158,10 @@ function StepTracker({ step }: { step: Step }) {
             <div className="flex items-center gap-2">
               <span
                 className={clsx(
-                  "flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-label-md font-medium",
-                  isCurrent && "bg-tertiary text-on-tertiary",
-                  isComplete && "bg-tertiary-container text-on-tertiary-container",
-                  !isCurrent && !isComplete && "bg-surface-container text-on-surface-variant"
+                  "flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[14px] font-medium",
+                  isCurrent && "bg-mk-rust text-white",
+                  isComplete && "bg-mk-pine text-mk-ink",
+                  !isCurrent && !isComplete && "border border-[#b5a99f] text-mk-body"
                 )}
                 aria-hidden
               >
@@ -168,14 +169,14 @@ function StepTracker({ step }: { step: Step }) {
               </span>
               <span
                 className={clsx(
-                  "text-body-md",
-                  isCurrent ? "font-medium text-on-background" : "text-on-surface-variant"
+                  "text-[16px]",
+                  isCurrent ? "font-semibold text-mk-ink" : "text-mk-body"
                 )}
               >
                 {item.label}
               </span>
             </div>
-            {index < items.length - 1 && <span className="h-px w-8 bg-outline-variant" aria-hidden />}
+            {index < items.length - 1 && <span className="h-px w-8 bg-mk-line" aria-hidden />}
           </li>
         );
       })}
@@ -229,31 +230,41 @@ export default function OpretKontoPage() {
   const companyName = company.companyName.trim() || "jeres firma";
 
   return (
-    <div className="bg-background lg:grid lg:min-h-[calc(100vh-4rem)] lg:grid-cols-[420px_1fr]">
-      <aside className="bg-tertiary px-container-padding py-section-gap text-on-tertiary lg:flex lg:flex-col lg:justify-center lg:px-12 lg:py-20">
-        <p className="font-serif text-headline-lg-mobile lg:text-headline-lg">
-          Det system, et rigtigt tømrerfirma bruger hver dag.
+    <div className="lg:grid lg:min-h-[calc(100vh-72px)] lg:grid-cols-[minmax(420px,0.8fr)_1fr]">
+      <aside className="relative overflow-hidden bg-mk-tar px-5 py-12 text-white md:px-8 lg:flex lg:flex-col lg:px-14 lg:py-20">
+        <p className="max-w-[14ch] text-balance font-serif text-mk-h2">
+          Saml ugen, timerne og byggesagerne
         </p>
-        <p className="mt-4 text-body-lg text-on-tertiary/85">
-          Ugeplan, timeregistrering, kvalitetssikring og materialer i ét system.
+        <p className="mt-5 max-w-[40ch] text-mk-copy text-white/80">
+          Udviklet ud fra et værktøj, som et dansk tømrerfirma bruger hver dag.
         </p>
 
-        <ul className="mt-10 hidden flex-col gap-3 lg:flex">
+        <ul className="mt-10 hidden flex-col gap-4 lg:flex">
           {capabilities.map((item) => (
-            <li key={item} className="flex items-start gap-3 text-body-md text-on-tertiary/90">
-              <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-on-tertiary/50" aria-hidden />
+            <li key={item} className="flex items-start gap-3 text-[17px]">
+              <CheckIcon className="mt-0.5 h-5 w-5 shrink-0 text-mk-pine" />
               {item}
             </li>
           ))}
         </ul>
 
-        <p className="mt-10 border-t border-on-tertiary/20 pt-6 text-label-md text-on-tertiary/70 lg:mt-12">
+        <p className="mt-8 text-[15px] text-white/75 lg:mt-10">
           Ingen binding. Intet kreditkort krævet for at komme i gang.
         </p>
+
+        {/* The frame at the foot of the panel gains a truss for every completed step. */}
+        <svg viewBox="0 0 420 190" className="mt-auto hidden w-full pt-12 lg:block" fill="none" stroke="#f0cd8d" strokeWidth="9" aria-hidden="true">
+          <path d="M0 184H420M20 184V84M96 184V84M172 184V84M248 184V84M324 184V84M400 184V84M4 82H416" />
+          <path
+            d="M-6 90 210 8 426 90M138 82 210 12 282 82"
+            className="transition-opacity duration-700"
+            opacity={step === "company" ? 0.18 : 1}
+          />
+        </svg>
       </aside>
 
-      <section className="flex flex-col justify-center px-container-padding py-section-gap lg:px-12 lg:py-20">
-        <div className="mx-auto w-full max-w-[440px]">
+      <section className="flex flex-col justify-center px-5 py-14 md:px-8 lg:px-12 lg:py-20">
+        <div className="mx-auto w-full max-w-[480px]">
           {step !== "success" && (
             <div className="mb-8">
               <StepTracker step={step} />
@@ -262,10 +273,10 @@ export default function OpretKontoPage() {
 
           {step === "company" && (
             <form onSubmit={handleCompanySubmit} noValidate className="animate-nh-rise">
-              <h1 ref={headingRef} tabIndex={-1} className="font-serif text-headline-md text-on-background focus:outline-none">
+              <h1 ref={headingRef} tabIndex={-1} className="font-serif text-mk-h2 focus:outline-none">
                 Virksomhed
               </h1>
-              <p className="mt-2 text-body-md text-on-surface-variant">
+              <p className="mt-3 text-mk-copy text-mk-body">
                 Fortæl os om firmaet, så vi kan sætte jeres konto rigtigt op.
               </p>
 
@@ -325,7 +336,7 @@ export default function OpretKontoPage() {
                 </div>
               </div>
 
-              <button type="submit" className={clsx("mt-8 w-full py-3", primaryButtonClasses)}>
+              <button type="submit" className={clsx("mt-8 w-full py-4", primaryButtonClasses)}>
                 Fortsæt
               </button>
             </form>
@@ -333,10 +344,10 @@ export default function OpretKontoPage() {
 
           {step === "owner" && (
             <form onSubmit={handleOwnerSubmit} noValidate className="animate-nh-rise">
-              <h1 ref={headingRef} tabIndex={-1} className="font-serif text-headline-md text-on-background focus:outline-none">
+              <h1 ref={headingRef} tabIndex={-1} className="font-serif text-mk-h2 focus:outline-none">
                 Din konto
               </h1>
-              <p className="mt-2 text-body-md text-on-surface-variant">Du bliver ejer af kontoen for {companyName}.</p>
+              <p className="mt-3 text-mk-copy text-mk-body">Du bliver ejer af kontoen for {companyName}.</p>
 
               <div className="mt-8 flex flex-col gap-5">
                 <Field
@@ -385,26 +396,26 @@ export default function OpretKontoPage() {
                 />
               </div>
 
-              <label className="mt-6 flex items-start gap-3 text-body-md text-on-surface-variant">
+              <label className="mt-6 flex items-start gap-3 text-[16px] text-mk-body">
                 <input
                   type="checkbox"
-                  className="mt-0.5 h-4 w-4 shrink-0 rounded border-outline-variant text-tertiary focus:outline-none focus:ring-2 focus:ring-tertiary/30"
+                  className="mt-0.5 h-5 w-5 shrink-0 accent-mk-rust"
                   checked={owner.acceptedTerms}
                   onChange={(event) => updateOwner("acceptedTerms", event.target.checked)}
                 />
                 Jeg accepterer vilkår og privatlivspolitik.
               </label>
-              {ownerErrors.acceptedTerms && <p className="mt-1.5 text-label-md text-error">{ownerErrors.acceptedTerms}</p>}
+              {ownerErrors.acceptedTerms && <p className="mt-1.5 text-[14px] text-error">{ownerErrors.acceptedTerms}</p>}
 
               <div className="mt-8 flex gap-3">
                 <button
                   type="button"
                   onClick={() => setStep("company")}
-                  className={clsx("px-5 py-3", secondaryButtonClasses)}
+                  className={clsx("px-6 py-4", secondaryButtonClasses)}
                 >
                   Tilbage
                 </button>
-                <button type="submit" className={clsx("flex-1 py-3", primaryButtonClasses)}>
+                <button type="submit" className={clsx("flex-1 py-4", primaryButtonClasses)}>
                   Opret konto
                 </button>
               </div>
@@ -414,19 +425,19 @@ export default function OpretKontoPage() {
           {step === "success" && (
             <div className="animate-nh-rise">
               <div
-                className="mb-6 flex h-12 w-12 items-center justify-center rounded-full bg-tertiary-container text-title-lg font-medium text-on-tertiary-container"
+                className="mb-6 flex h-12 w-12 items-center justify-center rounded-full bg-mk-pine text-[20px] font-semibold text-mk-ink"
                 aria-hidden
               >
                 ✓
               </div>
-              <h1 ref={headingRef} tabIndex={-1} className="font-serif text-headline-md text-on-background focus:outline-none">
+              <h1 ref={headingRef} tabIndex={-1} className="font-serif text-mk-h2 focus:outline-none">
                 Tak!
               </h1>
-              <p className="mt-3 text-body-lg text-on-surface-variant">
+              <p className="mt-4 text-mk-copy text-mk-body">
                 Vi har modtaget oplysningerne for {companyName}. Vi gennemgår dem og kontakter{" "}
                 {owner.email.trim() || "dig"} inden for 1 hverdag for at sætte jeres konto op.
               </p>
-              <Link href="/" className={clsx("mt-8 inline-block px-5 py-3", primaryButtonClasses)}>
+              <Link href="/" className={clsx("mt-8 inline-block px-6 py-4", primaryButtonClasses)}>
                 Til forsiden
               </Link>
             </div>

@@ -38,6 +38,20 @@ const config: Config = {
         "on-tertiary": "#ffffff",
         "tertiary-container": "#943700",
         "on-tertiary-container": "#ffba9d",
+        // Public marketing site only. Named after what a carpenter handles:
+        // iron-oxide paint, planed pine, tarred timber.
+        mk: {
+          ink: "#221813",
+          body: "#5b4e47",
+          line: "#e5ddd6",
+          rust: "#b23a0e",
+          "rust-dark": "#8b2b08",
+          pine: "#f0cd8d",
+          "pine-light": "#fbf0da",
+          "pine-edge": "#b98742",
+          tar: "#2b160b",
+          "tar-deep": "#1d0e06",
+        },
       },
       borderRadius: {
         DEFAULT: "0.25rem",
@@ -53,10 +67,11 @@ const config: Config = {
       },
       fontFamily: {
         sans: ["var(--font-inter)", "system-ui", "sans-serif"],
-        // Used only on the public marketing pages (hero/section headlines) -
-        // the app shell keeps font-sans (Inter) everywhere.
-        serif: ["var(--font-fraunces)", "serif"],
-        mono: ["var(--font-jetbrains-mono)", "monospace"],
+        // Public marketing site only (loaded in app/(marketing)/layout.tsx).
+        // Product mockups on those pages switch back to font-sans, because
+        // that is what the real app is set in.
+        serif: ["var(--font-fraunces)", "Georgia", "serif"],
+        brand: ["var(--font-schibsted)", "system-ui", "sans-serif"],
       },
       fontSize: {
         display: ["48px", { lineHeight: "1.1", letterSpacing: "-0.02em", fontWeight: "700" }],
@@ -67,6 +82,11 @@ const config: Config = {
         "body-md": ["14px", { lineHeight: "20px", fontWeight: "400" }],
         "label-md": ["12px", { lineHeight: "16px", letterSpacing: "0.01em", fontWeight: "500" }],
         "headline-lg-mobile": ["24px", { lineHeight: "32px", fontWeight: "600" }],
+        "mk-hero": ["clamp(2.625rem, 6vw, 5rem)", { lineHeight: "1.04", letterSpacing: "-0.025em", fontWeight: "380" }],
+        "mk-h2": ["clamp(2rem, 3.8vw, 3.125rem)", { lineHeight: "1.1", letterSpacing: "-0.02em", fontWeight: "380" }],
+        "mk-h3": ["clamp(1.5rem, 2.3vw, 1.875rem)", { lineHeight: "1.2", letterSpacing: "-0.01em", fontWeight: "400" }],
+        "mk-lead": ["clamp(1.0625rem, 1.4vw, 1.25rem)", { lineHeight: "1.55" }],
+        "mk-copy": ["1.0625rem", { lineHeight: "1.65" }],
       },
     },
   },

@@ -1,4 +1,45 @@
 import Link from "next/link";
+import { Fraunces, Schibsted_Grotesk } from "next/font/google";
+import { Logo } from "@/components/marketing/brand";
+import { PRODUCT_AREAS } from "@/components/marketing/product-areas";
+import { SiteHeader } from "@/components/marketing/site-header";
+
+// Loaded here rather than in the root layout, so the app shell never pays for
+// fonts it does not use. Both are variable; Fraunces' optical-size axis gives
+// large headlines their finer display cut.
+const fraunces = Fraunces({ subsets: ["latin"], axes: ["opsz"], variable: "--font-fraunces" });
+const schibsted = Schibsted_Grotesk({ subsets: ["latin"], variable: "--font-schibsted" });
+
+const FOOTER_COLUMNS = [
+  { title: "Produkt", links: PRODUCT_AREAS.map((area) => ({ href: `/#${area.id}`, label: area.label })) },
+  {
+    title: "I dybden",
+    links: [
+      { href: "/#etaper", label: "Etaper og blokke" },
+      { href: "/#bonus", label: "Timemål og bonus" },
+      { href: "/#kvalitetssikring", label: "Fotodokumentation" },
+    ],
+  },
+  {
+    title: "Priser",
+    links: [
+      { href: "/priser#planer", label: "Sammenlign planer" },
+      { href: "/priser#beregner", label: "Beregn jeres pris" },
+      { href: "/priser#spoergsmaal", label: "Spørgsmål om priser" },
+    ],
+  },
+  {
+    title: "Nogh",
+    links: [
+      { href: "/#om", label: "Hvad er Nogh?" },
+      { href: "/#kom-i-gang", label: "Kom i gang" },
+      { href: "/opret-konto", label: "Opret konto" },
+      { href: "/login", label: "Log ind" },
+    ],
+  },
+];
+
+const footerLink = "text-[15px] text-white/75 underline-offset-4 transition-colors hover:text-white hover:underline";
 
 /**
  * Shared chrome for every public/marketing page (/, /priser, /opret-konto).
@@ -8,46 +49,44 @@ import Link from "next/link";
  */
 export default function MarketingLayout({ children }: { children: React.ReactNode }) {
   return (
-    <div className="flex min-h-screen flex-col bg-background text-on-background">
-      <header className="sticky top-0 z-40 border-b border-outline-variant/60 bg-background/80 backdrop-blur">
-        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-container-padding">
-          <Link href="/" className="flex items-center gap-2 text-title-lg font-semibold text-on-background">
-            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-tertiary text-on-tertiary font-serif">
-              N
-            </span>
-            Nogh
-          </Link>
-          <nav className="hidden items-center gap-8 text-body-md text-on-surface-variant md:flex">
-            <Link href="/priser" className="transition hover:text-on-background">
-              Priser
-            </Link>
-          </nav>
-          <div className="flex items-center gap-3">
-            <Link href="/login" className="text-body-md text-on-surface-variant transition hover:text-on-background">
-              Log ind
-            </Link>
-            <Link
-              href="/opret-konto"
-              className="rounded-lg bg-tertiary px-4 py-2 text-body-md font-medium text-on-tertiary transition hover:bg-tertiary-container"
-            >
-              Prøv gratis
-            </Link>
-          </div>
-        </div>
-      </header>
+    <div className={`${fraunces.variable} ${schibsted.variable} flex min-h-screen flex-col bg-white font-brand text-mk-ink`}>
+      <a href="#indhold" className="sr-only z-50 rounded-md bg-mk-ink px-4 py-2 text-white focus:not-sr-only focus:fixed focus:left-4 focus:top-4">
+        Gå til indhold
+      </a>
+      <SiteHeader />
 
-      <main className="flex-1">{children}</main>
+      <main id="indhold" className="flex-1">{children}</main>
 
-      <footer className="border-t border-outline-variant/60">
-        <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-4 px-container-padding py-10 text-body-md text-on-surface-variant md:flex-row">
-          <div className="flex items-center gap-2 font-medium text-on-background">
-            <span className="flex h-6 w-6 items-center justify-center rounded-md bg-tertiary text-on-tertiary text-label-md font-serif">
-              N
-            </span>
-            Nogh
+      <footer className="bg-mk-tar-deep text-white">
+        <div className="mx-auto max-w-[1240px] px-5 py-16 md:px-8 md:py-20">
+          <div className="grid gap-12 lg:grid-cols-[1.3fr_3fr]">
+            <div>
+              <Link href="/" aria-label="Nogh, forside" className="inline-block">
+                <Logo inverted />
+              </Link>
+              <p className="mt-5 max-w-[26ch] text-[15px] leading-6 text-white/75">
+                Ugeplan, timer og projekter for danske tømrervirksomheder.
+              </p>
+            </div>
+            <nav aria-label="Sidefod" className="grid grid-cols-2 gap-x-6 gap-y-10 md:grid-cols-4">
+              {FOOTER_COLUMNS.map((column) => (
+                <div key={column.title}>
+                  <h2 className="text-[15px] font-semibold">{column.title}</h2>
+                  <ul className="mt-4 flex flex-col gap-3">
+                    {column.links.map((link) => (
+                      <li key={link.href}>
+                        <a href={link.href} className={footerLink}>{link.label}</a>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
+            </nav>
           </div>
-          <p>Bygget til tømrervirksomheder.</p>
-          <p>&copy; {new Date().getFullYear()} Nogh</p>
+          <div className="mt-16 flex flex-wrap justify-between gap-x-8 gap-y-2 border-t border-white/15 pt-6 text-[14px] text-white/65">
+            <p>&copy; {new Date().getFullYear()} Nogh</p>
+            <p>Data driftet i EU. Ingen binding.</p>
+          </div>
         </div>
       </footer>
     </div>
