@@ -380,6 +380,7 @@ export async function updateQuoteDraft(
 
 const QUOTE_NO_LINE_ITEMS = "Et tilbud uden linjer kan ikke sendes";
 const QUOTE_CUSTOMER_NO_EMAIL = "Kunden har ingen e-mailadresse";
+const QUOTE_ALREADY_RESPONDED = "Tilbuddet er allerede besvaret og kan ikke sendes igen";
 
 /**
  * The email address a sent quote goes to: the customer's primary contact
@@ -430,6 +431,12 @@ export async function sendQuote(session: AppSession, quoteId: number): Promise<Q
     .where(and(eq(quotes.id, quoteId), eq(quotes.organizationId, organizationId)))
     .limit(1);
   if (!quote) throw new Error("Quote not found");
+  // accepted/rejected aren't reachable yet (Task 7 wires up the public
+  // accept/reject flow that sets them), but guarded here now rather than
+  // left for later: without this, re-sending a responded quote would flip
+  // status back to "sent" and overwrite accessToken while respondedAt/
+  // respondedByName/respondedByIp/rejectionReason stayed stale.
+  if (quote.status === "accepted" || quote.status === "rejected") throw new Error(QUOTE_ALREADY_RESPONDED);
 
   const lineItems = await db
     .select()

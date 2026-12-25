@@ -516,6 +516,40 @@ describe("quotes data layer", () => {
       expect(row.accessToken).toBeNull();
     });
 
+    it.each(["accepted", "rejected"] as const)(
+      "refuses to send a quote that has already been %s, and sends no email, and leaves the row untouched",
+      async (status) => {
+        const { sendEmailMock, sendQuote: sendQuoteMocked, createQuote: createQuoteMocked } = await importMockedSendQuote({
+          ok: true,
+          providerMessageId: "msg-1",
+        });
+
+        const owner = await createTestUser({ role: "owner" });
+        cleanupUsers.push(owner.id);
+        const customer = await createTestCustomer({ organizationId: owner.organizationId });
+        cleanupCustomers.push(customer.id);
+        await db.update(customers).set({ email: `kunde-${status}@example.com` }).where(eq(customers.id, customer.id));
+        const session = ownerSession(owner);
+        const quote = await createQuoteMocked(session, {
+          customerId: customer.id,
+          title: "Tilbud allerede besvaret",
+          lineItems: [{ description: "Træ", quantity: 1, costPricePerUnit: 100, sellPricePerUnit: 150 }],
+        });
+        cleanupQuotes.push(quote.id);
+        // accepted/rejected aren't reachable through any lib/data function
+        // yet (Task 7's job) - set directly, same as other tests in this
+        // file reach into draft-vs-sent status via a direct db.update.
+        await db.update(quotes).set({ status }).where(eq(quotes.id, quote.id));
+
+        await expect(sendQuoteMocked(session, quote.id)).rejects.toThrow();
+        expect(sendEmailMock).not.toHaveBeenCalled();
+
+        const [row] = await db.select().from(quotes).where(eq(quotes.id, quote.id));
+        expect(row.status).toBe(status);
+        expect(row.accessToken).toBeNull();
+      }
+    );
+
     it("refuses to send a quote whose customer has no email, and sends no email", async () => {
       const { sendEmailMock, sendQuote: sendQuoteMocked, createQuote: createQuoteMocked } = await importMockedSendQuote({
         ok: true,
