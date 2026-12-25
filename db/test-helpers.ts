@@ -10,6 +10,9 @@ import {
   projectAssignments,
   materialRequests,
   organizations,
+  customers,
+  customerContacts,
+  customerAddresses,
 } from "./schema";
 import { hashPassword } from "@/lib/password";
 
@@ -83,6 +86,22 @@ export async function createTestProject(
   return project;
 }
 
+export async function createTestCustomer(
+  overrides: Partial<{ type: "private" | "business"; name: string; organizationId: number }> = {}
+) {
+  const suffix = Math.random().toString(36).slice(2, 10);
+  const organizationId = overrides.organizationId ?? (await getDefaultOrganizationId());
+  const [customer] = await db
+    .insert(customers)
+    .values({
+      organizationId,
+      type: overrides.type ?? "private",
+      name: overrides.name ?? `Test Customer ${suffix}`,
+    })
+    .returning();
+  return customer;
+}
+
 function isForeignKeyViolation(err: unknown): boolean {
   if (!err || typeof err !== "object") return false;
   if ((err as { code?: unknown }).code === "23503") return true;
@@ -117,6 +136,12 @@ export async function deleteTestUser(id: number) {
 
 export async function deleteTestProject(id: number) {
   await db.delete(projects).where(eq(projects.id, id));
+}
+
+export async function deleteTestCustomer(id: number) {
+  await db.delete(customerContacts).where(eq(customerContacts.customerId, id));
+  await db.delete(customerAddresses).where(eq(customerAddresses.customerId, id));
+  await db.delete(customers).where(eq(customers.id, id));
 }
 
 export async function deleteAllTasksForProject(projectId: number) {
