@@ -2,10 +2,29 @@
 
 import { revalidatePath } from "next/cache";
 import { requireOwnerSession } from "@/lib/data/session";
-import { createCustomer, createCustomerAddress } from "@/lib/data/customers";
+import {
+  createCustomer,
+  createCustomerAddress,
+  updateCustomer,
+  createCustomerContact,
+  type CustomerContact,
+  type CustomerAddress,
+} from "@/lib/data/customers";
+import { createCustomerNote } from "@/lib/data/customer-notes";
+import {
+  logManualCommunication,
+  sendEmailToCustomer,
+  sendSmsToCustomer,
+  type CustomerCommunication,
+} from "@/lib/data/customer-communications";
 import { lookupCvr, type CvrLookupResult } from "@/lib/cvr-lookup";
 import { notifyChange } from "@/lib/realtime";
 import { parseCreateCustomerInput } from "./validation";
+
+function optionalTrimmed(value: FormDataEntryValue | null): string | undefined {
+  const s = typeof value === "string" ? value.trim() : "";
+  return s || undefined;
+}
 
 export type CreateCustomerResult = { error?: string };
 
@@ -43,3 +62,121 @@ export async function lookupCvrAction(cvr: string): Promise<LookupCvrActionResul
     return { error: err instanceof Error ? err.message : "CVR-opslag fejlede" };
   }
 }
+
+export async function updateCustomerAction(customerId: number, formData: FormData): Promise<CreateCustomerResult> {
+  const parsed = parseCreateCustomerInput(formData);
+  if (!parsed.success) {
+    return { error: parsed.error.issues[0]?.message ?? "Ugyldige data" };
+  }
+  const session = await requireOwnerSession();
+  try {
+    await updateCustomer(session, customerId, parsed.data);
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : "Kunne ikke opdatere kunde" };
+  }
+  revalidatePath(`/kunder/${customerId}`);
+  notifyChange();
+  return {};
+}
+
+export type ContactActionResult = { error?: string };
+
+export async function createContactAction(customerId: number, formData: FormData): Promise<ContactActionResult> {
+  const name = optionalTrimmed(formData.get("name"));
+  if (!name) return { error: "Navn er påkrævet" };
+  const session = await requireOwnerSession();
+  try {
+    await createCustomerContact(session, customerId, {
+      name,
+      title: optionalTrimmed(formData.get("title")),
+      email: optionalTrimmed(formData.get("email")),
+      phone: optionalTrimmed(formData.get("phone")),
+      isPrimary: formData.get("isPrimary") === "on",
+    });
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : "Kunne ikke oprette kontakt" };
+  }
+  revalidatePath(`/kunder/${customerId}`);
+  notifyChange();
+  return {};
+}
+
+export async function createAddressAction(customerId: number, formData: FormData): Promise<ContactActionResult> {
+  const address = optionalTrimmed(formData.get("address"));
+  if (!address) return { error: "Adresse er påkrævet" };
+  const session = await requireOwnerSession();
+  try {
+    await createCustomerAddress(session, customerId, {
+      address,
+      label: optionalTrimmed(formData.get("label")),
+      isBilling: formData.get("isBilling") === "on",
+      ean: optionalTrimmed(formData.get("ean")),
+    });
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : "Kunne ikke oprette adresse" };
+  }
+  revalidatePath(`/kunder/${customerId}`);
+  notifyChange();
+  return {};
+}
+
+export async function addCustomerNoteAction(customerId: number, body: string) {
+  const session = await requireOwnerSession();
+  const note = await createCustomerNote(session, customerId, body);
+  revalidatePath(`/kunder/${customerId}`);
+  notifyChange();
+  return { id: note.id, body: note.body, createdAt: note.createdAt, userName: session.user.name ?? "" };
+}
+
+export type LogCommunicationResult = { data?: CustomerCommunication; error?: string };
+
+export async function logCommunicationAction(
+  customerId: number,
+  data: { subject?: string; body: string }
+): Promise<LogCommunicationResult> {
+  const body = data.body.trim();
+  if (!body) return { error: "Besked er påkrævet" };
+  const session = await requireOwnerSession();
+  try {
+    const created = await logManualCommunication(session, customerId, { subject: data.subject?.trim() || undefined, body });
+    revalidatePath(`/kunder/${customerId}`);
+    notifyChange();
+    return { data: created };
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : "Kunne ikke logge besked" };
+  }
+}
+
+export type SendCommunicationResult = { data?: CustomerCommunication; error?: string };
+
+export async function sendEmailCustomerAction(
+  customerId: number,
+  data: { to: string; subject: string; body: string }
+): Promise<SendCommunicationResult> {
+  const session = await requireOwnerSession();
+  try {
+    const created = await sendEmailToCustomer(session, customerId, data);
+    revalidatePath(`/kunder/${customerId}`);
+    notifyChange();
+    return { data: created };
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : "Kunne ikke sende e-mail" };
+  }
+}
+
+export async function sendSmsCustomerAction(
+  customerId: number,
+  data: { to: string; body: string }
+): Promise<SendCommunicationResult> {
+  const session = await requireOwnerSession();
+  try {
+    const created = await sendSmsToCustomer(session, customerId, data);
+    revalidatePath(`/kunder/${customerId}`);
+    notifyChange();
+    return { data: created };
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : "Kunne ikke sende SMS" };
+  }
+}
+
+export type { CustomerContact, CustomerAddress, CustomerCommunication };
