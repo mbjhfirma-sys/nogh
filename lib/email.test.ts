@@ -66,4 +66,32 @@ describe("sendEmail", () => {
     expect(result).toEqual({ ok: false, error: "E-mail-afsendelse er ikke konfigureret endnu" });
     expect(send).not.toHaveBeenCalled();
   });
+
+  it("passes attachments through to Resend when given", async () => {
+    const { sendEmail } = await loadEmailModule("re_test", "Nogh <noreply@example.com>");
+    send.mockResolvedValueOnce({ data: { id: "abc123" }, error: null });
+    const content = Buffer.from("fake-pdf-bytes");
+    await sendEmail("test@example.com", "Emne", "Hej", [
+      { filename: "tilbud.pdf", content, contentType: "application/pdf" },
+    ]);
+    expect(send).toHaveBeenCalledWith({
+      from: "Nogh <noreply@example.com>",
+      to: "test@example.com",
+      subject: "Emne",
+      text: "Hej",
+      attachments: [{ filename: "tilbud.pdf", content, contentType: "application/pdf" }],
+    });
+  });
+
+  it("omits the attachments field entirely when none are given", async () => {
+    const { sendEmail } = await loadEmailModule("re_test", "Nogh <noreply@example.com>");
+    send.mockResolvedValueOnce({ data: { id: "abc123" }, error: null });
+    await sendEmail("test@example.com", "Emne", "Hej\n<10 m2");
+    expect(send).toHaveBeenCalledWith({
+      from: "Nogh <noreply@example.com>",
+      to: "test@example.com",
+      subject: "Emne",
+      text: "Hej\n<10 m2",
+    });
+  });
 });

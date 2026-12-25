@@ -1,6 +1,9 @@
+import { randomBytes } from "node:crypto";
 import { and, desc, eq, like, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { quotes, quoteLineItems, customers, customerAddresses } from "@/db/schema";
+import { quotes, quoteLineItems, customers, customerAddresses, customerContacts, customerCommunications } from "@/db/schema";
+import { sendEmail } from "@/lib/email";
+import { renderQuotePdf } from "@/lib/quote-pdf";
 import type { AppSession } from "./session";
 
 function requireOwner(session: AppSession) {
@@ -8,6 +11,18 @@ function requireOwner(session: AppSession) {
     throw new Error("Not authorized");
   }
 }
+
+// Base URL for the customer-facing link a sent quote's email includes. No
+// NEXT_PUBLIC_*-style convention for this already exists elsewhere in the
+// codebase (checked lib/data/customer-communications.ts and
+// henvendelser/actions.ts, which build no links at all) - introduced here as
+// a server-only var, deliberately with no NEXT_PUBLIC_ prefix since it is
+// never read by client code (same split as this codebase's PUSHER_* vs
+// NEXT_PUBLIC_PUSHER_* pair), with a localhost fallback so dev/tests work
+// unconfigured.
+const APP_URL = process.env.APP_URL ?? "http://localhost:3000";
+
+export const QUOTE_FOLLOW_UP_DELAY_DAYS = 5;
 
 const ADDRESS_CUSTOMER_MISMATCH = "Adressen tilhører ikke den valgte kunde";
 
@@ -359,6 +374,129 @@ export async function updateQuoteDraft(
     items.length > 0
       ? await db.batch([updateStatement, deleteStatement, db.insert(quoteLineItems).values(items)])
       : await db.batch([updateStatement, deleteStatement]);
+
+  return updatedRows[0];
+}
+
+const QUOTE_NO_LINE_ITEMS = "Et tilbud uden linjer kan ikke sendes";
+const QUOTE_CUSTOMER_NO_EMAIL = "Kunden har ingen e-mailadresse";
+
+/**
+ * The email address a sent quote goes to: the customer's primary contact
+ * (customer_contacts.isPrimary), falling back to the customer's own email -
+ * same fallback shape henvendelser/actions.ts already uses for its own
+ * contactEmail-or-customer.email resolution, just against the primary
+ * contact flag instead of an inquiry's free-text contact fields.
+ */
+async function resolveQuoteRecipientEmail(
+  customerId: number,
+  customerEmail: string | null,
+  organizationId: number
+): Promise<string | null> {
+  const [primaryContact] = await db
+    .select({ email: customerContacts.email })
+    .from(customerContacts)
+    .where(
+      and(
+        eq(customerContacts.customerId, customerId),
+        eq(customerContacts.organizationId, organizationId),
+        eq(customerContacts.isPrimary, true)
+      )
+    )
+    .limit(1);
+  return primaryContact?.email ?? customerEmail;
+}
+
+/**
+ * Generates a fresh accessToken and sends the quote's PDF to the customer -
+ * callable again on an already-"sent" quote (a re-send), which regenerates
+ * the token and overwrites the old one (accessToken is unique, so the old
+ * value stops matching any row the moment this update commits - Review
+ * Focus item 1 in the Task 6 brief).
+ *
+ * The token/status/sentAt/followUpAt update and the customer_communications
+ * log row both happen only after sendEmail reports success, in one
+ * db.batch (this driver's neon-http db has no db.transaction) - a failed
+ * send leaves the quote's prior status/token untouched and writes no log
+ * row, per the brief.
+ */
+export async function sendQuote(session: AppSession, quoteId: number): Promise<Quote> {
+  requireOwner(session);
+  const organizationId = session.user.organizationId;
+
+  const [quote] = await db
+    .select()
+    .from(quotes)
+    .where(and(eq(quotes.id, quoteId), eq(quotes.organizationId, organizationId)))
+    .limit(1);
+  if (!quote) throw new Error("Quote not found");
+
+  const lineItems = await db
+    .select()
+    .from(quoteLineItems)
+    .where(and(eq(quoteLineItems.quoteId, quoteId), eq(quoteLineItems.organizationId, organizationId)))
+    .orderBy(quoteLineItems.position);
+  if (lineItems.length === 0) throw new Error(QUOTE_NO_LINE_ITEMS);
+
+  const [customer] = await db
+    .select({ name: customers.name, email: customers.email })
+    .from(customers)
+    .where(and(eq(customers.id, quote.customerId), eq(customers.organizationId, organizationId)))
+    .limit(1);
+  const to = await resolveQuoteRecipientEmail(quote.customerId, customer.email, organizationId);
+  if (!to) throw new Error(QUOTE_CUSTOMER_NO_EMAIL);
+
+  let customerAddress: string | null = null;
+  if (quote.customerAddressId != null) {
+    const [address] = await db
+      .select({ address: customerAddresses.address })
+      .from(customerAddresses)
+      .where(and(eq(customerAddresses.id, quote.customerAddressId), eq(customerAddresses.organizationId, organizationId)))
+      .limit(1);
+    customerAddress = address?.address ?? null;
+  }
+
+  const pdf = await renderQuotePdf({
+    quote,
+    customerName: customer.name,
+    customerAddress,
+    lineItems,
+  });
+
+  const accessToken = randomBytes(32).toString("base64url");
+  const link = `${APP_URL}/tilbud/${accessToken}`;
+  const subject = `Tilbud ${quote.quoteNumber}: ${quote.title}`;
+  const body =
+    `Hej,\n\n` +
+    `Vedhæftet finder du tilbud ${quote.quoteNumber} (version ${quote.version}): ${quote.title}.\n\n` +
+    `Du kan også se og besvare tilbuddet her: ${link}\n\n` +
+    `Med venlig hilsen`;
+
+  const result = await sendEmail(to, subject, body, [
+    { filename: `Tilbud-${quote.quoteNumber}.pdf`, content: pdf, contentType: "application/pdf" },
+  ]);
+  if (!result.ok) throw new Error(result.error);
+
+  const now = new Date();
+  const followUpAt = new Date(now.getTime() + QUOTE_FOLLOW_UP_DELAY_DAYS * 24 * 60 * 60 * 1000);
+
+  const [updatedRows] = await db.batch([
+    db
+      .update(quotes)
+      .set({ status: "sent", accessToken, sentAt: now, followUpAt, updatedAt: now })
+      .where(and(eq(quotes.id, quoteId), eq(quotes.organizationId, organizationId)))
+      .returning(),
+    db.insert(customerCommunications).values({
+      organizationId,
+      customerId: quote.customerId,
+      channel: "email",
+      subject,
+      body,
+      status: "sent",
+      providerMessageId: result.providerMessageId,
+      sentByUserId: session.user.id,
+    }),
+  ]);
 
   return updatedRows[0];
 }

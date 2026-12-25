@@ -66,6 +66,11 @@ was still asserting on.
   configured in this environment** — while unset, both webhooks accept unverified
   requests, same as before this check existed. Set both before real provider keys go
   live, so a forged delivery-status callback can't flip another tenant's message status.
+- `APP_URL` — base URL for customer-facing links in emails, e.g. a sent quote's
+  `/tilbud/<token>` link built by `lib/data/quotes.ts`'s `sendQuote`. Server-only
+  (deliberately no `NEXT_PUBLIC_` prefix, unlike the Pusher pair above) and falls
+  back to `http://localhost:3000` when unset, so dev/tests work unconfigured. Must
+  be set to the real production origin on the production host.
 
 ## Architecture
 
