@@ -63,7 +63,9 @@ describe("SendQuoteDialog", () => {
     expect(sendQuoteAction).not.toHaveBeenCalled();
   });
 
-  it("disables confirming send when the customer has no e-mail", () => {
+  it("warns but does not disable sending when the customer has no direct e-mail - the server's own check (primary-contact fallback included) is the real gate", async () => {
+    vi.mocked(sendQuoteAction).mockResolvedValue({ data: { id: 1, status: "sent" } as never });
+
     render(
       <SendQuoteDialog
         quoteId={1}
@@ -76,8 +78,32 @@ describe("SendQuoteDialog", () => {
     );
 
     fireEvent.click(screen.getByText("Send tilbud"));
-    expect(screen.getByText(/Tilføj en e-mailadresse/i)).toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: "Send tilbud" })[1]).toBeDisabled();
+    expect(screen.getByText(/ingen e-mailadresse registreret direkte/i)).toBeInTheDocument();
+    const confirmButton = screen.getAllByRole("button", { name: "Send tilbud" })[1];
+    expect(confirmButton).not.toBeDisabled();
+
+    fireEvent.click(confirmButton);
+    await waitFor(() => expect(sendQuoteAction).toHaveBeenCalledWith(1));
+  });
+
+  it("surfaces the server's own 'no e-mail' error via toast when the server-side check rejects the send", async () => {
+    vi.mocked(sendQuoteAction).mockResolvedValue({ error: "Kunden har ingen e-mailadresse" });
+
+    render(
+      <SendQuoteDialog
+        quoteId={1}
+        status="draft"
+        customerName="Mette Nielsen"
+        customerEmail={null}
+        lineItemCount={3}
+        totalInclVat={12500}
+      />
+    );
+
+    fireEvent.click(screen.getByText("Send tilbud"));
+    fireEvent.click(screen.getAllByRole("button", { name: "Send tilbud" })[1]);
+
+    await waitFor(() => expect(screen.getByText("Kunden har ingen e-mailadresse")).toBeInTheDocument());
   });
 
   it("renders nothing for an already-responded quote (accepted/rejected)", () => {

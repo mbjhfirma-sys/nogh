@@ -24,9 +24,12 @@ export function SendQuoteDialog({
   quoteId: number;
   status: Quote["status"];
   customerName: string;
-  /** Only checks customers.email, not the primary-contact fallback
-   * resolveQuoteRecipientEmail also applies server-side - see the Task 12
-   * report. */
+  /** Only checks customers.email - resolveQuoteRecipientEmail also falls back
+   * to the customer's primary contact's email server-side, which this prop
+   * can't see. So a null here is shown as an informational warning only,
+   * never used to disable the confirm button - the server's own check (via
+   * sendQuote/sendQuoteFollowUp throwing, surfaced through the existing
+   * result.error/showToast path below) is the real, authoritative gate. */
   customerEmail: string | null;
   lineItemCount: number;
   totalInclVat: number;
@@ -87,7 +90,8 @@ export function SendQuoteDialog({
             </div>
             {!hasEmail && (
               <p className="font-body-md text-body-md text-error">
-                Kunden har ingen e-mailadresse. Tilføj en e-mailadresse på kunden, før tilbuddet kan sendes.
+                Kunden har ingen e-mailadresse registreret direkte. Har kunden en primær kontaktperson med en
+                e-mailadresse, bruges den i stedet.
               </p>
             )}
             {error && <p className="font-body-md text-body-md text-error">{error}</p>}
@@ -95,7 +99,7 @@ export function SendQuoteDialog({
               <Button type="button" variant="secondary" onClick={() => setOpen(false)} disabled={sending}>
                 Annuller
               </Button>
-              <Button type="button" onClick={handleConfirm} disabled={sending || !hasEmail}>
+              <Button type="button" onClick={handleConfirm} disabled={sending}>
                 {sending ? "Sender…" : label}
               </Button>
             </div>
