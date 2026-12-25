@@ -18,6 +18,7 @@ import {
   type CustomerCommunication,
 } from "@/lib/data/customer-communications";
 import { lookupCvr, type CvrLookupResult } from "@/lib/cvr-lookup";
+import { importCustomersFromExcel, type ImportRowResult } from "@/lib/customer-import";
 import { notifyChange } from "@/lib/realtime";
 import { parseCreateCustomerInput } from "./validation";
 
@@ -176,6 +177,26 @@ export async function sendSmsCustomerAction(
     return { data: created };
   } catch (err) {
     return { error: err instanceof Error ? err.message : "Kunne ikke sende SMS" };
+  }
+}
+
+export type ImportCustomersResult = { data?: ImportRowResult[]; error?: string };
+
+export async function importCustomersAction(formData: FormData): Promise<ImportCustomersResult> {
+  const file = formData.get("file");
+  if (!(file instanceof File) || file.size === 0) {
+    return { error: "Vælg en Excel-fil" };
+  }
+
+  const session = await requireOwnerSession();
+  try {
+    const buffer = await file.arrayBuffer();
+    const data = await importCustomersFromExcel(session, buffer);
+    revalidatePath("/kunder");
+    notifyChange();
+    return { data };
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : "Kunne ikke læse Excel-filen" };
   }
 }
 
