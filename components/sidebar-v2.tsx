@@ -40,14 +40,8 @@ const FOOTER_ITEMS: NavItem[] = [{ href: "/indstillinger", label: "Indstillinger
 const ICON_REST = { fontVariationSettings: "'FILL' 0, 'wght' 300, 'GRAD' 0, 'opsz' 20" };
 const ICON_ON = { fontVariationSettings: "'FILL' 1, 'wght' 500, 'GRAD' 0, 'opsz' 20" };
 
-function rowClasses(isActive: boolean, collapsed: boolean) {
-  if (isActive) return "text-primary";
-  // Expanded: the existing tinted hover (full-width row, label still visible).
-  // Collapsed: the icon-only rail gets the same white pill the active row
-  // gets, so hovering previews exactly what clicking would look like.
-  return collapsed
-    ? "text-on-primary-container hover:bg-primary-container/60 hover:text-on-primary lg:hover:bg-white lg:hover:text-primary"
-    : "text-on-primary-container hover:bg-primary-container/60 hover:text-on-primary";
+function rowClasses(isActive: boolean) {
+  return isActive ? "text-primary" : "text-on-primary-container hover:bg-white hover:text-primary";
 }
 
 function tooltipClasses(collapsed: boolean) {
@@ -195,8 +189,7 @@ export function SidebarV2({
                       aria-label={item.label}
                       aria-current={isActive ? "page" : undefined}
                       className={`group relative flex items-center gap-3 rounded-lg px-2.5 py-2.5 transition-colors duration-150 ${rowClasses(
-                        isActive,
-                        collapsed
+                        isActive
                       )} ${collapsed ? "lg:justify-center" : ""}`}
                     >
                       <span
@@ -247,8 +240,7 @@ export function SidebarV2({
                 aria-label={item.label}
                 aria-current={isActive ? "page" : undefined}
                 className={`group relative flex items-center gap-3 rounded-lg px-2.5 py-2.5 transition-colors duration-150 ${rowClasses(
-                  isActive,
-                  collapsed
+                  isActive
                 )} ${collapsed ? "lg:justify-center" : ""}`}
               >
                 <span
@@ -270,8 +262,7 @@ export function SidebarV2({
             <button
               type="submit"
               className={`group relative flex w-full items-center gap-3 rounded-lg px-2.5 py-2.5 transition-colors duration-150 ${rowClasses(
-                false,
-                collapsed
+                false
               )} ${collapsed ? "lg:justify-center" : ""}`}
             >
               <span className="material-symbols-outlined text-[20px] shrink-0" style={ICON_REST}>
