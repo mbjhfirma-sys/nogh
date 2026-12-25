@@ -26,6 +26,14 @@ export function NewCustomerDialog() {
     setLookedUpAddress(null);
   }
 
+  function handleCvrChange(value: string) {
+    setCvr(value);
+    // The looked-up address belongs to the previous CVR, and would otherwise be
+    // saved on this customer.
+    setLookupMessage(null);
+    setLookedUpAddress(null);
+  }
+
   async function handleLookup() {
     const trimmed = cvr.trim();
     if (!trimmed) return;
@@ -90,7 +98,13 @@ export function NewCustomerDialog() {
               <div>
                 <label className="block font-label-md text-label-md text-on-surface-variant mb-1">CVR</label>
                 <div className="flex gap-2">
-                  <Input name="cvr" value={cvr} onChange={(e) => setCvr(e.target.value)} maxLength={8} />
+                  <Input
+                    name="cvr"
+                    value={cvr}
+                    onChange={(e) => handleCvrChange(e.target.value)}
+                    readOnly={lookupPending}
+                    maxLength={8}
+                  />
                   <Button type="button" variant="secondary" onClick={handleLookup} disabled={lookupPending || !cvr.trim()}>
                     {lookupPending ? "Slår op…" : "Slå op"}
                   </Button>
