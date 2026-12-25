@@ -138,6 +138,11 @@ export async function deleteTestProject(id: number) {
   await db.delete(projects).where(eq(projects.id, id));
 }
 
+export async function deleteTestOrganization(id: number) {
+  await db.delete(users).where(eq(users.organizationId, id));
+  await db.delete(organizations).where(eq(organizations.id, id));
+}
+
 export async function deleteTestCustomer(id: number) {
   await db.delete(customerContacts).where(eq(customerContacts.customerId, id));
   await db.delete(customerAddresses).where(eq(customerAddresses.customerId, id));

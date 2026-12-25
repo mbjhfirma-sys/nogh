@@ -2,15 +2,10 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent, InputHTMLAttributes } from "react";
-import Link from "next/link";
 import { clsx } from "clsx";
 import { CheckIcon } from "@/components/marketing/brand";
-
-/**
- * TODO(backend): purely presentational for now - local state only, no
- * server action, no fetch, no persistence. Wire this up to real
- * account/organization creation once that backend work lands.
- */
+import { LoginLoader } from "@/components/login-loader";
+import { signUpAction } from "./actions";
 
 type Step = "company" | "owner" | "success";
 
@@ -190,6 +185,7 @@ export default function OpretKontoPage() {
   const [owner, setOwner] = useState<OwnerData>(initialOwner);
   const [companyErrors, setCompanyErrors] = useState<CompanyErrors>({});
   const [ownerErrors, setOwnerErrors] = useState<OwnerErrors>({});
+  const [submitting, setSubmitting] = useState(false);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const isFirstRender = useRef(true);
 
@@ -218,16 +214,46 @@ export default function OpretKontoPage() {
     }
   }
 
-  function handleOwnerSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handleOwnerSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const errors = validateOwner(owner);
     setOwnerErrors(errors);
-    if (Object.keys(errors).length === 0) {
-      setStep("success");
+    if (Object.keys(errors).length > 0) return;
+
+    setSubmitting(true);
+    const result = await signUpAction({
+      companyName: company.companyName,
+      cvr: company.cvr,
+      address: company.address,
+      postalCode: company.postalCode,
+      city: company.city,
+      name: owner.name,
+      email: owner.email,
+      password: owner.password,
+      acceptedTerms: owner.acceptedTerms,
+    });
+    if (result.error) {
+      setSubmitting(false);
+      setOwnerErrors({ email: result.error });
+      return;
     }
+    setStep("success");
   }
 
   const companyName = company.companyName.trim() || "jeres firma";
+
+  if (step === "success") {
+    // The account is real by the time this renders (signUpAction already
+    // created the organization/owner rows and signed the owner in
+    // server-side) - so this can't claim "we received your details, we'll
+    // contact you within 1 business day" the way the old placeholder copy
+    // did. That described a sales-assisted signup this app never built. Go
+    // straight to the dashboard instead, via the same full-page navigation
+    // the login page uses (see components/login-loader.tsx / app/login/
+    // page.tsx - a soft router.push can replay a stale unauthenticated
+    // render instead of picking up the session cookie signUpAction just set).
+    return <LoginLoader onFinished={() => window.location.assign("/")} />;
+  }
 
   return (
     <div className="lg:grid lg:min-h-[calc(100vh-72px)] lg:grid-cols-[minmax(420px,0.8fr)_1fr]">
@@ -265,11 +291,9 @@ export default function OpretKontoPage() {
 
       <section className="flex flex-col justify-center px-5 py-14 md:px-8 lg:px-12 lg:py-20">
         <div className="mx-auto w-full max-w-[480px]">
-          {step !== "success" && (
-            <div className="mb-8">
-              <StepTracker step={step} />
-            </div>
-          )}
+          <div className="mb-8">
+            <StepTracker step={step} />
+          </div>
 
           {step === "company" && (
             <form onSubmit={handleCompanySubmit} noValidate className="animate-nh-rise">
@@ -411,36 +435,20 @@ export default function OpretKontoPage() {
                 <button
                   type="button"
                   onClick={() => setStep("company")}
-                  className={clsx("px-6 py-4", secondaryButtonClasses)}
+                  disabled={submitting}
+                  className={clsx("px-6 py-4 disabled:opacity-50", secondaryButtonClasses)}
                 >
                   Tilbage
                 </button>
-                <button type="submit" className={clsx("flex-1 py-4", primaryButtonClasses)}>
-                  Opret konto
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className={clsx("flex-1 py-4 disabled:opacity-70", primaryButtonClasses)}
+                >
+                  {submitting ? "Opretter konto…" : "Opret konto"}
                 </button>
               </div>
             </form>
-          )}
-
-          {step === "success" && (
-            <div className="animate-nh-rise">
-              <div
-                className="mb-6 flex h-12 w-12 items-center justify-center rounded-full bg-mk-pine text-[20px] font-semibold text-mk-ink"
-                aria-hidden
-              >
-                ✓
-              </div>
-              <h1 ref={headingRef} tabIndex={-1} className="font-serif text-mk-h2 focus:outline-none">
-                Tak!
-              </h1>
-              <p className="mt-4 text-mk-copy text-mk-body">
-                Vi har modtaget oplysningerne for {companyName}. Vi gennemgår dem og kontakter{" "}
-                {owner.email.trim() || "dig"} inden for 1 hverdag for at sætte jeres konto op.
-              </p>
-              <Link href="/" className={clsx("mt-8 inline-block px-6 py-4", primaryButtonClasses)}>
-                Til forsiden
-              </Link>
-            </div>
           )}
         </div>
       </section>
