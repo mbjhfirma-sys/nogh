@@ -178,7 +178,7 @@ describe("customer-communications data layer", () => {
   it("sendEmailToCustomer sends via the provider and logs a sent row with its message id", async () => {
     vi.resetModules();
     const providerMessageId = `email-${randomUUID()}`;
-    const sendEmailMock = vi.fn().mockResolvedValue({ providerMessageId });
+    const sendEmailMock = vi.fn().mockResolvedValue({ ok: true, providerMessageId });
     vi.doMock("@/lib/email", () => ({ sendEmail: sendEmailMock }));
     const { sendEmailToCustomer } = await import("./customer-communications");
 
@@ -204,7 +204,7 @@ describe("customer-communications data layer", () => {
   it("sendSmsToCustomer normalizes an 8-digit Danish domestic number, sends, and logs a sent row", async () => {
     vi.resetModules();
     const providerMessageId = `sms-${randomUUID()}`;
-    const sendSmsMock = vi.fn().mockResolvedValue({ providerMessageId });
+    const sendSmsMock = vi.fn().mockResolvedValue({ ok: true, providerMessageId });
     vi.doMock("@/lib/sms", () => ({ sendSms: sendSmsMock }));
     const { sendSmsToCustomer } = await import("./customer-communications");
 
@@ -221,5 +221,30 @@ describe("customer-communications data layer", () => {
     expect(result.subject).toBeNull();
     expect(result.status).toBe("sent");
     expect(result.providerMessageId).toBe(providerMessageId);
+  });
+
+  it("surfaces a provider's send failure as such, not as missing configuration, and writes no row", async () => {
+    vi.resetModules();
+    vi.doMock("@/lib/email", () => ({ sendEmail: vi.fn().mockResolvedValue({ ok: false, error: "E-mail fejlede" }) }));
+    vi.doMock("@/lib/sms", () => ({ sendSms: vi.fn().mockResolvedValue({ ok: false, error: "SMS fejlede" }) }));
+    const { sendEmailToCustomer, sendSmsToCustomer } = await import("./customer-communications");
+
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const customer = await createTestCustomer({ organizationId: owner.organizationId });
+    cleanupCustomers.push(customer.id);
+
+    await expect(
+      sendEmailToCustomer(ownerSession(owner), customer.id, { to: "kunde@example.com", subject: "Hej", body: "Test" })
+    ).rejects.toThrow("E-mail fejlede");
+    await expect(
+      sendSmsToCustomer(ownerSession(owner), customer.id, { to: "12345678", body: "Test" })
+    ).rejects.toThrow("SMS fejlede");
+
+    const rows = await db
+      .select()
+      .from(customerCommunications)
+      .where(eq(customerCommunications.customerId, customer.id));
+    expect(rows).toHaveLength(0);
   });
 });

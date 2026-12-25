@@ -1,9 +1,14 @@
+import type { SendResult } from "./email";
+
 const GATEWAYAPI_URL = "https://gatewayapi.com/rest/mtsms";
+
+const NOT_CONFIGURED: SendResult = { ok: false, error: "SMS-afsendelse er ikke konfigureret endnu" };
+const SEND_FAILED: SendResult = { ok: false, error: "SMS'en kunne ikke sendes. Tjek nummeret, og prøv igen." };
 
 /** Sends one SMS via GatewayAPI's classic REST API. `to` must already be a bare
  *  international MSISDN with no "+" (e.g. "4512345678") - normalizing a domestic
- *  number is the caller's job. Returns the provider message id on success, or
- *  null when GatewayAPI is not configured or the request fails. Never throws.
+ *  number is the caller's job. Never throws; the result tells a missing
+ *  configuration apart from a send the provider rejected.
  *
  *  Note: GatewayAPI is steering new customers toward a newer "Messaging API" on a
  *  different host/endpoint. If the owner's account is provisioned there instead
@@ -12,11 +17,11 @@ const GATEWAYAPI_URL = "https://gatewayapi.com/rest/mtsms";
 export async function sendSms(
   to: string,
   message: string,
-): Promise<{ providerMessageId: string } | null> {
+): Promise<SendResult> {
   const token = process.env.GATEWAYAPI_API_TOKEN;
   if (!token) {
     console.warn("sendSms: GATEWAYAPI_API_TOKEN not set - SMS disabled");
-    return null;
+    return NOT_CONFIGURED;
   }
   try {
     const res = await fetch(GATEWAYAPI_URL, {
@@ -34,12 +39,16 @@ export async function sendSms(
     });
     if (!res.ok) {
       console.error("GatewayAPI send failed", res.status);
-      return null;
+      return SEND_FAILED;
     }
     const result = (await res.json()) as { ids: number[] };
-    return { providerMessageId: String(result.ids[0]) };
+    if (result.ids[0] === undefined) {
+      console.error("GatewayAPI returned no message id", result);
+      return SEND_FAILED;
+    }
+    return { ok: true, providerMessageId: String(result.ids[0]) };
   } catch (err) {
     console.error("GatewayAPI send failed", err);
-    return null;
+    return SEND_FAILED;
   }
 }

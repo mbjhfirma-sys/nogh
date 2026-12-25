@@ -78,7 +78,7 @@ export function CommunicationLog({
     startTransition(async () => {
       const result = await onLogManual(customerId, { subject: subjectText || undefined, body: text });
       if (result.error) {
-        showToast(result.error);
+        showToast(result.error, "error");
       } else if (result.data) {
         setCommunications((prev) => [result.data!, ...prev]);
       }

@@ -77,8 +77,8 @@ beforeEach(() => {
 });
 
 describe("sendInquiryFollowUpAction - no customer linked yet (Review Focus #2)", () => {
-  it("does NOT advance status, and surfaces the Danish not-configured message verbatim, when sendEmail resolves null", async () => {
-    vi.mocked(sendEmail).mockResolvedValue(null);
+  it("does NOT advance status, and surfaces the Danish not-configured message verbatim, when sendEmail reports a failure", async () => {
+    vi.mocked(sendEmail).mockResolvedValue({ ok: false, error: "E-mail-afsendelse er ikke konfigureret endnu" });
 
     const result = await sendInquiryFollowUpAction(1, "email", "Hej, opfølgning...");
 
@@ -87,8 +87,8 @@ describe("sendInquiryFollowUpAction - no customer linked yet (Review Focus #2)",
     expect(sendEmailToCustomer).not.toHaveBeenCalled();
   });
 
-  it("does NOT advance status when sendSms resolves null", async () => {
-    vi.mocked(sendSms).mockResolvedValue(null);
+  it("does NOT advance status when sendSms reports a failure", async () => {
+    vi.mocked(sendSms).mockResolvedValue({ ok: false, error: "SMS-afsendelse er ikke konfigureret endnu" });
 
     const result = await sendInquiryFollowUpAction(1, "sms", "Hej, opfølgning...");
 
@@ -98,7 +98,7 @@ describe("sendInquiryFollowUpAction - no customer linked yet (Review Focus #2)",
   });
 
   it("sends directly against the inquiry's own contactEmail, writes no customer_communications row, and DOES advance status on success", async () => {
-    vi.mocked(sendEmail).mockResolvedValue({ providerMessageId: "abc123" });
+    vi.mocked(sendEmail).mockResolvedValue({ ok: true, providerMessageId: "abc123" });
 
     const result = await sendInquiryFollowUpAction(1, "email", "Hej, opfølgning...");
 

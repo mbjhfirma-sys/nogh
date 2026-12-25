@@ -74,11 +74,11 @@ export async function sendInquiryFollowUpAction(
       if (channel === "email") {
         if (!inquiry.contactEmail) throw new Error("Ingen e-mailadresse at sende til");
         const result = await sendEmail(inquiry.contactEmail, inquiry.subject, message);
-        if (!result) throw new Error("E-mail-afsendelse er ikke konfigureret endnu");
+        if (!result.ok) throw new Error(result.error);
       } else {
         if (!inquiry.contactPhone) throw new Error("Intet telefonnummer at sende til");
         const result = await sendSms(normalizeDanishPhone(inquiry.contactPhone), message);
-        if (!result) throw new Error("SMS-afsendelse er ikke konfigureret endnu");
+        if (!result.ok) throw new Error(result.error);
       }
     }
 

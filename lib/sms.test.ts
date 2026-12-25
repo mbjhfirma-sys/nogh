@@ -27,7 +27,7 @@ describe("sendSms", () => {
     vi.stubEnv("GATEWAYAPI_API_TOKEN", "tok_test");
     fetchMock.mockResolvedValueOnce(jsonResponse({ ids: [12345] }));
     const result = await sendSms("4512345678", "Hej");
-    expect(result).toEqual({ providerMessageId: "12345" });
+    expect(result).toEqual({ ok: true, providerMessageId: "12345" });
   });
 
   it("sends the Token auth header, JSON body and REST endpoint", async () => {
@@ -49,24 +49,31 @@ describe("sendSms", () => {
     });
   });
 
-  it("returns null when GatewayAPI responds with a non-2xx status", async () => {
+  it("returns a send failure when GatewayAPI responds with a non-2xx status", async () => {
     vi.stubEnv("GATEWAYAPI_API_TOKEN", "tok_test");
     fetchMock.mockResolvedValueOnce(jsonResponse({ message: "bad token" }, 401));
     const result = await sendSms("4512345678", "Hej");
-    expect(result).toBeNull();
+    expect(result).toEqual({ ok: false, error: "SMS'en kunne ikke sendes. Tjek nummeret, og prøv igen." });
   });
 
-  it("returns null (does not throw) when fetch rejects", async () => {
+  it("returns a send failure (does not throw) when fetch rejects", async () => {
     vi.stubEnv("GATEWAYAPI_API_TOKEN", "tok_test");
     fetchMock.mockRejectedValueOnce(new Error("network down"));
     const result = await sendSms("4512345678", "Hej");
-    expect(result).toBeNull();
+    expect(result).toEqual({ ok: false, error: "SMS'en kunne ikke sendes. Tjek nummeret, og prøv igen." });
+  });
+
+  it("returns a send failure when the response carries no message id", async () => {
+    vi.stubEnv("GATEWAYAPI_API_TOKEN", "tok_test");
+    fetchMock.mockResolvedValueOnce(jsonResponse({ ids: [] }));
+    const result = await sendSms("4512345678", "Hej");
+    expect(result).toEqual({ ok: false, error: "SMS'en kunne ikke sendes. Tjek nummeret, og prøv igen." });
   });
 
   it("does not call fetch when GATEWAYAPI_API_TOKEN is missing", async () => {
     vi.stubEnv("GATEWAYAPI_API_TOKEN", "");
     const result = await sendSms("4512345678", "Hej");
-    expect(result).toBeNull();
+    expect(result).toEqual({ ok: false, error: "SMS-afsendelse er ikke konfigureret endnu" });
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });

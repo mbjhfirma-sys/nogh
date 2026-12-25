@@ -39,7 +39,7 @@ export function ComposeMessageDialog({
         body,
       });
       if (result.error) {
-        showToast(result.error);
+        showToast(result.error, "error");
       } else if (result.data) {
         onSent(result.data);
         onClose();

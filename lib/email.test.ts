@@ -23,47 +23,47 @@ describe("sendEmail", () => {
   it("sends via Resend and returns the provider message id", async () => {
     const { sendEmail } = await loadEmailModule("re_test", "Nogh <noreply@example.com>");
     send.mockResolvedValueOnce({ data: { id: "abc123" }, error: null });
-    const result = await sendEmail("test@example.com", "Emne", "<p>Hej</p>");
-    expect(result).toEqual({ providerMessageId: "abc123" });
+    const result = await sendEmail("test@example.com", "Emne", "Hej\n<10 m2");
+    expect(result).toEqual({ ok: true, providerMessageId: "abc123" });
   });
 
-  it("passes from, to, subject and html through to Resend", async () => {
+  it("passes from, to, subject and plain text through to Resend", async () => {
     const { sendEmail } = await loadEmailModule("re_test", "Nogh <noreply@example.com>");
     send.mockResolvedValueOnce({ data: { id: "abc123" }, error: null });
-    await sendEmail("test@example.com", "Emne", "<p>Hej</p>");
+    await sendEmail("test@example.com", "Emne", "Hej\n<10 m2");
     expect(send).toHaveBeenCalledWith({
       from: "Nogh <noreply@example.com>",
       to: "test@example.com",
       subject: "Emne",
-      html: "<p>Hej</p>",
+      text: "Hej\n<10 m2",
     });
   });
 
-  it("returns null when Resend responds with an error field", async () => {
+  it("returns a send failure when Resend responds with an error field", async () => {
     const { sendEmail } = await loadEmailModule("re_test", "Nogh <noreply@example.com>");
     send.mockResolvedValueOnce({ data: null, error: { message: "rejected" } });
-    const result = await sendEmail("test@example.com", "Emne", "<p>Hej</p>");
-    expect(result).toBeNull();
+    const result = await sendEmail("test@example.com", "Emne", "Hej\n<10 m2");
+    expect(result).toEqual({ ok: false, error: "E-mailen kunne ikke sendes. Tjek adressen, og prøv igen." });
   });
 
-  it("returns null (does not throw) when the Resend call rejects", async () => {
+  it("returns a send failure (does not throw) when the Resend call rejects", async () => {
     const { sendEmail } = await loadEmailModule("re_test", "Nogh <noreply@example.com>");
     send.mockRejectedValueOnce(new Error("network down"));
-    const result = await sendEmail("test@example.com", "Emne", "<p>Hej</p>");
-    expect(result).toBeNull();
+    const result = await sendEmail("test@example.com", "Emne", "Hej\n<10 m2");
+    expect(result).toEqual({ ok: false, error: "E-mailen kunne ikke sendes. Tjek adressen, og prøv igen." });
   });
 
   it("does not call send when RESEND_API_KEY is missing", async () => {
     const { sendEmail } = await loadEmailModule("", "Nogh <noreply@example.com>");
-    const result = await sendEmail("test@example.com", "Emne", "<p>Hej</p>");
-    expect(result).toBeNull();
+    const result = await sendEmail("test@example.com", "Emne", "Hej\n<10 m2");
+    expect(result).toEqual({ ok: false, error: "E-mail-afsendelse er ikke konfigureret endnu" });
     expect(send).not.toHaveBeenCalled();
   });
 
   it("does not call send when RESEND_FROM_EMAIL is missing", async () => {
     const { sendEmail } = await loadEmailModule("re_test", "");
-    const result = await sendEmail("test@example.com", "Emne", "<p>Hej</p>");
-    expect(result).toBeNull();
+    const result = await sendEmail("test@example.com", "Emne", "Hej\n<10 m2");
+    expect(result).toEqual({ ok: false, error: "E-mail-afsendelse er ikke konfigureret endnu" });
     expect(send).not.toHaveBeenCalled();
   });
 });

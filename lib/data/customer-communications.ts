@@ -96,9 +96,7 @@ export async function sendEmailToCustomer(
   await requireCustomerInOrganization(customerId, session.user.organizationId);
 
   const result = await sendEmail(data.to, data.subject, data.body);
-  if (!result) {
-    throw new Error("E-mail-afsendelse er ikke konfigureret endnu");
-  }
+  if (!result.ok) throw new Error(result.error);
 
   const [created] = await db
     .insert(customerCommunications)
@@ -125,9 +123,7 @@ export async function sendSmsToCustomer(
   await requireCustomerInOrganization(customerId, session.user.organizationId);
 
   const result = await sendSms(normalizeDanishPhone(data.to), data.body);
-  if (!result) {
-    throw new Error("SMS-afsendelse er ikke konfigureret endnu");
-  }
+  if (!result.ok) throw new Error(result.error);
 
   const [created] = await db
     .insert(customerCommunications)
