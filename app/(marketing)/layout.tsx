@@ -12,7 +12,9 @@ export default function MarketingLayout({ children }: { children: React.ReactNod
       <header className="sticky top-0 z-40 border-b border-outline-variant/60 bg-background/80 backdrop-blur">
         <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-container-padding">
           <Link href="/" className="flex items-center gap-2 text-title-lg font-semibold text-on-background">
-            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary text-on-primary">N</span>
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-tertiary text-on-tertiary font-serif">
+              N
+            </span>
             Nogh
           </Link>
           <nav className="hidden items-center gap-8 text-body-md text-on-surface-variant md:flex">
@@ -26,7 +28,7 @@ export default function MarketingLayout({ children }: { children: React.ReactNod
             </Link>
             <Link
               href="/opret-konto"
-              className="rounded-lg bg-primary px-4 py-2 text-body-md font-medium text-on-primary transition hover:bg-primary-container"
+              className="rounded-lg bg-tertiary px-4 py-2 text-body-md font-medium text-on-tertiary transition hover:bg-tertiary-container"
             >
               Prøv gratis
             </Link>
@@ -39,7 +41,9 @@ export default function MarketingLayout({ children }: { children: React.ReactNod
       <footer className="border-t border-outline-variant/60">
         <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-4 px-container-padding py-10 text-body-md text-on-surface-variant md:flex-row">
           <div className="flex items-center gap-2 font-medium text-on-background">
-            <span className="flex h-6 w-6 items-center justify-center rounded-md bg-primary text-on-primary text-label-md">N</span>
+            <span className="flex h-6 w-6 items-center justify-center rounded-md bg-tertiary text-on-tertiary text-label-md font-serif">
+              N
+            </span>
             Nogh
           </div>
           <p>Bygget til tømrervirksomheder.</p>

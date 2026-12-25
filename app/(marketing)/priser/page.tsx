@@ -117,7 +117,7 @@ export default function PriserPage() {
   return (
     <div className="mx-auto max-w-6xl px-container-padding py-section-gap">
       <section className="max-w-2xl">
-        <h1 className="text-display">Én pris pr. aktiv tømrer, hver måned.</h1>
+        <h1 className="font-serif text-display">Én pris pr. aktiv tømrer, hver måned.</h1>
         <p className="mt-4 max-w-xl text-body-lg text-on-surface-variant">
           Når en medarbejder stopper, stopper betalingen for den plads samme dag. Ingen binding, ingen
           opsigelsesgebyr.
@@ -134,20 +134,20 @@ export default function PriserPage() {
               key={tier.id}
               className={
                 tier.highlighted
-                  ? "flex flex-col rounded-xl bg-primary px-6 py-8 text-on-primary shadow-lg md:-mt-6 md:py-10"
+                  ? "flex flex-col rounded-xl bg-tertiary px-6 py-8 text-on-tertiary shadow-lg md:-mt-6 md:py-10"
                   : "flex flex-col rounded-lg border border-outline-variant bg-surface-container-lowest px-6 py-8"
               }
             >
               {tier.highlighted && (
-                <p className="mb-4 text-label-md text-on-primary/80">Anbefalet til de fleste tømrerfirmaer</p>
+                <p className="mb-4 text-label-md text-on-tertiary/80">Anbefalet til de fleste tømrerfirmaer</p>
               )}
 
-              <h3 className="text-title-lg">{tier.name}</h3>
+              <h3 className="font-serif text-title-lg">{tier.name}</h3>
               <p className={`mt-1 text-body-md ${muted}`}>{tier.seatRange}</p>
               <p className={`mt-3 text-body-md ${muted}`}>{tier.description}</p>
 
               <div className="mt-6">
-                <p className="text-headline-lg">{formatKr(tier.pricePerActiveCarpenter)}/md.</p>
+                <p className="font-serif text-headline-lg">{formatKr(tier.pricePerActiveCarpenter)}/md.</p>
                 <p className={`mt-1 text-body-md ${muted}`}>pr. aktiv tømrer</p>
                 <p className={`mt-3 text-body-md ${muted}`}>+ {formatKr(tier.basePricePerMonth)}/md. i grundgebyr</p>
               </div>
@@ -156,7 +156,7 @@ export default function PriserPage() {
                 href="/opret-konto"
                 className={
                   tier.highlighted
-                    ? "mt-6 inline-flex items-center justify-center rounded-lg bg-on-primary px-4 py-2 text-body-md font-medium text-primary transition hover:bg-primary-fixed"
+                    ? "mt-6 inline-flex items-center justify-center rounded-lg bg-on-tertiary px-4 py-2 text-body-md font-medium text-tertiary transition hover:bg-on-tertiary-container"
                     : "mt-6 inline-flex items-center justify-center rounded-lg border border-outline-variant px-4 py-2 text-body-md font-medium text-on-background transition hover:bg-surface-container"
                 }
               >
@@ -166,7 +166,7 @@ export default function PriserPage() {
               <div
                 className={
                   tier.highlighted
-                    ? "mt-8 border-t border-on-primary/20 pt-6"
+                    ? "mt-8 border-t border-on-tertiary/20 pt-6"
                     : "mt-8 border-t border-outline-variant pt-6"
                 }
               >
@@ -178,7 +178,7 @@ export default function PriserPage() {
                     <li key={feature} className="flex items-start gap-2 text-body-md">
                       <span
                         className={`material-symbols-outlined mt-0.5 text-lg ${
-                          tier.highlighted ? "text-on-primary" : "text-primary"
+                          tier.highlighted ? "text-on-tertiary" : "text-tertiary"
                         }`}
                       >
                         check
@@ -194,11 +194,11 @@ export default function PriserPage() {
       </section>
 
       <section className="mt-section-gap rounded-lg bg-surface-container-low px-6 py-6 md:px-8">
-        <h2 className="text-title-lg">Inkluderet i alle planer</h2>
+        <h2 className="font-serif text-title-lg">Inkluderet i alle planer</h2>
         <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-4">
           {INCLUDED_IN_ALL_PLANS.map((item) => (
             <div key={item.label} className="flex items-center gap-2">
-              <span className="material-symbols-outlined text-xl text-primary">{item.icon}</span>
+              <span className="material-symbols-outlined text-xl text-tertiary">{item.icon}</span>
               <span className="text-body-md text-on-surface-variant">{item.label}</span>
             </div>
           ))}
@@ -206,7 +206,7 @@ export default function PriserPage() {
       </section>
 
       <section className="mt-section-gap max-w-2xl">
-        <h2 className="text-headline-md">Ofte stillede spørgsmål</h2>
+        <h2 className="font-serif text-headline-md">Ofte stillede spørgsmål</h2>
         <div className="mt-6 flex flex-col">
           {FAQ_ITEMS.map((item) => (
             <div key={item.question} className="border-t border-outline-variant py-6 first:border-t-0 first:pt-0">
@@ -218,12 +218,12 @@ export default function PriserPage() {
       </section>
 
       <section className="mt-section-gap flex flex-col items-start gap-4 border-t border-outline-variant pt-section-gap">
-        <h2 className="text-headline-md">Klar til at få styr på holdet?</h2>
+        <h2 className="font-serif text-headline-md">Klar til at få styr på holdet?</h2>
         <p className="text-body-lg text-on-surface-variant">Opret jeres firma, og invitér tømrerne, når I er klar.</p>
         <div className="flex items-center gap-4">
           <Link
             href="/opret-konto"
-            className="rounded-lg bg-primary px-5 py-2.5 text-body-md font-medium text-on-primary transition hover:bg-primary-container"
+            className="rounded-lg bg-tertiary px-5 py-2.5 text-body-md font-medium text-on-tertiary transition hover:bg-tertiary-container"
           >
             Prøv gratis
           </Link>

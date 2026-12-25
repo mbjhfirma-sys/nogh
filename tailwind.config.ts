@@ -53,6 +53,10 @@ const config: Config = {
       },
       fontFamily: {
         sans: ["var(--font-inter)", "system-ui", "sans-serif"],
+        // Used only on the public marketing pages (hero/section headlines) -
+        // the app shell keeps font-sans (Inter) everywhere.
+        serif: ["var(--font-fraunces)", "serif"],
+        mono: ["var(--font-jetbrains-mono)", "monospace"],
       },
       fontSize: {
         display: ["48px", { lineHeight: "1.1", letterSpacing: "-0.02em", fontWeight: "700" }],

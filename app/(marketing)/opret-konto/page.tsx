@@ -94,17 +94,17 @@ function validateOwner(data: OwnerData): OwnerErrors {
 }
 
 const inputBaseClasses =
-  "w-full rounded-lg border bg-surface-container-lowest px-3.5 py-2.5 text-body-lg text-on-background placeholder:text-on-surface-variant/60 transition focus:outline-none focus:ring-2 focus:ring-primary/30";
+  "w-full rounded-lg border bg-surface-container-lowest px-3.5 py-2.5 text-body-lg text-on-background placeholder:text-on-surface-variant/60 transition focus:outline-none focus:ring-2 focus:ring-tertiary/30";
 
 function fieldBorderClasses(hasError: boolean) {
-  return hasError ? "border-error focus:border-error" : "border-outline-variant focus:border-primary";
+  return hasError ? "border-error focus:border-error" : "border-outline-variant focus:border-tertiary";
 }
 
 const primaryButtonClasses =
-  "rounded-lg bg-primary text-body-lg font-medium text-on-primary transition hover:bg-primary-container focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2";
+  "rounded-lg bg-tertiary text-body-lg font-medium text-on-tertiary transition hover:bg-tertiary-container focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tertiary/40 focus-visible:ring-offset-2";
 
 const secondaryButtonClasses =
-  "rounded-lg border border-outline-variant text-body-lg font-medium text-on-surface-variant transition hover:bg-surface-container focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2";
+  "rounded-lg border border-outline-variant text-body-lg font-medium text-on-surface-variant transition hover:bg-surface-container focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tertiary/40 focus-visible:ring-offset-2";
 
 interface FieldProps extends InputHTMLAttributes<HTMLInputElement> {
   id: string;
@@ -158,8 +158,8 @@ function StepTracker({ step }: { step: Step }) {
               <span
                 className={clsx(
                   "flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-label-md font-medium",
-                  isCurrent && "bg-primary text-on-primary",
-                  isComplete && "bg-primary-fixed text-on-primary-fixed-variant",
+                  isCurrent && "bg-tertiary text-on-tertiary",
+                  isComplete && "bg-tertiary-container text-on-tertiary-container",
                   !isCurrent && !isComplete && "bg-surface-container text-on-surface-variant"
                 )}
                 aria-hidden
@@ -230,24 +230,24 @@ export default function OpretKontoPage() {
 
   return (
     <div className="bg-background lg:grid lg:min-h-[calc(100vh-4rem)] lg:grid-cols-[420px_1fr]">
-      <aside className="bg-primary px-container-padding py-section-gap text-on-primary lg:flex lg:flex-col lg:justify-center lg:px-12 lg:py-20">
-        <p className="text-headline-lg-mobile lg:text-headline-lg">
+      <aside className="bg-tertiary px-container-padding py-section-gap text-on-tertiary lg:flex lg:flex-col lg:justify-center lg:px-12 lg:py-20">
+        <p className="font-serif text-headline-lg-mobile lg:text-headline-lg">
           Det system, et rigtigt tømrerfirma bruger hver dag.
         </p>
-        <p className="mt-4 text-body-lg text-on-primary/85">
+        <p className="mt-4 text-body-lg text-on-tertiary/85">
           Ugeplan, timeregistrering, kvalitetssikring og materialer i ét system.
         </p>
 
         <ul className="mt-10 hidden flex-col gap-3 lg:flex">
           {capabilities.map((item) => (
-            <li key={item} className="flex items-start gap-3 text-body-md text-on-primary/90">
-              <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-on-primary/50" aria-hidden />
+            <li key={item} className="flex items-start gap-3 text-body-md text-on-tertiary/90">
+              <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-on-tertiary/50" aria-hidden />
               {item}
             </li>
           ))}
         </ul>
 
-        <p className="mt-10 border-t border-on-primary/20 pt-6 text-label-md text-on-primary/70 lg:mt-12">
+        <p className="mt-10 border-t border-on-tertiary/20 pt-6 text-label-md text-on-tertiary/70 lg:mt-12">
           Ingen binding. Intet kreditkort krævet for at komme i gang.
         </p>
       </aside>
@@ -262,7 +262,7 @@ export default function OpretKontoPage() {
 
           {step === "company" && (
             <form onSubmit={handleCompanySubmit} noValidate className="animate-nh-rise">
-              <h1 ref={headingRef} tabIndex={-1} className="text-headline-md text-on-background focus:outline-none">
+              <h1 ref={headingRef} tabIndex={-1} className="font-serif text-headline-md text-on-background focus:outline-none">
                 Virksomhed
               </h1>
               <p className="mt-2 text-body-md text-on-surface-variant">
@@ -333,7 +333,7 @@ export default function OpretKontoPage() {
 
           {step === "owner" && (
             <form onSubmit={handleOwnerSubmit} noValidate className="animate-nh-rise">
-              <h1 ref={headingRef} tabIndex={-1} className="text-headline-md text-on-background focus:outline-none">
+              <h1 ref={headingRef} tabIndex={-1} className="font-serif text-headline-md text-on-background focus:outline-none">
                 Din konto
               </h1>
               <p className="mt-2 text-body-md text-on-surface-variant">Du bliver ejer af kontoen for {companyName}.</p>
@@ -388,7 +388,7 @@ export default function OpretKontoPage() {
               <label className="mt-6 flex items-start gap-3 text-body-md text-on-surface-variant">
                 <input
                   type="checkbox"
-                  className="mt-0.5 h-4 w-4 shrink-0 rounded border-outline-variant text-primary focus:outline-none focus:ring-2 focus:ring-primary/30"
+                  className="mt-0.5 h-4 w-4 shrink-0 rounded border-outline-variant text-tertiary focus:outline-none focus:ring-2 focus:ring-tertiary/30"
                   checked={owner.acceptedTerms}
                   onChange={(event) => updateOwner("acceptedTerms", event.target.checked)}
                 />
@@ -414,12 +414,12 @@ export default function OpretKontoPage() {
           {step === "success" && (
             <div className="animate-nh-rise">
               <div
-                className="mb-6 flex h-12 w-12 items-center justify-center rounded-full bg-primary-fixed text-title-lg font-medium text-on-primary-fixed-variant"
+                className="mb-6 flex h-12 w-12 items-center justify-center rounded-full bg-tertiary-container text-title-lg font-medium text-on-tertiary-container"
                 aria-hidden
               >
                 ✓
               </div>
-              <h1 ref={headingRef} tabIndex={-1} className="text-headline-md text-on-background focus:outline-none">
+              <h1 ref={headingRef} tabIndex={-1} className="font-serif text-headline-md text-on-background focus:outline-none">
                 Tak!
               </h1>
               <p className="mt-3 text-body-lg text-on-surface-variant">
