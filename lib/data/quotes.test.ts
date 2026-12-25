@@ -5,8 +5,15 @@
 // @vitest-environment node
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { eq, inArray } from "drizzle-orm";
-import { createTestUser, deleteTestUser, createTestCustomer, deleteTestCustomer } from "@/db/test-helpers";
-import { quotes, quoteLineItems, organizations, customers, customerCommunications } from "@/db/schema";
+import {
+  createTestUser,
+  deleteTestUser,
+  createTestCustomer,
+  deleteTestCustomer,
+  deleteAllAssignmentsForProject,
+  deleteTestProject,
+} from "@/db/test-helpers";
+import { quotes, quoteLineItems, organizations, customers, customerCommunications, projects } from "@/db/schema";
 import { db } from "@/db";
 import {
   createQuote,
@@ -17,6 +24,9 @@ import {
   listQuoteVersions,
   duplicateQuote,
   sendQuote,
+  getQuoteByToken,
+  acceptQuoteByToken,
+  rejectQuoteByToken,
   QUOTE_FOLLOW_UP_DELAY_DAYS,
 } from "./quotes";
 import { createCustomerAddress } from "./customers";
@@ -26,12 +36,26 @@ const cleanupQuotes: number[] = [];
 const cleanupCustomers: number[] = [];
 const cleanupUsers: number[] = [];
 const cleanupOrgs: number[] = [];
+// Projects created via acceptQuoteByToken (which calls createProject) -
+// cleaned up after cleanupQuotes below (a quote's own projectId references
+// the project, so the quote row must go first) and before cleanupCustomers
+// (a project references customerId/customerAddressId).
+const cleanupProjects: number[] = [];
 
 afterEach(async () => {
   for (const ids of [cleanupQuotes.splice(0)]) {
     if (ids.length === 0) continue;
     await db.delete(quoteLineItems).where(inArray(quoteLineItems.quoteId, ids));
     await db.delete(quotes).where(inArray(quotes.id, ids));
+  }
+  for (const id of cleanupProjects.splice(0)) {
+    // createProject auto-assigns every active carpenter in the organization
+    // to the new project (lib/data/projects.ts) - clear those rows first,
+    // same convention lib/data/extra-work.test.ts and
+    // lib/data/cross-tenant-isolation.test.ts already use for projects
+    // created the same way.
+    await deleteAllAssignmentsForProject(id);
+    await deleteTestProject(id);
   }
   const customerIds = cleanupCustomers.splice(0);
   // customer_communications has no cleanup in deleteTestCustomer (same gap
@@ -48,6 +72,52 @@ afterEach(async () => {
 
   vi.doUnmock("@/lib/email");
 });
+
+/**
+ * Sets a quote straight to "sent" with a known accessToken, bypassing
+ * sendQuote/email entirely - the getQuoteByToken/acceptQuoteByToken/
+ * rejectQuoteByToken tests below only need a sent quote with a specific
+ * token to exist, not to exercise the send flow itself (sendQuote's own
+ * describe block below already covers that, including that accessToken
+ * really is the value a real send produces). Same direct-db.update
+ * convention this file's other describe block already uses for status
+ * transitions it isn't itself testing (e.g. "creates a second version of a
+ * sent quote").
+ */
+async function markQuoteSent(quoteId: number, token: string) {
+  const [row] = await db
+    .update(quotes)
+    .set({ status: "sent", accessToken: token, sentAt: new Date() })
+    .where(eq(quotes.id, quoteId))
+    .returning();
+  return row;
+}
+
+/**
+ * Shared by describe("sendQuote") and describe("public token-based
+ * access") below - both need the real sendQuote with email mocked out,
+ * the latter specifically for Review Focus item 1 (supersession is only
+ * genuinely exercised by calling the real production sendQuote twice, not
+ * by simulating its effect with a raw db.update).
+ */
+async function importMockedSendQuote(result: { ok: true; providerMessageId: string } | { ok: false; error: string }) {
+  vi.resetModules();
+  // A distinct providerMessageId per call, not the fixed one passed in -
+  // customer_communications.providerMessageId is unique, and a resend
+  // test calls sendQuote (so sendEmail) twice for the same customer.
+  let callCount = 0;
+  const sendEmailMock = vi.fn().mockImplementation(async () =>
+    result.ok ? { ...result, providerMessageId: `${result.providerMessageId}-${++callCount}` } : result
+  );
+  vi.doMock("@/lib/email", () => ({ sendEmail: sendEmailMock }));
+  const mod = await import("./quotes");
+  return {
+    sendEmailMock,
+    sendQuote: mod.sendQuote,
+    createQuote: mod.createQuote,
+    getQuoteByToken: mod.getQuoteByToken,
+  };
+}
 
 function ownerSession(user: { id: number; organizationId: number }): AppSession {
   return { user: { id: user.id, role: "owner", organizationId: user.organizationId } };
@@ -397,20 +467,6 @@ describe("quotes data layer", () => {
   });
 
   describe("sendQuote", () => {
-    async function importMockedSendQuote(result: { ok: true; providerMessageId: string } | { ok: false; error: string }) {
-      vi.resetModules();
-      // A distinct providerMessageId per call, not the fixed one passed in -
-      // customer_communications.providerMessageId is unique, and a resend
-      // test calls sendQuote (so sendEmail) twice for the same customer.
-      let callCount = 0;
-      const sendEmailMock = vi.fn().mockImplementation(async () =>
-        result.ok ? { ...result, providerMessageId: `${result.providerMessageId}-${++callCount}` } : result
-      );
-      vi.doMock("@/lib/email", () => ({ sendEmail: sendEmailMock }));
-      const mod = await import("./quotes");
-      return { sendEmailMock, sendQuote: mod.sendQuote, createQuote: mod.createQuote };
-    }
-
     it("sends a quote: emails the PDF with a link, advances status/token/dates, and logs a communication", async () => {
       const { sendEmailMock, sendQuote: sendQuoteMocked, createQuote: createQuoteMocked } = await importMockedSendQuote({
         ok: true,
@@ -457,7 +513,11 @@ describe("quotes data layer", () => {
     });
 
     it("re-sending an already-sent quote regenerates the access token and invalidates the old one", async () => {
-      const { sendQuote: sendQuoteMocked, createQuote: createQuoteMocked } = await importMockedSendQuote({
+      const {
+        sendQuote: sendQuoteMocked,
+        createQuote: createQuoteMocked,
+        getQuoteByToken: getQuoteByTokenMocked,
+      } = await importMockedSendQuote({
         ok: true,
         providerMessageId: "msg-1",
       });
@@ -484,13 +544,17 @@ describe("quotes data layer", () => {
       expect(second.status).toBe("sent");
       expect(second.id).toBe(first.id);
 
-      // getQuoteByToken doesn't exist yet - that's Task 7's job. Checked
-      // directly against the row instead: the old token no longer matches
-      // any quote, since accessToken is unique and this second send
-      // overwrote it. Task 7 should add the equivalent assertion against
-      // getQuoteByToken once it exists, per the Task 6 brief's own note.
+      // Checked directly against the row too: the old token no longer
+      // matches any quote, since accessToken is unique and this second
+      // send overwrote it.
       const oldTokenRows = await db.select().from(quotes).where(eq(quotes.accessToken, firstToken));
       expect(oldTokenRows).toHaveLength(0);
+
+      // Review Focus item 1 (Task 7 brief): the superseded original token
+      // resolves to nothing at all, while the fresh one resolves correctly.
+      expect(await getQuoteByTokenMocked(firstToken)).toBeNull();
+      const viaSecondToken = await getQuoteByTokenMocked(secondToken);
+      expect(viaSecondToken?.id).toBe(quote.id);
     });
 
     it("refuses to send a quote with no line items, and sends no email", async () => {
@@ -597,6 +661,242 @@ describe("quotes data layer", () => {
 
       await expect(sendQuoteMocked(ownerSession(ownerA), quoteB.id)).rejects.toThrow("Quote not found");
       expect(sendEmailMock).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("public token-based access (getQuoteByToken / acceptQuoteByToken / rejectQuoteByToken)", () => {
+    it("getQuoteByToken resolves a sent quote's line items and customer name/address, and returns null for an unknown token", async () => {
+      const owner = await createTestUser({ role: "owner" });
+      cleanupUsers.push(owner.id);
+      const customer = await createTestCustomer({ organizationId: owner.organizationId });
+      cleanupCustomers.push(customer.id);
+      const session = ownerSession(owner);
+      const address = await createCustomerAddress(session, customer.id, { address: "Testvej 1" });
+
+      const quote = await createQuote(session, {
+        customerId: customer.id,
+        customerAddressId: address.id,
+        title: "Tilbud på carport",
+        lineItems: [
+          { description: "Træ", quantity: 10, costPricePerUnit: 50, sellPricePerUnit: 80 },
+          { description: "Arbejdsløn", quantity: 4, unit: "timer", costPricePerUnit: 300, sellPricePerUnit: 450 },
+        ],
+      });
+      cleanupQuotes.push(quote.id);
+      await markQuoteSent(quote.id, "tok-happy-path");
+
+      const resolved = await getQuoteByToken("tok-happy-path");
+      expect(resolved?.id).toBe(quote.id);
+      expect(resolved?.lineItems).toHaveLength(2);
+      expect(resolved?.customerName).toBe(customer.name);
+      expect(resolved?.customerAddress).toBe("Testvej 1");
+
+      expect(await getQuoteByToken("does-not-exist")).toBeNull();
+    });
+
+    it("Review Focus 2: is scoped strictly to the exact accessToken row, even when two organizations' quotes share a quoteNumber", async () => {
+      const year = new Date().getFullYear();
+      const ownerA = await createOwnerInNewOrg(cleanupOrgs, cleanupUsers, "Org A (quotes.test getQuoteByToken collision)");
+      const customerA = await createTestCustomer({ organizationId: ownerA.organizationId });
+      cleanupCustomers.push(customerA.id);
+      const [quoteA] = await db
+        .insert(quotes)
+        .values({
+          organizationId: ownerA.organizationId,
+          customerId: customerA.id,
+          quoteNumber: `${year}-0001`,
+          title: "Org A tilbud",
+          status: "sent",
+          accessToken: "tok-org-a",
+        })
+        .returning();
+      cleanupQuotes.push(quoteA.id);
+
+      const ownerB = await createOwnerInNewOrg(cleanupOrgs, cleanupUsers, "Org B (quotes.test getQuoteByToken collision)");
+      const customerB = await createTestCustomer({ organizationId: ownerB.organizationId });
+      cleanupCustomers.push(customerB.id);
+      const [quoteB] = await db
+        .insert(quotes)
+        .values({
+          organizationId: ownerB.organizationId,
+          customerId: customerB.id,
+          quoteNumber: `${year}-0001`,
+          title: "Org B tilbud",
+          status: "sent",
+          accessToken: "tok-org-b",
+        })
+        .returning();
+      cleanupQuotes.push(quoteB.id);
+
+      const resolvedA = await getQuoteByToken("tok-org-a");
+      expect(resolvedA?.id).toBe(quoteA.id);
+      expect(resolvedA?.customerName).toBe(customerA.name);
+
+      const resolvedB = await getQuoteByToken("tok-org-b");
+      expect(resolvedB?.id).toBe(quoteB.id);
+      expect(resolvedB?.customerName).toBe(customerB.name);
+    });
+
+    it("acceptQuoteByToken creates a project from a sent quote's title/address/customer and marks the quote accepted", async () => {
+      const owner = await createTestUser({ role: "owner" });
+      cleanupUsers.push(owner.id);
+      const customer = await createTestCustomer({ organizationId: owner.organizationId });
+      cleanupCustomers.push(customer.id);
+      const session = ownerSession(owner);
+      const address = await createCustomerAddress(session, customer.id, { address: "Accepttestvej 7" });
+
+      const quote = await createQuote(session, {
+        customerId: customer.id,
+        customerAddressId: address.id,
+        title: "Tilbud på tilbygning",
+        lineItems: [{ description: "Træ", quantity: 1, costPricePerUnit: 100, sellPricePerUnit: 150 }],
+      });
+      cleanupQuotes.push(quote.id);
+      await markQuoteSent(quote.id, "tok-accept-happy");
+
+      const { quote: acceptedQuote, project } = await acceptQuoteByToken("tok-accept-happy", "Hans Hansen", "10.0.0.1");
+      cleanupProjects.push(project.id);
+
+      expect(acceptedQuote.status).toBe("accepted");
+      expect(acceptedQuote.respondedAt).not.toBeNull();
+      expect(acceptedQuote.respondedByName).toBe("Hans Hansen");
+      expect(acceptedQuote.respondedByIp).toBe("10.0.0.1");
+      expect(acceptedQuote.projectId).toBe(project.id);
+
+      const [createdProject] = await db.select().from(projects).where(eq(projects.id, project.id));
+      expect(createdProject.name).toBe("Tilbud på tilbygning");
+      expect(createdProject.address).toBe("Accepttestvej 7");
+      expect(createdProject.customerId).toBe(customer.id);
+      expect(createdProject.customerAddressId).toBe(address.id);
+    });
+
+    it("acceptQuoteByToken falls back to a placeholder address when the quote has no customerAddressId", async () => {
+      const owner = await createTestUser({ role: "owner" });
+      cleanupUsers.push(owner.id);
+      const customer = await createTestCustomer({ organizationId: owner.organizationId });
+      cleanupCustomers.push(customer.id);
+      const session = ownerSession(owner);
+
+      const quote = await createQuote(session, {
+        customerId: customer.id,
+        title: "Tilbud uden adresse",
+        lineItems: [{ description: "Træ", quantity: 1, costPricePerUnit: 100, sellPricePerUnit: 150 }],
+      });
+      cleanupQuotes.push(quote.id);
+      await markQuoteSent(quote.id, "tok-accept-no-address");
+
+      const { project } = await acceptQuoteByToken("tok-accept-no-address", "Ukendt Kunde", "10.0.0.2");
+      cleanupProjects.push(project.id);
+
+      const [createdProject] = await db.select().from(projects).where(eq(projects.id, project.id));
+      expect(createdProject.address).toBeTruthy();
+      expect(createdProject.customerId).toBe(customer.id);
+    });
+
+    it("Review Focus 3: a second acceptQuoteByToken call on an already-accepted quote throws and creates no second project", async () => {
+      const owner = await createTestUser({ role: "owner" });
+      cleanupUsers.push(owner.id);
+      const customer = await createTestCustomer({ organizationId: owner.organizationId });
+      cleanupCustomers.push(customer.id);
+      const session = ownerSession(owner);
+
+      const quote = await createQuote(session, {
+        customerId: customer.id,
+        title: "Tilbud til dobbelt-accept-tjek",
+        lineItems: [{ description: "Træ", quantity: 1, costPricePerUnit: 100, sellPricePerUnit: 150 }],
+      });
+      cleanupQuotes.push(quote.id);
+      await markQuoteSent(quote.id, "tok-double-accept");
+
+      const { project } = await acceptQuoteByToken("tok-double-accept", "Første", "10.0.0.3");
+      cleanupProjects.push(project.id);
+
+      await expect(acceptQuoteByToken("tok-double-accept", "Anden", "10.0.0.4")).rejects.toThrow();
+
+      const projectRows = await db.select().from(projects).where(eq(projects.customerId, customer.id));
+      expect(projectRows).toHaveLength(1);
+      expect(projectRows[0].id).toBe(project.id);
+    });
+
+    it("rejectQuoteByToken sets status rejected with the given reason, and a second response (accept or reject) throws", async () => {
+      const owner = await createTestUser({ role: "owner" });
+      cleanupUsers.push(owner.id);
+      const customer = await createTestCustomer({ organizationId: owner.organizationId });
+      cleanupCustomers.push(customer.id);
+      const session = ownerSession(owner);
+
+      const quote = await createQuote(session, {
+        customerId: customer.id,
+        title: "Tilbud til afvisning",
+        lineItems: [{ description: "Træ", quantity: 1, costPricePerUnit: 100, sellPricePerUnit: 150 }],
+      });
+      cleanupQuotes.push(quote.id);
+      await markQuoteSent(quote.id, "tok-reject");
+
+      const rejected = await rejectQuoteByToken("tok-reject", "Kirsten Kirstensen", "10.0.0.5", "For dyrt");
+
+      expect(rejected.status).toBe("rejected");
+      expect(rejected.rejectionReason).toBe("For dyrt");
+      expect(rejected.respondedByName).toBe("Kirsten Kirstensen");
+      expect(rejected.respondedByIp).toBe("10.0.0.5");
+      expect(rejected.respondedAt).not.toBeNull();
+
+      await expect(acceptQuoteByToken("tok-reject", "Nogen", "10.0.0.6")).rejects.toThrow();
+      await expect(rejectQuoteByToken("tok-reject", "Nogen", "10.0.0.6")).rejects.toThrow();
+
+      const projectRows = await db.select().from(projects).where(eq(projects.customerId, customer.id));
+      expect(projectRows).toHaveLength(0);
+    });
+
+    it("design decision: getQuoteByToken still resolves a token after the quote has been accepted, read-only", async () => {
+      const owner = await createTestUser({ role: "owner" });
+      cleanupUsers.push(owner.id);
+      const customer = await createTestCustomer({ organizationId: owner.organizationId });
+      cleanupCustomers.push(customer.id);
+      const session = ownerSession(owner);
+
+      const quote = await createQuote(session, {
+        customerId: customer.id,
+        title: "Tilbud til allerede-besvaret-tjek",
+        lineItems: [{ description: "Træ", quantity: 1, costPricePerUnit: 100, sellPricePerUnit: 150 }],
+      });
+      cleanupQuotes.push(quote.id);
+      await markQuoteSent(quote.id, "tok-already-accepted");
+
+      const { project } = await acceptQuoteByToken("tok-already-accepted", "Peter", "10.0.0.7");
+      cleanupProjects.push(project.id);
+
+      const resolved = await getQuoteByToken("tok-already-accepted");
+      expect(resolved).not.toBeNull();
+      expect(resolved?.status).toBe("accepted");
+    });
+
+    it("Review Focus 1 (public access variant): after sendQuote re-sends, the original token's getQuoteByToken returns null while the new token resolves", async () => {
+      const {
+        sendQuote: sendQuoteMocked,
+        createQuote: createQuoteMocked,
+        getQuoteByToken: getQuoteByTokenMocked,
+      } = await importMockedSendQuote({ ok: true, providerMessageId: "msg-supersede" });
+
+      const owner = await createTestUser({ role: "owner" });
+      cleanupUsers.push(owner.id);
+      const customer = await createTestCustomer({ organizationId: owner.organizationId });
+      cleanupCustomers.push(customer.id);
+      await db.update(customers).set({ email: "kunde-supersede@example.com" }).where(eq(customers.id, customer.id));
+      const session = ownerSession(owner);
+      const quote = await createQuoteMocked(session, {
+        customerId: customer.id,
+        title: "Tilbud til gensendings-token-tjek",
+        lineItems: [{ description: "Træ", quantity: 1, costPricePerUnit: 100, sellPricePerUnit: 150 }],
+      });
+      cleanupQuotes.push(quote.id);
+
+      const first = await sendQuoteMocked(session, quote.id);
+      const second = await sendQuoteMocked(session, quote.id);
+
+      expect(await getQuoteByTokenMocked(first.accessToken as string)).toBeNull();
+      const viaNewToken = await getQuoteByTokenMocked(second.accessToken as string);
+      expect(viaNewToken?.id).toBe(quote.id);
     });
   });
 });

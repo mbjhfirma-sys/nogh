@@ -4,6 +4,7 @@ import { db } from "@/db";
 import { quotes, quoteLineItems, customers, customerAddresses, customerContacts, customerCommunications } from "@/db/schema";
 import { sendEmail } from "@/lib/email";
 import { renderQuotePdf } from "@/lib/quote-pdf";
+import { createProject } from "./projects";
 import type { AppSession } from "./session";
 
 function requireOwner(session: AppSession) {
@@ -409,6 +410,22 @@ async function resolveQuoteRecipientEmail(
 }
 
 /**
+ * The address text for a quote's linked customerAddressId, or null if the
+ * quote has none - shared by sendQuote (for the PDF/email), getQuoteByToken
+ * (for the public view) and acceptQuoteByToken (to name the new project's
+ * own address).
+ */
+async function resolveCustomerAddressText(customerAddressId: number | null, organizationId: number): Promise<string | null> {
+  if (customerAddressId == null) return null;
+  const [address] = await db
+    .select({ address: customerAddresses.address })
+    .from(customerAddresses)
+    .where(and(eq(customerAddresses.id, customerAddressId), eq(customerAddresses.organizationId, organizationId)))
+    .limit(1);
+  return address?.address ?? null;
+}
+
+/**
  * Generates a fresh accessToken and sends the quote's PDF to the customer -
  * callable again on an already-"sent" quote (a re-send), which regenerates
  * the token and overwrites the old one (accessToken is unique, so the old
@@ -453,15 +470,7 @@ export async function sendQuote(session: AppSession, quoteId: number): Promise<Q
   const to = await resolveQuoteRecipientEmail(quote.customerId, customer.email, organizationId);
   if (!to) throw new Error(QUOTE_CUSTOMER_NO_EMAIL);
 
-  let customerAddress: string | null = null;
-  if (quote.customerAddressId != null) {
-    const [address] = await db
-      .select({ address: customerAddresses.address })
-      .from(customerAddresses)
-      .where(and(eq(customerAddresses.id, quote.customerAddressId), eq(customerAddresses.organizationId, organizationId)))
-      .limit(1);
-    customerAddress = address?.address ?? null;
-  }
+  const customerAddress = await resolveCustomerAddressText(quote.customerAddressId, organizationId);
 
   const pdf = await renderQuotePdf({
     quote,
@@ -506,4 +515,135 @@ export async function sendQuote(session: AppSession, quoteId: number): Promise<Q
   ]);
 
   return updatedRows[0];
+}
+
+const QUOTE_RESPONSE_INVALID = "Tilbuddet kan ikke findes, eller er allerede besvaret";
+
+/**
+ * Public, token-only lookup for the customer-facing accept/reject page
+ * (Task 13) - deliberately takes no AppSession at all, since there is no
+ * session on this path; the opaque accessToken is the sole authorization
+ * boundary. Returns null for an unknown token, and - because sendQuote
+ * overwrites accessToken on every re-send (see its own doc comment above) -
+ * also for a token a later re-send has superseded, since that old value no
+ * longer matches any row at all.
+ *
+ * Deliberately resolves (read-only) for a token whose quote has already
+ * been accepted or rejected, rather than returning null for that case:
+ * a customer who re-clicks an old email link should see "you already
+ * accepted/rejected this on [date]", not a dead link indistinguishable
+ * from a typo'd or never-sent one. Task 13's public page must branch on
+ * the returned `status` to show that confirmation state instead of the
+ * accept/reject form.
+ */
+export async function getQuoteByToken(
+  token: string
+): Promise<(Quote & { lineItems: QuoteLineItem[]; customerName: string; customerAddress: string | null }) | null> {
+  const [quote] = await db.select().from(quotes).where(eq(quotes.accessToken, token)).limit(1);
+  if (!quote) return null;
+
+  const lineItems = await db
+    .select()
+    .from(quoteLineItems)
+    .where(and(eq(quoteLineItems.quoteId, quote.id), eq(quoteLineItems.organizationId, quote.organizationId)))
+    .orderBy(quoteLineItems.position);
+
+  const [customer] = await db
+    .select({ name: customers.name })
+    .from(customers)
+    .where(and(eq(customers.id, quote.customerId), eq(customers.organizationId, quote.organizationId)))
+    .limit(1);
+
+  const customerAddress = await resolveCustomerAddressText(quote.customerAddressId, quote.organizationId);
+
+  return { ...quote, lineItems, customerName: customer.name, customerAddress };
+}
+
+/**
+ * Exactly-once acceptance, enforced at the SQL level rather than inside an
+ * application-level transaction: this driver's neon-http db has no
+ * db.transaction, and db.batch can't mix a plain update with a call into
+ * another lib/data function (createProject), so the two can't be sent as
+ * one atomic db.batch either. The guarded UPDATE below
+ * (`WHERE accessToken = ? AND status = 'sent'`) is itself the atomicity
+ * guarantee instead: Postgres re-checks that WHERE clause under the row
+ * lock it takes for the UPDATE, so of any number of calls for the same
+ * token - truly concurrent, or just a later retry - at most one can ever
+ * see a row come back. Every other one finds the row's status has already
+ * moved on, gets nothing back, and throws immediately without ever calling
+ * createProject.
+ *
+ * If createProject, or the final write of the new project's id back onto
+ * the quote, fails after this guarded update already committed, the quote
+ * is left "accepted" with no project linked. That is an accepted gap, not
+ * something this function tries to roll back: the worst case is an owner
+ * noticing an accepted quote with no project and having to investigate by
+ * hand, not a double-charge or lost acceptance, and an ad-hoc compensating
+ * update here would need its own race-safety analysis to avoid undoing a
+ * *different* concurrent caller's legitimate acceptance.
+ */
+export async function acceptQuoteByToken(
+  token: string,
+  respondedByName: string,
+  respondedByIp: string
+): Promise<{ quote: Quote; project: { id: number } }> {
+  const now = new Date();
+  const [accepted] = await db
+    .update(quotes)
+    .set({ status: "accepted", respondedAt: now, respondedByName, respondedByIp, updatedAt: now })
+    .where(and(eq(quotes.accessToken, token), eq(quotes.status, "sent")))
+    .returning();
+  if (!accepted) throw new Error(QUOTE_RESPONSE_INVALID);
+
+  const customerAddress = await resolveCustomerAddressText(accepted.customerAddressId, accepted.organizationId);
+
+  // createProject (lib/data/projects.ts) only ever reads session.user.role
+  // and session.user.organizationId - confirmed by reading the function in
+  // full - never session.user.id. This synthetic session exists purely to
+  // satisfy AppSession's shape on a path that has no real session to pass;
+  // the placeholder id is never used by anything createProject calls.
+  const systemSession: AppSession = { user: { id: 0, role: "owner", organizationId: accepted.organizationId } };
+  const project = await createProject(systemSession, {
+    name: accepted.title,
+    address: customerAddress ?? "Adresse ikke oplyst",
+    customerId: accepted.customerId,
+    customerAddressId: accepted.customerAddressId ?? undefined,
+  });
+
+  const [withProject] = await db
+    .update(quotes)
+    .set({ projectId: project.id, updatedAt: new Date() })
+    .where(eq(quotes.id, accepted.id))
+    .returning();
+
+  return { quote: withProject, project: { id: project.id } };
+}
+
+/**
+ * Same guarded-update, exactly-once pattern as acceptQuoteByToken, minus
+ * the createProject step - a rejection never creates anything, so there is
+ * no equivalent "committed with a missing follow-up write" gap to document
+ * here.
+ */
+export async function rejectQuoteByToken(
+  token: string,
+  respondedByName: string,
+  respondedByIp: string,
+  rejectionReason?: string | null
+): Promise<Quote> {
+  const now = new Date();
+  const [rejected] = await db
+    .update(quotes)
+    .set({
+      status: "rejected",
+      respondedAt: now,
+      respondedByName,
+      respondedByIp,
+      rejectionReason: rejectionReason ?? null,
+      updatedAt: now,
+    })
+    .where(and(eq(quotes.accessToken, token), eq(quotes.status, "sent")))
+    .returning();
+  if (!rejected) throw new Error(QUOTE_RESPONSE_INVALID);
+  return rejected;
 }
