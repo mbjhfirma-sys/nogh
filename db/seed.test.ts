@@ -1,6 +1,10 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { describe, it, expect } from "vitest";
-import { eq, inArray } from "drizzle-orm";
+import { eq, getTableName, inArray } from "drizzle-orm";
+import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import { db } from "./index";
+import * as schema from "./schema";
 import { organizations, users, projects } from "./schema";
 
 // This file's own queries are deliberately unscoped by organizationId - that
@@ -32,5 +36,37 @@ describe("seed", () => {
 
     const seededProjects = await db.select().from(projects).where(eq(projects.organizationId, org.id));
     expect(seededProjects.length).toBeGreaterThan(0);
+  });
+
+  // Read from the source rather than by running it: main() wipes the shared dev
+  // database that every other test file is using at the same time.
+  it("wipes the customer tables in an order their foreign keys allow", () => {
+    const source = readFileSync(path.resolve(__dirname, "seed.ts"), "utf8");
+    const deletedTables = [...source.matchAll(/await db\.delete\((\w+)\)/g)].map(
+      ([, name]) => (schema as unknown as Record<string, PgTable>)[name]
+    );
+    const position = (table: PgTable) => deletedTables.findIndex((t) => getTableName(t) === getTableName(table));
+
+    const customerTables = [
+      schema.customers,
+      schema.customerContacts,
+      schema.customerAddresses,
+      schema.customerNotes,
+      schema.customerInquiries,
+      schema.customerCommunications,
+    ];
+    for (const table of customerTables) {
+      expect(position(table), `${getTableName(table)} is never deleted`).toBeGreaterThanOrEqual(0);
+    }
+    for (const table of [...customerTables, projects]) {
+      for (const foreignKey of getTableConfig(table).foreignKeys) {
+        const referenced = foreignKey.reference().foreignTable;
+        if (getTableName(referenced) === getTableName(table)) continue;
+        expect(
+          position(table),
+          `${getTableName(table)} must be deleted before ${getTableName(referenced)}`
+        ).toBeLessThan(position(referenced));
+      }
+    }
   });
 });
