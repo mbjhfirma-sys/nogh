@@ -133,6 +133,7 @@ export async function updateSupplierInvoiceFields(
     if (data.lineItems.length > 0) {
       await db.insert(supplierInvoiceLineItems).values(
         data.lineItems.map((item) => ({
+          organizationId: session.user.organizationId,
           supplierInvoiceId: id,
           description: item.description,
           quantity: item.quantity,
@@ -312,6 +313,7 @@ export async function processUploadedInvoice(
   if (extraction.lineItems.length > 0) {
     await db.insert(supplierInvoiceLineItems).values(
       extraction.lineItems.map((item) => ({
+        organizationId: session.user.organizationId,
         supplierInvoiceId: invoice.id,
         description: item.description,
         quantity: item.quantity,

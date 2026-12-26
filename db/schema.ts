@@ -777,6 +777,7 @@ export const supplierInvoices = pgTable("supplier_invoices", {
 // link at all, unlike purchaseOrderLineItems.
 export const supplierInvoiceLineItems = pgTable("supplier_invoice_line_items", {
   id: serial("id").primaryKey(),
+  organizationId: integer("organization_id").notNull().references(() => organizations.id),
   supplierInvoiceId: integer("supplier_invoice_id").notNull().references(() => supplierInvoices.id, { onDelete: "cascade" }),
   description: text("description").notNull(),
   quantity: real("quantity").notNull(),
