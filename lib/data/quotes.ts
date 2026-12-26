@@ -84,6 +84,7 @@ export type CreateQuoteInput = {
     sellPricePerUnit: number;
     sectionName?: string | null;
     needsPricing?: boolean;
+    catalogItemId?: number | null;
   }[];
 };
 
@@ -106,6 +107,7 @@ function lineItemValues(organizationId: number, quoteId: number, lineItems: Crea
     sellPricePerUnit: item.sellPricePerUnit,
     sectionName: item.sectionName ?? undefined,
     needsPricing: item.needsPricing ?? false,
+    catalogItemId: item.catalogItemId ?? null,
   }));
 }
 
@@ -195,6 +197,7 @@ function copyLineItemValues(organizationId: number, newQuoteId: number, sourceIt
       sellPricePerUnit: item.sellPricePerUnit,
       sectionName: item.sectionName,
       needsPricing: item.needsPricing,
+      catalogItemId: item.catalogItemId,
     }))
   );
 }

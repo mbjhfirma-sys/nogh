@@ -8,6 +8,7 @@ import { useToast } from "@/components/ui/toast";
 import { listCustomerAddressesAction } from "@/app/(owner)/projekter/actions";
 import { createQuoteAction, updateQuoteDraftAction } from "@/app/(owner)/tilbud/actions";
 import { draftQuoteLineItemsAction } from "@/app/(owner)/tilbud/ai-draft-actions";
+import { searchCatalogAction } from "@/app/(owner)/tilbud/catalog-search-actions";
 import { computeQuoteTotals, groupLineItemsBySection, type QuoteLineItemInput } from "@/lib/quote-calculations";
 import { QuoteTotalsCard } from "./quote-totals-card";
 import { useReportUnsavedQuoteChanges } from "./quote-unsaved-changes";
@@ -27,6 +28,11 @@ type LineItemRow = {
   // Set only when this row came from an AI draft with no grounded price
   // (lib/ai/quote-draft.ts) - never set by any manual edit.
   needsPricing: boolean;
+  // Set when a catalog search result was picked for this row (or the row
+  // came from a stored quote line item already linked to one) - cleared by
+  // any manual edit to description/costPricePerUnit, since those edits
+  // would otherwise silently drift from what the link implies.
+  catalogItemId: number | null;
 };
 
 function toNumber(value: string): number {
@@ -45,6 +51,7 @@ function emptyRow(key: string): LineItemRow {
     sellPricePerUnit: "0",
     sectionName: "",
     needsPricing: false,
+    catalogItemId: null,
   };
 }
 
@@ -60,6 +67,7 @@ function rowsFromQuote(quoteLineItems: QuoteLineItem[], makeKey: () => string): 
     sellPricePerUnit: String(item.sellPricePerUnit),
     sectionName: item.sectionName ?? "",
     needsPricing: item.needsPricing ?? false,
+    catalogItemId: item.catalogItemId ?? null,
   }));
 }
 
@@ -74,6 +82,7 @@ function rowFromDraftedLineItem(line: DraftedLineItem, key: string): LineItemRow
     sellPricePerUnit: String(line.sellPricePerUnit),
     sectionName: line.sectionName ?? "",
     needsPricing: line.needsPricing,
+    catalogItemId: null,
   };
 }
 
@@ -121,6 +130,14 @@ export function QuoteEditor({
   const [aiJobDescription, setAiJobDescription] = useState("");
   const [aiPending, setAiPending] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
+
+  const [catalogSearchRowKey, setCatalogSearchRowKey] = useState<string | null>(null);
+  const [catalogSearchQuery, setCatalogSearchQuery] = useState("");
+  const [catalogSearchPending, setCatalogSearchPending] = useState(false);
+  const [catalogSearchError, setCatalogSearchError] = useState<string | null>(null);
+  const [catalogSearchResults, setCatalogSearchResults] = useState<
+    Awaited<ReturnType<typeof searchCatalogAction>>["matches"] | null
+  >(null);
 
   const formSnapshot = JSON.stringify([
     customerId,
@@ -192,12 +209,50 @@ export function QuoteEditor({
     });
   }
 
+  function openCatalogSearch(row: { key: string; description: string }) {
+    setCatalogSearchRowKey(row.key);
+    setCatalogSearchQuery(row.description);
+    setCatalogSearchResults(null);
+    setCatalogSearchError(null);
+  }
+
+  function closeCatalogSearch() {
+    setCatalogSearchRowKey(null);
+    setCatalogSearchResults(null);
+    setCatalogSearchError(null);
+  }
+
+  async function handleCatalogSearch() {
+    setCatalogSearchPending(true);
+    setCatalogSearchError(null);
+    try {
+      const result = await searchCatalogAction(catalogSearchQuery);
+      if (result.error) {
+        setCatalogSearchError(result.error);
+        return;
+      }
+      setCatalogSearchResults(result.matches ?? []);
+    } finally {
+      setCatalogSearchPending(false);
+    }
+  }
+
+  function pickCatalogResult(rowKey: string, match: { catalogItemId: number; itemName: string; effectivePrice: number }) {
+    updateRow(rowKey, {
+      description: match.itemName,
+      costPricePerUnit: String(match.effectivePrice),
+      catalogItemId: match.catalogItemId,
+    });
+    closeCatalogSearch();
+  }
+
   const parsedLineItems: (QuoteLineItemInput & {
     description: string;
     category: string;
     unit: string;
     sectionName: string | null;
     needsPricing: boolean;
+    catalogItemId: number | null;
   })[] = lineItems.map((row) => ({
     description: row.description,
     category: row.category,
@@ -207,6 +262,7 @@ export function QuoteEditor({
     sellPricePerUnit: toNumber(row.sellPricePerUnit),
     sectionName: row.sectionName || null,
     needsPricing: row.needsPricing,
+    catalogItemId: row.catalogItemId,
   }));
   const parsedDiscount = discountPercent === "" ? null : toNumber(discountPercent);
   const totals = computeQuoteTotals(parsedLineItems, parsedDiscount);
@@ -380,7 +436,7 @@ export function QuoteEditor({
                         placeholder="Beskrivelse"
                         value={row.description}
                         disabled={disabled}
-                        onChange={(e) => updateRow(row.key, { description: e.target.value })}
+                        onChange={(e) => updateRow(row.key, { description: e.target.value, catalogItemId: null })}
                       />
                     </div>
                     <div className="w-28">
@@ -418,7 +474,7 @@ export function QuoteEditor({
                         step="any"
                         value={row.costPricePerUnit}
                         disabled={disabled}
-                        onChange={(e) => updateRow(row.key, { costPricePerUnit: e.target.value })}
+                        onChange={(e) => updateRow(row.key, { costPricePerUnit: e.target.value, catalogItemId: null })}
                       />
                     </div>
                     <div className="w-24">
@@ -445,6 +501,19 @@ export function QuoteEditor({
                         Pris mangler
                       </span>
                     )}
+                    {row.catalogItemId != null && (
+                      <span className="px-2 py-0.5 rounded-full bg-primary/10 text-primary font-label-md text-[11px] whitespace-nowrap">
+                        Fra katalog
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      disabled={disabled}
+                      onClick={() => openCatalogSearch(row)}
+                      className="font-label-md text-label-md text-primary hover:underline disabled:opacity-30 whitespace-nowrap"
+                    >
+                      Vælg fra katalog
+                    </button>
                     <div className="flex gap-1">
                       <button
                         type="button"
@@ -526,6 +595,54 @@ export function QuoteEditor({
               </Button>
               <Button type="button" disabled={aiPending || !aiJobDescription.trim()} onClick={handleAiDraft}>
                 {aiPending ? "Genererer…" : "Generér"}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {catalogSearchRowKey !== null && (
+        <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4">
+          <div className="bg-surface-container-lowest rounded-xl p-container-padding w-full max-w-md space-y-4">
+            <h3 className="font-headline-md text-headline-md text-on-surface">Vælg fra katalog</h3>
+            <div className="flex gap-2">
+              <Input
+                aria-label="Søg i katalog"
+                value={catalogSearchQuery}
+                onChange={(e) => setCatalogSearchQuery(e.target.value)}
+                className="flex-1"
+              />
+              <Button type="button" disabled={catalogSearchPending || !catalogSearchQuery.trim()} onClick={handleCatalogSearch}>
+                {catalogSearchPending ? "Søger…" : "Søg"}
+              </Button>
+            </div>
+            {catalogSearchError && <p className="font-body-md text-body-md text-error">{catalogSearchError}</p>}
+            {catalogSearchResults && catalogSearchResults.length === 0 && (
+              <p className="font-body-md text-body-md text-on-surface-variant">Ingen varer fundet i kataloget.</p>
+            )}
+            {catalogSearchResults && catalogSearchResults.length > 0 && (
+              <div className="rounded-lg border border-surface-variant divide-y divide-surface-variant">
+                {catalogSearchResults.map((match) => (
+                  <button
+                    key={match.catalogItemId}
+                    type="button"
+                    onClick={() => pickCatalogResult(catalogSearchRowKey, match)}
+                    className="w-full flex items-center justify-between gap-3 p-3 text-left hover:bg-surface-container transition-colors"
+                  >
+                    <div>
+                      <p className="font-body-md text-body-md text-on-surface">{match.itemName}</p>
+                      <p className="font-label-md text-label-md text-on-surface-variant">{match.supplierName}</p>
+                    </div>
+                    <p className="font-body-md text-body-md text-on-surface font-medium whitespace-nowrap">
+                      {match.effectivePrice.toLocaleString("da-DK", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} kr.
+                    </p>
+                  </button>
+                ))}
+              </div>
+            )}
+            <div className="flex justify-end gap-2 pt-2">
+              <Button type="button" variant="secondary" onClick={closeCatalogSearch}>
+                Luk
               </Button>
             </div>
           </div>

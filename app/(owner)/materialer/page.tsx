@@ -1,7 +1,11 @@
 import { requireOwnerSession } from "@/lib/data/session";
 import { listMaterialRequests, getMaterialRequestStats } from "@/lib/data/materials";
+import { listSuppliers } from "@/lib/data/suppliers";
+import { listPurchaseOrders } from "@/lib/data/purchase-orders";
+import { listProjects } from "@/lib/data/projects";
 import { StatCard } from "@/components/projects/stat-card";
 import { MaterialRequestsTable } from "@/components/materials/material-requests-table";
+import { MaterialsNavigator } from "@/components/materials/materials-navigator";
 
 function formatHours(hours: number): string {
   return `${hours.toFixed(1).replace(".", ",")} timer`;
@@ -9,7 +13,13 @@ function formatHours(hours: number): string {
 
 export default async function MaterialsPage() {
   const session = await requireOwnerSession();
-  const [requests, stats] = await Promise.all([listMaterialRequests(session), getMaterialRequestStats(session)]);
+  const [requests, stats, suppliers, purchaseOrders, projects] = await Promise.all([
+    listMaterialRequests(session),
+    getMaterialRequestStats(session),
+    listSuppliers(session),
+    listPurchaseOrders(session),
+    listProjects(session),
+  ]);
 
   return (
     <div className="space-y-section-gap">
@@ -20,18 +30,27 @@ export default async function MaterialsPage() {
         </p>
       </div>
 
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <StatCard icon="inventory_2" label="Afventer" value={stats.pendingCount} />
-        <StatCard icon="priority_high" label="Haster" value={stats.urgentCount} tone={stats.urgentCount > 0 ? "error" : "default"} />
-        <StatCard icon="check_circle" label="Godkendt denne uge" value={stats.decidedThisWeek} />
-        <StatCard
-          icon="bolt"
-          label="Gennemsnitlig svartid"
-          value={stats.avgResponseHours != null ? formatHours(stats.avgResponseHours) : "–"}
-        />
-      </div>
+      <MaterialsNavigator
+        suppliers={suppliers}
+        purchaseOrders={purchaseOrders}
+        projects={projects}
+        anmodninger={
+          <div className="space-y-section-gap">
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+              <StatCard icon="inventory_2" label="Afventer" value={stats.pendingCount} />
+              <StatCard icon="priority_high" label="Haster" value={stats.urgentCount} tone={stats.urgentCount > 0 ? "error" : "default"} />
+              <StatCard icon="check_circle" label="Godkendt denne uge" value={stats.decidedThisWeek} />
+              <StatCard
+                icon="bolt"
+                label="Gennemsnitlig svartid"
+                value={stats.avgResponseHours != null ? formatHours(stats.avgResponseHours) : "–"}
+              />
+            </div>
 
-      <MaterialRequestsTable requests={requests} />
+            <MaterialRequestsTable requests={requests} />
+          </div>
+        }
+      />
     </div>
   );
 }

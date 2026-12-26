@@ -4,6 +4,7 @@ import { QuoteEditor } from "./quote-editor";
 import { listCustomerAddressesAction } from "@/app/(owner)/projekter/actions";
 import { createQuoteAction, updateQuoteDraftAction } from "@/app/(owner)/tilbud/actions";
 import { draftQuoteLineItemsAction } from "@/app/(owner)/tilbud/ai-draft-actions";
+import { searchCatalogAction } from "@/app/(owner)/tilbud/catalog-search-actions";
 import type { Customer, CustomerAddress } from "@/lib/data/customers";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }) }));
@@ -16,6 +17,9 @@ vi.mock("@/app/(owner)/tilbud/actions", () => ({
 vi.mock("@/app/(owner)/tilbud/ai-draft-actions", () => ({
   draftQuoteLineItemsAction: vi.fn(),
 }));
+vi.mock("@/app/(owner)/tilbud/catalog-search-actions", () => ({
+  searchCatalogAction: vi.fn(),
+}));
 
 const customers: Customer[] = [
   { id: 1, name: "Kunde A" } as Customer,
@@ -27,6 +31,7 @@ beforeEach(() => {
   vi.mocked(createQuoteAction).mockReset();
   vi.mocked(updateQuoteDraftAction).mockReset();
   vi.mocked(draftQuoteLineItemsAction).mockReset();
+  vi.mocked(searchCatalogAction).mockReset();
 });
 
 /** Reads a QuoteTotalsCard Stat's rendered value from its label, relying on
@@ -111,7 +116,7 @@ describe("QuoteEditor", () => {
       title: "Nyt tag",
       discountPercent: 10,
       lineItems: [
-        { description: "Tømrerarbejde", category: "", quantity: 2, unit: "", costPricePerUnit: 100, sellPricePerUnit: 200, sectionName: null, needsPricing: false },
+        { description: "Tømrerarbejde", category: "", quantity: 2, unit: "", costPricePerUnit: 100, sellPricePerUnit: 200, sectionName: null, needsPricing: false, catalogItemId: null },
       ],
     });
   });
@@ -148,7 +153,7 @@ describe("QuoteEditor", () => {
       title: "Ny titel",
       discountPercent: 15,
       lineItems: [
-        { description: "Materialer", category: "", quantity: 5, unit: "stk", costPricePerUnit: 100, sellPricePerUnit: 150, sectionName: null, needsPricing: false },
+        { description: "Materialer", category: "", quantity: 5, unit: "stk", costPricePerUnit: 100, sellPricePerUnit: 150, sectionName: null, needsPricing: false, catalogItemId: null },
       ],
     });
   });
@@ -234,6 +239,41 @@ describe("QuoteEditor", () => {
     expect(screen.getByText("Pris mangler")).toBeInTheDocument();
     // The dialog closes on success.
     expect(screen.queryByLabelText("Beskriv opgaven")).not.toBeInTheDocument();
+  });
+
+  it("fills a line's description and cost price and sets catalogItemId when a catalog search result is picked", async () => {
+    vi.mocked(searchCatalogAction).mockResolvedValue({
+      matches: [
+        {
+          supplierId: 1,
+          supplierName: "Stark Trælast",
+          catalogItemId: 5,
+          itemName: "Skrue 4x40",
+          rawPrice: 1,
+          effectivePrice: 0.9,
+        },
+      ],
+    });
+    vi.mocked(createQuoteAction).mockResolvedValue({ data: { id: 1 } as never });
+
+    const { container } = render(<QuoteEditor customers={customers} />);
+    const { customer } = selects(container);
+    fireEvent.change(customer, { target: { value: "1" } });
+
+    fireEvent.click(screen.getAllByText("Vælg fra katalog")[0]);
+    fireEvent.change(screen.getByLabelText("Søg i katalog"), { target: { value: "Skrue 4x40" } });
+    fireEvent.click(screen.getByText("Søg"));
+
+    const result = await screen.findByText(/Stark Trælast/);
+    fireEvent.click(result);
+
+    expect(screen.getAllByLabelText("Beskrivelse")[0]).toHaveValue("Skrue 4x40");
+    expect(screen.getAllByLabelText("Kostpris pr. enhed")[0]).toHaveValue(0.9);
+
+    fireEvent.click(screen.getByText("Opret tilbud"));
+    await waitFor(() => expect(createQuoteAction).toHaveBeenCalledTimes(1));
+    const call = vi.mocked(createQuoteAction).mock.calls[0][0];
+    expect(call.lineItems[0].catalogItemId).toBe(5);
   });
 
   it("shows a Danish error and leaves existing line items unchanged when AI drafting fails", async () => {
