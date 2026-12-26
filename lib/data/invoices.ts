@@ -1,6 +1,6 @@
 import { and, asc, desc, eq, inArray, like, ne } from "drizzle-orm";
 import { db } from "@/db";
-import { invoices, invoiceLineItems } from "@/db/schema";
+import { invoices, invoiceLineItems, quotes, quoteLineItems } from "@/db/schema";
 import type { AppSession } from "./session";
 import { copenhagenDateString } from "@/lib/time";
 
@@ -109,4 +109,60 @@ export async function voidInvoice(session: AppSession, id: number) {
     .returning();
   if (!updated) throw new Error("Fakturaen er allerede annulleret");
   return updated;
+}
+
+/**
+ * Copies an accepted quote's line items 1:1 (its costPricePerUnit/
+ * sellPricePerUnit already has the markup decided at quoting time baked
+ * in) into a new draft invoice. sourceHoursEntryId/sourceMaterialId are
+ * both left null - a quote's line items were never tied to a specific
+ * hours entry or material request, unlike generateInvoiceFromProject's
+ * lines.
+ */
+export async function generateInvoiceFromQuote(session: AppSession, quoteId: number): Promise<Invoice> {
+  requireOwner(session);
+  const organizationId = session.user.organizationId;
+
+  const [quote] = await db
+    .select()
+    .from(quotes)
+    .where(and(eq(quotes.id, quoteId), eq(quotes.organizationId, organizationId)))
+    .limit(1);
+  if (!quote) throw new Error("Not authorized");
+  if (quote.status !== "accepted") throw new Error("Kan kun oprette faktura fra et accepteret tilbud");
+
+  const sourceItems = await db
+    .select()
+    .from(quoteLineItems)
+    .where(eq(quoteLineItems.quoteId, quoteId))
+    .orderBy(asc(quoteLineItems.position));
+
+  const invoiceNumber = await nextInvoiceNumber(organizationId);
+  const [invoice] = await db
+    .insert(invoices)
+    .values({
+      organizationId,
+      customerId: quote.customerId,
+      projectId: quote.projectId,
+      quoteId: quote.id,
+      invoiceNumber,
+      status: "draft",
+    })
+    .returning();
+
+  if (sourceItems.length > 0) {
+    await db.insert(invoiceLineItems).values(
+      sourceItems.map((item) => ({
+        organizationId,
+        invoiceId: invoice.id,
+        position: item.position,
+        description: item.description,
+        quantity: item.quantity,
+        costPricePerUnit: item.costPricePerUnit,
+        sellPricePerUnit: item.sellPricePerUnit,
+      }))
+    );
+  }
+
+  return invoice;
 }
