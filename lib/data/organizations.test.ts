@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { organizations, users } from "@/db/schema";
 import { deleteTestOrganization } from "@/db/test-helpers";
-import { createOrganizationWithOwner } from "./organizations";
+import { createOrganizationWithOwner, getOrganizationNameBySlug } from "./organizations";
 import { verifyPassword } from "@/lib/password";
 
 const cleanupOrgs: number[] = [];
@@ -15,6 +15,13 @@ afterEach(async () => {
 function uniqueEmail(label: string): string {
   return `${label}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}@example.com`;
 }
+
+const validInput = {
+  companyName: "Test Firma ApS",
+  ownerName: "Test Owner",
+  ownerEmail: uniqueEmail("slug-default"),
+  ownerPassword: "super-secret-1",
+};
 
 describe("createOrganizationWithOwner", () => {
   it("creates one organization row and one owner user row", async () => {
@@ -121,5 +128,73 @@ describe("createOrganizationWithOwner", () => {
 
     const orphan = await db.select().from(organizations).where(eq(organizations.name, "CVR Andet ApS"));
     expect(orphan).toHaveLength(0);
+  });
+
+  it("derives a slug from the company name", async () => {
+    const { organization } = await createOrganizationWithOwner({ ...validInput, companyName: "Hansen Tømrer ApS" });
+    cleanupOrgs.push(organization.id);
+
+    expect(organization.slug).toBe("hansen-toemrer-aps");
+  });
+
+  it("appends a numeric suffix when the derived slug is already taken", async () => {
+    const first = await createOrganizationWithOwner({ ...validInput, companyName: "Byg A/S", ownerEmail: uniqueEmail("slug-collision-1") });
+    cleanupOrgs.push(first.organization.id);
+
+    const { organization } = await createOrganizationWithOwner({
+      ...validInput,
+      companyName: "Byg A/S",
+      ownerEmail: uniqueEmail("slug-collision-2"),
+    });
+    cleanupOrgs.push(organization.id);
+
+    // slugify (lib/slug.ts, Task 1) collapses "/" the same as any other
+    // non-alphanumeric run - a single separator char between two letters
+    // becomes one hyphen, same as the space before it - so "Byg A/S" slugs
+    // to "byg-a-s", not "byg-as". Confirmed against lib/slug.test.ts's own
+    // "collapses runs of punctuation to one hyphen" case.
+    expect(organization.slug).toBe("byg-a-s-2");
+  });
+
+  it("suffixes a company name that slugifies to a reserved word instead of using it bare", async () => {
+    const { organization } = await createOrganizationWithOwner({
+      ...validInput,
+      companyName: "Admin",
+      ownerEmail: uniqueEmail("slug-reserved"),
+    });
+    cleanupOrgs.push(organization.id);
+
+    expect(organization.slug).toBe("admin-2");
+  });
+
+  it("truncates a very long company name so the slug stays a valid DNS label", async () => {
+    const longName = "Byggefirma ".repeat(10).trim(); // slugifies to well over 63 chars
+    const { organization } = await createOrganizationWithOwner({
+      ...validInput,
+      companyName: longName,
+      ownerEmail: uniqueEmail("slug-long"),
+    });
+    cleanupOrgs.push(organization.id);
+
+    expect(organization.slug.length).toBeLessThanOrEqual(60);
+  });
+});
+
+describe("getOrganizationNameBySlug", () => {
+  it("returns the organization's name for a known slug", async () => {
+    const { organization: testOrg } = await createOrganizationWithOwner({
+      ...validInput,
+      companyName: "Slug Lookup ApS",
+      ownerEmail: uniqueEmail("slug-lookup"),
+    });
+    cleanupOrgs.push(testOrg.id);
+
+    const name = await getOrganizationNameBySlug(testOrg.slug);
+    expect(name).toBe(testOrg.name);
+  });
+
+  it("returns null for an unknown slug", async () => {
+    const name = await getOrganizationNameBySlug("no-such-slug");
+    expect(name).toBeNull();
   });
 });

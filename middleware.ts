@@ -1,5 +1,9 @@
 import { auth } from "@/auth";
+import { db } from "@/db";
+import { organizations } from "@/db/schema";
+import { eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
+import { resolveSlugFromHost } from "@/lib/tenant-host";
 
 const OWNER_PREFIXES = [
   "/dashboard",
@@ -47,21 +51,58 @@ function matchesPrefix(pathname: string, prefixes: string[]): boolean {
   return prefixes.some((p) => pathname === p || pathname.startsWith(`${p}/`));
 }
 
-export default auth((req) => {
+export default auth(async (req) => {
+  // Always clone and strip any inbound client-supplied x-org-slug header
+  // before any resolution happens, regardless of whether a tenant is later
+  // resolved - otherwise a client sending its own x-org-slug on a request to
+  // a no-tenant host would have that forged value survive all the way to the
+  // Server Component layer.
+  const requestHeaders = new Headers(req.headers);
+  requestHeaders.delete("x-org-slug");
+
+  // Subdomain-to-organization resolution. A null slug means a no-tenant host
+  // (bare domain, www, localhost) - fall through to the existing pathname
+  // logic completely unchanged. A non-null slug must match a real
+  // organization or the request 404s before any of the pathname/auth logic
+  // below ever runs.
+  const slug = resolveSlugFromHost(requestHeaders.get("host"));
+  if (slug !== null) {
+    const [org] = await db.select({ slug: organizations.slug }).from(organizations).where(eq(organizations.slug, slug)).limit(1);
+    if (!org) {
+      return new NextResponse(null, { status: 404 });
+    }
+    requestHeaders.set("x-org-slug", org.slug);
+  }
+
   const { pathname } = req.nextUrl;
   const isOwnerRoute = matchesPrefix(pathname, OWNER_PREFIXES);
   const isCarpenterRoute = matchesPrefix(pathname, CARPENTER_PREFIXES);
   const isPublicRoute = PUBLIC_PATHS.includes(pathname) || matchesPrefix(pathname, PUBLIC_PREFIXES);
 
   if (!req.auth) {
-    if (pathname === "/login") return NextResponse.next();
+    if (pathname === "/login") return NextResponse.next({ request: { headers: requestHeaders } });
     // Genuinely public, unauthenticated customer-facing accept/reject page
     // (Task 13) and its /pdf sub-route - both live under this one prefix,
     // so a single startsWith check covers both. Structurally mirrors the
     // "/login" special case right above: an early return that takes
     // priority over the redirect-to-login below.
-    if (pathname.startsWith("/tilbud-svar/")) return NextResponse.next();
-    if (isPublicRoute) return NextResponse.next();
+    if (pathname.startsWith("/tilbud-svar/")) return NextResponse.next({ request: { headers: requestHeaders } });
+    // A resolved tenant subdomain must never serve /opret-konto: signUpAction
+    // calls signIn() with no explicit request override, so NextAuth forwards
+    // the ambient Host header, and auth.ts's authorize() then compares the
+    // brand-new user's organization against whatever tenant that subdomain
+    // resolves to - almost always a *different*, pre-existing organization -
+    // and rejects every login the new user makes forever after. Redirect to
+    // the same path on the bare domain instead of letting the form render.
+    // Built from the literal Host header (not req.nextUrl), since behind a
+    // proxy req.nextUrl's own host does not necessarily reflect it.
+    if (slug !== null && matchesPrefix(pathname, PUBLIC_PREFIXES)) {
+      const host = requestHeaders.get("host") ?? "";
+      const bareHost = host.startsWith(`${slug}.`) ? host.slice(`${slug}.`.length) : host;
+      const bareUrl = new URL(`${req.nextUrl.pathname}${req.nextUrl.search}`, `${req.nextUrl.protocol}//${bareHost}`);
+      return NextResponse.redirect(bareUrl);
+    }
+    if (isPublicRoute) return NextResponse.next({ request: { headers: requestHeaders } });
     return NextResponse.redirect(new URL("/login", req.url));
   }
 
@@ -73,9 +114,9 @@ export default auth((req) => {
     return NextResponse.redirect(new URL("/dashboard", req.url));
   }
 
-  return NextResponse.next();
+  return NextResponse.next({ request: { headers: requestHeaders } });
 });
 
 export const config = {
-  matcher: ["/((?!api|_next/static|_next/image|favicon.ico|icon.svg|logo.svg|login).*)"],
+  matcher: ["/((?!api|_next/static|_next/image|favicon.ico|icon.svg|logo.svg).*)"],
 };

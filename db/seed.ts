@@ -68,7 +68,7 @@ async function main() {
 
   const [organization] = await db
     .insert(organizations)
-    .values({ name: "Normann & Hansen (dev)" })
+    .values({ name: "Normann & Hansen (dev)", slug: "normann-hansen" })
     .returning();
 
   const ownerPasswordHash = await hashPassword("Micheal123");

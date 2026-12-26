@@ -3,16 +3,18 @@ import NextAuth from "next-auth";
 import Credentials from "next-auth/providers/credentials";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
-import { users } from "@/db/schema";
+import { organizations, users } from "@/db/schema";
 import { verifyPassword } from "@/lib/password";
 import { normalizeEmail } from "@/lib/username";
 import { registerLoginFailure, isLockedOut } from "@/lib/login-rate-limit";
+import { resolveSlugFromHost } from "@/lib/tenant-host";
 
 // Exported standalone (rather than inlined in the Credentials() call below)
 // so it can be unit-tested directly without going through a full NextAuth
 // request/response cycle.
 export async function authorize(
-  credentials: Record<string, unknown> | undefined
+  credentials: Record<string, unknown> | undefined,
+  request?: Request
 ): Promise<{ id: number; name: string; role: "owner" | "carpenter"; organizationId: number } | null> {
   const rawEmail = credentials?.email as string | undefined;
   const password = credentials?.password as string | undefined;
@@ -26,6 +28,17 @@ export async function authorize(
   if (!user || !valid) {
     registerLoginFailure(email);
     return null;
+  }
+
+  if (request) {
+    const slug = resolveSlugFromHost(request.headers.get("host"));
+    if (slug) {
+      const [org] = await db.select().from(organizations).where(eq(organizations.slug, slug)).limit(1);
+      if (!org || org.id !== user.organizationId) {
+        registerLoginFailure(email);
+        return null;
+      }
+    }
   }
 
   return { id: user.id, name: user.name, role: user.role, organizationId: user.organizationId };

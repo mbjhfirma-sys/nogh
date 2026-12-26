@@ -2,6 +2,7 @@ import { eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { organizations, users } from "@/db/schema";
 import { hashPassword } from "@/lib/password";
+import { RESERVED_SLUGS, slugify } from "@/lib/slug";
 import { normalizeEmail } from "@/lib/username";
 
 export type CreateOrganizationInput = {
@@ -37,6 +38,17 @@ function deriveUsername(name: string): string {
   // isValidUsername requires at least 3 characters - pad rather than reject,
   // since a short/symbols-only name is still a valid person's name.
   return (base.length >= 3 ? base : `${base}bruger`).slice(0, 30);
+}
+
+/**
+ * Looks up an organization's display name by its subdomain slug, for the
+ * login page (middleware.ts's x-org-slug header, Task 5) to show before
+ * anyone is signed in - no AppSession parameter, same pre-auth pattern as
+ * createOrganizationWithOwner above.
+ */
+export async function getOrganizationNameBySlug(slug: string): Promise<string | null> {
+  const [row] = await db.select({ name: organizations.name }).from(organizations).where(eq(organizations.slug, slug)).limit(1);
+  return row?.name ?? null;
 }
 
 function isUniqueViolation(err: unknown): boolean {
@@ -92,6 +104,17 @@ export async function createOrganizationWithOwner(input: CreateOrganizationInput
     .filter((part) => part && part.length > 0)
     .join(", ");
 
+  // Truncated to 55 chars: leaves headroom for a "-NNN" collision suffix
+  // while staying well under the 63-character DNS label limit, so the
+  // resulting subdomain is always a valid label.
+  const baseSlug = slugify(input.companyName.trim()).slice(0, 55);
+  let slug = baseSlug;
+  for (let suffix = 2; ; suffix++) {
+    const [existingSlug] = await db.select({ id: organizations.id }).from(organizations).where(eq(organizations.slug, slug)).limit(1);
+    if (!existingSlug && !RESERVED_SLUGS.has(slug)) break;
+    slug = `${baseSlug}-${suffix}`;
+  }
+
   const username = deriveUsername(input.ownerName);
   const passwordHash = await hashPassword(input.ownerPassword);
 
@@ -105,6 +128,7 @@ export async function createOrganizationWithOwner(input: CreateOrganizationInput
         .values({
           id: organizationId,
           name: input.companyName.trim(),
+          slug,
           cvr: input.cvr || null,
           address: addressLine || null,
         })
