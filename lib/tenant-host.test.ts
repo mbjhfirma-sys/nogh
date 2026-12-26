@@ -20,4 +20,19 @@ describe("resolveSlugFromHost", () => {
   it("returns the slug for a local dev subdomain", () => {
     expect(resolveSlugFromHost("acme.localhost:3000")).toBe("acme");
   });
+  it("returns null for a lookalike host that only ends in simpledesk.dk", () => {
+    expect(resolveSlugFromHost("evilsimpledesk.dk")).toBeNull();
+  });
+  it("returns null for a subdomain of a lookalike of localhost", () => {
+    expect(resolveSlugFromHost("foo.notlocalhost")).toBeNull();
+  });
+  it("returns null for a host that merely contains localhost", () => {
+    expect(resolveSlugFromHost("notlocalhost.com")).toBeNull();
+  });
+  it("lowercases the slug from an uppercase production subdomain", () => {
+    expect(resolveSlugFromHost("ACME.simpledesk.dk")).toBe("acme");
+  });
+  it("returns null when the subdomain label is empty", () => {
+    expect(resolveSlugFromHost(".simpledesk.dk")).toBeNull();
+  });
 });
