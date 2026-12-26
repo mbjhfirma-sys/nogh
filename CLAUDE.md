@@ -67,7 +67,7 @@ was still asserting on.
   requests, same as before this check existed. Set both before real provider keys go
   live, so a forged delivery-status callback can't flip another tenant's message status.
 - `APP_URL` — base URL for customer-facing links in emails, e.g. a sent quote's
-  `/tilbud/<token>` link built by `lib/data/quotes.ts`'s `sendQuote`. Server-only
+  `/tilbud-svar/<token>` link built by `lib/data/quotes.ts`'s `sendQuote`. Server-only
   (deliberately no `NEXT_PUBLIC_` prefix, unlike the Pusher pair above) and falls
   back to `http://localhost:3000` when unset, so dev/tests work unconfigured. Must
   be set to the real production origin on the production host.
@@ -117,7 +117,13 @@ a work entry, since the project id *is* caller-supplied there.
 - After login, `app/page.tsx` resolves the actual landing route by role
   (`owner` → `/dashboard`, `carpenter` → `/hjem`) — `app/login/actions.ts`
   redirects to `/` and lets it decide, rather than hardcoding a destination.
-- Unauthenticated requests are redirected to `/login` by the middleware.
+- Unauthenticated requests are redirected to `/login` by the middleware,
+  **except** `/tilbud-svar/[token]` and its `/pdf` sub-route — the public,
+  session-free quote accept/reject page a customer reaches from their email,
+  scoped entirely by the `accessToken` column's own DB-uniqueness rather than
+  by any auth check. It lives at that distinct top-level path, not under
+  `/tilbud`, specifically to avoid colliding with the owner-only quote detail
+  page at `/tilbud/[id]`.
 
 ### Data flow
 
@@ -127,6 +133,13 @@ Server Components read via `lib/data`; mutations are server actions in
 `components/calendar/week-grid.tsx` seeds `useState` from its `entries` prop, so
 `app/(owner)/kalender/page.tsx` passes `key={weekStart}` to force a remount when the
 week changes.
+
+A quote's PDF is rendered server-side with `@react-pdf/renderer`
+(`lib/quote-pdf.tsx`'s `renderQuotePdf`), fresh on every request rather than
+from a stored file, so a download always reflects the quote's current state.
+`sendQuote` in `lib/data/quotes.ts` calls it to attach the PDF to the sent
+email, and `app/tilbud-svar/[token]/pdf/route.ts` calls it again for the
+public page's own download link.
 
 ## Timezone convention
 
@@ -219,7 +232,7 @@ tightly:
 
 Phases 1–5 above predate this repo's split into a multi-tenant platform (see
 the top of this file) and describe Normann & Hansen's original single-tenant
-tool. The two phases below are this platform's own, built on top of it:
+tool. The three phases below are this platform's own, built on top of it:
 
 **Organizations foundation — built:** every table gained an `organization_id`
 column and every `lib/data` function an organization-scoped authorization
@@ -235,6 +248,18 @@ overdue flagging, CVR company lookup (cvrapi.dk) and Excel customer import,
 real email/SMS sending (Resend/GatewayAPI) with delivery-status webhooks, and
 linking a `projects` row to a customer/address. Built on top of organizations
 foundation; not yet merged to `main`.
+
+**Tilbud foundation — built:** the quote ("tilbud") lifecycle — draft → sent →
+accepted/rejected (`quotes.status`), with versioning (`createNewVersion`) and
+duplication (`duplicateQuote`) alongside the owner-facing create/edit/send
+flow under `/tilbud`; PDF generation via `@react-pdf/renderer`
+(`lib/quote-pdf.tsx`, new dependency); sending a quote by email with the PDF
+attached (`sendQuote`) and overdue follow-up reminders (`sendQuoteFollowUp`,
+`getOverdueQuoteFollowUps`); and the public, token-based accept/reject page
+at `/tilbud-svar/[token]` (no session — scoped entirely by the `accessToken`
+column's own DB-uniqueness), whose acceptance converts the quote into a real
+project. The owner's quote list highlights quotes overdue for follow-up.
+Built on top of customers foundation; not yet merged to `main`.
 
 **Not built yet:** payment terms on a customer record (a spec goal, explicitly
 deferred pending the owner's decision on scope); the `xlsx` package's two
