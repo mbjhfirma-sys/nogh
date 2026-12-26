@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { PhotoGallery } from "./photo-gallery";
 
 vi.mock("@/components/ui/toast", () => ({
@@ -183,5 +183,66 @@ describe("PhotoGallery QA tagging", () => {
     render(<PhotoGallery projectId={1} photos={photos} onUpload={vi.fn()} />);
     expect(screen.queryByText("OK")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("QA-punkt for billede 1")).not.toBeInTheDocument();
+  });
+});
+
+describe("PhotoGallery before/after repair pairing", () => {
+  const deviationPhoto = { ...photos[0], id: 1, qaStatus: "deviation" as const, checklistItemId: 10 };
+  const repairCandidate = { ...photos[0], id: 2, note: "Rettet gavl", qaStatus: null, checklistItemId: null };
+
+  it("shows a pairing action on a deviation-tagged photo, opening a picker over the other photos", () => {
+    render(
+      <PhotoGallery
+        projectId={1}
+        photos={[deviationPhoto, repairCandidate]}
+        checklistItems={[{ id: 10, description: "Tjek fundament" }]}
+        editableChecklistItemIds={[10]}
+        onUpdatePhotoTag={vi.fn().mockResolvedValue({})}
+        onUpload={vi.fn()}
+      />
+    );
+    expect(screen.getByText("Par med rettet billede")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText("Par med rettet billede"));
+    const dialog = screen.getByRole("dialog", { name: "Vælg det rettede billede" });
+    // The deviation photo itself is excluded from the picker - only the
+    // repair candidate shows up inside it.
+    expect(within(dialog).getAllByAltText("Rettet gavl")).toHaveLength(1);
+  });
+
+  it("selecting a photo in the picker sets pairedPhotoId on the selected (repair) photo, pointing back at the deviation photo", async () => {
+    const onUpdatePhotoTag = vi.fn().mockResolvedValue({});
+    render(
+      <PhotoGallery
+        projectId={1}
+        photos={[deviationPhoto, repairCandidate]}
+        checklistItems={[{ id: 10, description: "Tjek fundament" }]}
+        editableChecklistItemIds={[10]}
+        onUpdatePhotoTag={onUpdatePhotoTag}
+        onUpload={vi.fn()}
+      />
+    );
+    fireEvent.click(screen.getByText("Par med rettet billede"));
+    const dialog = screen.getByRole("dialog", { name: "Vælg det rettede billede" });
+    fireEvent.click(within(dialog).getByAltText("Rettet gavl"));
+
+    await waitFor(() => expect(onUpdatePhotoTag).toHaveBeenCalledWith(1, 2, { pairedPhotoId: 1 }));
+    expect(screen.queryByRole("dialog", { name: "Vælg det rettede billede" })).not.toBeInTheDocument();
+  });
+
+  it("shows a Rettet indicator with the paired repair photo once paired, instead of the pairing action", () => {
+    const pairedRepairPhoto = { ...repairCandidate, pairedPhotoId: 1 };
+    render(
+      <PhotoGallery
+        projectId={1}
+        photos={[deviationPhoto, pairedRepairPhoto]}
+        checklistItems={[{ id: 10, description: "Tjek fundament" }]}
+        editableChecklistItemIds={[10]}
+        onUpdatePhotoTag={vi.fn()}
+        onUpload={vi.fn()}
+      />
+    );
+    expect(screen.getByText("Rettet")).toBeInTheDocument();
+    expect(screen.queryByText("Par med rettet billede")).not.toBeInTheDocument();
   });
 });

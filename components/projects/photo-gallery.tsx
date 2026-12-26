@@ -23,6 +23,7 @@ interface Photo {
   extraWorkCaseTitle: string | null;
   qaStatus?: QaStatus | null;
   checklistItemId?: number | null;
+  pairedPhotoId?: number | null;
 }
 interface TaskOption {
   id: number;
@@ -69,13 +70,14 @@ export function PhotoGallery({
   onUpdatePhotoTag?: (
     projectId: number,
     photoId: number,
-    data: { qaStatus?: QaStatus | null; checklistItemId?: number | null }
+    data: { qaStatus?: QaStatus | null; checklistItemId?: number | null; pairedPhotoId?: number | null }
   ) => Promise<{ data?: unknown; error?: string }>;
 }) {
   const [preview, setPreview] = useState<Photo | null>(null);
   const [filterTag, setFilterTag] = useState("");
   const [filterUploaderId, setFilterUploaderId] = useState("");
   const [selectedFiles, setSelectedFiles] = useState<string[]>([]);
+  const [pairingFor, setPairingFor] = useState<Photo | null>(null);
   const { showToast } = useToast();
   const fileInputId = `photo-upload-${projectId}`;
 
@@ -88,10 +90,31 @@ export function PhotoGallery({
   const checklistItemDescriptions = useMemo(() => new Map(checklistItems.map((i) => [i.id, i.description])), [checklistItems]);
   const editableChecklistItemIdSet = useMemo(() => new Set(editableChecklistItemIds), [editableChecklistItemIds]);
 
-  async function handleTagChange(photo: Photo, data: { qaStatus?: QaStatus | null; checklistItemId?: number | null }) {
+  async function handleTagChange(
+    photo: Photo,
+    data: { qaStatus?: QaStatus | null; checklistItemId?: number | null; pairedPhotoId?: number | null }
+  ) {
     if (!onUpdatePhotoTag) return;
     const result = await onUpdatePhotoTag(projectId, photo.id, data);
     if (result.error) showToast(result.error, "error");
+  }
+
+  // Pairing is one-directional: pairedPhotoId lives on the *repair* photo,
+  // pointing back at the deviation it resolves - so finding a deviation
+  // photo's repair is a reverse lookup over the whole photo list, not a
+  // field read on the deviation photo itself.
+  const repairPhotoByDeviationId = useMemo(() => {
+    const map = new Map<number, Photo>();
+    for (const p of photos) {
+      if (p.pairedPhotoId != null) map.set(p.pairedPhotoId, p);
+    }
+    return map;
+  }, [photos]);
+
+  async function handlePair(repairPhoto: Photo) {
+    if (!pairingFor) return;
+    await handleTagChange(repairPhoto, { pairedPhotoId: pairingFor.id });
+    setPairingFor(null);
   }
 
   const filteredPhotos = useMemo(() => {
@@ -335,6 +358,30 @@ export function PhotoGallery({
                         <span className="font-label-md text-[10px] text-on-surface-variant">{QA_STATUS_LABEL[photo.qaStatus]}</span>
                       )}
                     </div>
+                    {photo.qaStatus === "deviation" &&
+                      onUpdatePhotoTag &&
+                      (() => {
+                        const repairPhoto = repairPhotoByDeviationId.get(photo.id);
+                        return repairPhoto ? (
+                          <button
+                            type="button"
+                            onClick={() => setPreview(repairPhoto)}
+                            className="flex items-center gap-1.5 w-full rounded px-1.5 py-1 bg-[#e6f4ea] hover:brightness-95 transition-[filter]"
+                          >
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img src={repairPhoto.blobUrl} alt="Rettet billede" className="w-6 h-6 rounded object-cover" />
+                            <span className="font-label-md text-[10px] text-[#137333]">Rettet</span>
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setPairingFor(photo)}
+                            className="w-full rounded px-1.5 py-1 font-label-md text-[10px] bg-surface border border-outline-variant text-on-surface-variant hover:bg-surface-container transition-colors"
+                          >
+                            Par med rettet billede
+                          </button>
+                        );
+                      })()}
                   </div>
                 )}
               </div>
@@ -348,6 +395,37 @@ export function PhotoGallery({
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src={preview.blobUrl} alt={preview.note ?? "Projektbillede"} className="max-w-[min(48rem,90vw)] max-h-[80vh] rounded-lg" />
           {preview.note && <p className="absolute bottom-8 text-white font-body-md text-body-md">{preview.note}</p>}
+        </div>
+      )}
+
+      {pairingFor && (
+        <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4" onClick={() => setPairingFor(null)}>
+          <div
+            role="dialog"
+            aria-label="Vælg det rettede billede"
+            className="bg-surface rounded-xl p-4 max-w-2xl w-full max-h-[80vh] overflow-y-auto space-y-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="font-title-lg text-title-lg text-on-surface">Vælg det rettede billede</h3>
+            <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+              {photos
+                .filter((p) => p.id !== pairingFor.id)
+                .map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => handlePair(p)}
+                    className="aspect-square rounded-lg overflow-hidden border border-surface-variant hover:ring-2 hover:ring-primary transition-shadow"
+                  >
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={p.blobUrl} alt={p.note ?? "Projektbillede"} className="w-full h-full object-cover" />
+                  </button>
+                ))}
+            </div>
+            <Button variant="secondary" onClick={() => setPairingFor(null)}>
+              Annuller
+            </Button>
+          </div>
         </div>
       )}
     </div>
