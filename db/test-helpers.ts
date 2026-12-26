@@ -19,6 +19,8 @@ import {
   qaChecklistItems,
   suppliers,
   supplierCatalogItems,
+  purchaseOrders,
+  purchaseOrderLineItems,
 } from "./schema";
 import { hashPassword } from "@/lib/password";
 
@@ -144,6 +146,15 @@ export async function deleteTestProject(id: number) {
   await db.delete(projects).where(eq(projects.id, id));
 }
 
+// Line items first: purchaseOrderLineItems.purchaseOrderId cascades, but
+// tests delete a purchase order directly by id for cleanup rather than going
+// through deletePurchaseOrder (which only allows deleting a "draft" order),
+// so this mirrors the cascade manually for any status.
+export async function deleteTestPurchaseOrder(id: number) {
+  await db.delete(purchaseOrderLineItems).where(eq(purchaseOrderLineItems.purchaseOrderId, id));
+  await db.delete(purchaseOrders).where(eq(purchaseOrders.id, id));
+}
+
 export async function deleteTestOrganization(id: number) {
   // createOrganizationWithOwner (and db/seed.ts) now also seed roles for
   // every organization (see lib/data/roles.ts's seedDefaultRoles). Neither
@@ -158,6 +169,17 @@ export async function deleteTestOrganization(id: number) {
   }
   await db.delete(users).where(eq(users.organizationId, id));
   await db.delete(roles).where(eq(roles.organizationId, id));
+  // Purchase order line items, then purchase orders, before suppliers -
+  // purchaseOrders.supplierId has no onDelete (restrict), so a lingering
+  // order would block deleting its supplier below.
+  const orgPurchaseOrders = await db
+    .select({ id: purchaseOrders.id })
+    .from(purchaseOrders)
+    .where(eq(purchaseOrders.organizationId, id));
+  for (const po of orgPurchaseOrders) {
+    await db.delete(purchaseOrderLineItems).where(eq(purchaseOrderLineItems.purchaseOrderId, po.id));
+  }
+  await db.delete(purchaseOrders).where(eq(purchaseOrders.organizationId, id));
   // Catalog items before suppliers (supplierId has no onDelete cascade from
   // this direction when deleted by organizationId rather than by
   // supplierId - see lib/data/suppliers.ts's own deleteSupplier for the

@@ -112,4 +112,25 @@ describe("deleteSupplier", () => {
     // not merely orphaned.
     await expect(listCatalogItemsForSupplier(ownerSession(owner), supplier.id)).rejects.toThrow();
   });
+
+  it("rejects deleting a supplier that has a purchase order", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const supplier = await createSupplier(ownerSession(owner), { name: "Has a PO" });
+
+    const { createPurchaseOrder, deletePurchaseOrder } = await import("./purchase-orders");
+    const po = await createPurchaseOrder(ownerSession(owner), {
+      supplierId: supplier.id,
+      lineItems: [{ description: "X", quantity: 1, unitPrice: 1 }],
+    });
+
+    try {
+      await expect(deleteSupplier(ownerSession(owner), supplier.id)).rejects.toThrow(
+        "Kan ikke slette en leverandør med indkøbsordrer"
+      );
+    } finally {
+      await deletePurchaseOrder(ownerSession(owner), po.id);
+      await deleteSupplier(ownerSession(owner), supplier.id);
+    }
+  });
 });

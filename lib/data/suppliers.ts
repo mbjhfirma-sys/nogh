@@ -1,6 +1,6 @@
 import { and, asc, eq } from "drizzle-orm";
 import { db } from "@/db";
-import { suppliers, supplierCatalogItems } from "@/db/schema";
+import { suppliers, supplierCatalogItems, purchaseOrders } from "@/db/schema";
 import type { AppSession } from "./session";
 
 function requireOwner(session: AppSession) {
@@ -68,6 +68,13 @@ export async function updateSupplier(
 
 export async function deleteSupplier(session: AppSession, id: number) {
   requireOwner(session);
+
+  const [existingOrder] = await db
+    .select({ id: purchaseOrders.id })
+    .from(purchaseOrders)
+    .where(and(eq(purchaseOrders.supplierId, id), eq(purchaseOrders.organizationId, session.user.organizationId)))
+    .limit(1);
+  if (existingOrder) throw new Error("Kan ikke slette en leverandør med indkøbsordrer");
 
   await db
     .delete(supplierCatalogItems)

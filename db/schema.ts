@@ -703,3 +703,34 @@ export const supplierCatalogItems = pgTable("supplier_catalog_items", {
   unitPrice: real("unit_price").notNull(),
   importedAt: timestamp("imported_at").notNull().defaultNow(),
 });
+
+export const purchaseOrderStatusEnum = pgEnum("purchase_order_status", ["draft", "sent", "confirmed", "received"]);
+
+// supplierId has no onDelete (NO ACTION/restrict) by design - deleteSupplier
+// in lib/data/suppliers.ts explicitly rejects deleting a supplier that still
+// has purchase orders, rather than letting the DB throw a raw FK violation.
+export const purchaseOrders = pgTable("purchase_orders", {
+  id: serial("id").primaryKey(),
+  organizationId: integer("organization_id").notNull().references(() => organizations.id),
+  projectId: integer("project_id").references(() => projects.id, { onDelete: "set null" }),
+  supplierId: integer("supplier_id").notNull().references(() => suppliers.id),
+  status: purchaseOrderStatusEnum("status").notNull().default("draft"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  sentAt: timestamp("sent_at"),
+  confirmedAt: timestamp("confirmed_at"),
+  receivedAt: timestamp("received_at"),
+});
+
+// unitPrice/lineTotal are snapshotted at creation time (copied from the
+// catalog item or typed manually) - never recomputed from the live catalog
+// price afterward, so a later supplier price change doesn't retroactively
+// alter an already-placed order.
+export const purchaseOrderLineItems = pgTable("purchase_order_line_items", {
+  id: serial("id").primaryKey(),
+  purchaseOrderId: integer("purchase_order_id").notNull().references(() => purchaseOrders.id, { onDelete: "cascade" }),
+  catalogItemId: integer("catalog_item_id").references(() => supplierCatalogItems.id, { onDelete: "set null" }),
+  description: text("description").notNull(),
+  quantity: real("quantity").notNull(),
+  unitPrice: real("unit_price").notNull(),
+  lineTotal: real("line_total").notNull(),
+});
