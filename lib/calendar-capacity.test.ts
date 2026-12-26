@@ -1,5 +1,10 @@
 import { describe, it, expect } from "vitest";
-import { computeWeeklyMinutesByCarpenter, buildCapacityRows, findConflictingEntryIds } from "./calendar-capacity";
+import {
+  computeWeeklyMinutesByCarpenter,
+  buildCapacityRows,
+  findConflictingEntryIds,
+  hasOverlappingEntry,
+} from "./calendar-capacity";
 
 describe("computeWeeklyMinutesByCarpenter", () => {
   it("sums minutes per carpenter across multiple entries", () => {
@@ -51,5 +56,36 @@ describe("findConflictingEntryIds", () => {
       { id: 3, userId: 10, date: "2026-09-10", startTime: "08:00", endTime: "16:00" },
     ]);
     expect(conflicts.size).toBe(0);
+  });
+});
+
+describe("hasOverlappingEntry", () => {
+  it("flags a new candidate shift that overlaps an existing entry for the same carpenter and day", () => {
+    const existing = [{ id: 1, userId: 10, date: "2026-09-09", startTime: "08:00", endTime: "12:00" }];
+    const candidate = { id: 0, userId: 10, date: "2026-09-09", startTime: "10:00", endTime: "14:00" };
+    expect(hasOverlappingEntry(candidate, existing)).toBe(true);
+  });
+
+  it("does not flag a candidate for a different carpenter or a different day", () => {
+    const existing = [{ id: 1, userId: 10, date: "2026-09-09", startTime: "08:00", endTime: "12:00" }];
+    expect(hasOverlappingEntry({ id: 0, userId: 11, date: "2026-09-09", startTime: "10:00", endTime: "14:00" }, existing)).toBe(
+      false
+    );
+    expect(hasOverlappingEntry({ id: 0, userId: 10, date: "2026-09-10", startTime: "10:00", endTime: "14:00" }, existing)).toBe(
+      false
+    );
+  });
+
+  it("does not flag back-to-back shifts that only touch at the boundary", () => {
+    const existing = [{ id: 1, userId: 10, date: "2026-09-09", startTime: "08:00", endTime: "12:00" }];
+    expect(hasOverlappingEntry({ id: 0, userId: 10, date: "2026-09-09", startTime: "12:00", endTime: "16:00" }, existing)).toBe(
+      false
+    );
+  });
+
+  it("excludes the candidate's own id, so editing a shift does not conflict with its own prior state", () => {
+    const existing = [{ id: 1, userId: 10, date: "2026-09-09", startTime: "08:00", endTime: "12:00" }];
+    const candidate = { id: 1, userId: 10, date: "2026-09-09", startTime: "09:00", endTime: "13:00" };
+    expect(hasOverlappingEntry(candidate, existing)).toBe(false);
   });
 });

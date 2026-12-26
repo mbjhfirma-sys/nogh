@@ -42,6 +42,25 @@ export function buildCapacityRows(
   }));
 }
 
+/**
+ * Whether a candidate shift (not necessarily saved yet) overlaps an
+ * existing entry for the same carpenter and day. Excludes any existing
+ * entry sharing the candidate's own id, so checking a shift being edited
+ * against the full entry list it's already a member of never conflicts
+ * with its own prior state - pass id: 0 (or any id no real entry has) for
+ * a brand-new, not-yet-created shift.
+ */
+export function hasOverlappingEntry(candidate: CapacityScheduleEntry, entries: CapacityScheduleEntry[]): boolean {
+  return entries.some(
+    (entry) =>
+      entry.id !== candidate.id &&
+      entry.userId === candidate.userId &&
+      entry.date === candidate.date &&
+      toMinutes(entry.startTime) < toMinutes(candidate.endTime) &&
+      toMinutes(candidate.startTime) < toMinutes(entry.endTime)
+  );
+}
+
 /** IDs of entries that overlap another entry for the same carpenter on the same day. */
 export function findConflictingEntryIds(entries: CapacityScheduleEntry[]): Set<number> {
   const conflicts = new Set<number>();
