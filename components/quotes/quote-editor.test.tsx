@@ -106,7 +106,7 @@ describe("QuoteEditor", () => {
       title: "Nyt tag",
       discountPercent: 10,
       lineItems: [
-        { description: "Tømrerarbejde", category: "", quantity: 2, unit: "", costPricePerUnit: 100, sellPricePerUnit: 200 },
+        { description: "Tømrerarbejde", category: "", quantity: 2, unit: "", costPricePerUnit: 100, sellPricePerUnit: 200, sectionName: null },
       ],
     });
   });
@@ -143,7 +143,7 @@ describe("QuoteEditor", () => {
       title: "Ny titel",
       discountPercent: 15,
       lineItems: [
-        { description: "Materialer", category: "", quantity: 5, unit: "stk", costPricePerUnit: 100, sellPricePerUnit: 150 },
+        { description: "Materialer", category: "", quantity: 5, unit: "stk", costPricePerUnit: 100, sellPricePerUnit: 150, sectionName: null },
       ],
     });
   });
@@ -163,5 +163,33 @@ describe("QuoteEditor", () => {
     expect(screen.getByText("Kun kladder kan redigeres.")).toBeInTheDocument();
     expect(inputs(container).title.disabled).toBe(true);
     expect(screen.queryByText("Gem")).not.toBeInTheDocument();
+  });
+
+  it("groups rows under a section heading once a section name is set, and keeps a blank section ungrouped at the top", () => {
+    render(<QuoteEditor customers={customers} />);
+
+    fireEvent.click(screen.getByText("Tilføj linje"));
+    const sections = () => screen.getAllByLabelText("Sektion");
+    expect(screen.queryByText("Materialer")).not.toBeInTheDocument();
+
+    fireEvent.change(sections()[1], { target: { value: "Materialer" } });
+
+    expect(screen.getByText("Materialer")).toBeInTheDocument();
+  });
+
+  it("includes each row's sectionName (or null when blank) in the submitted payload", async () => {
+    vi.mocked(createQuoteAction).mockResolvedValue({ data: { id: 1 } as never });
+    const { container } = render(<QuoteEditor customers={customers} />);
+    const { customer } = selects(container);
+    fireEvent.change(customer, { target: { value: "1" } });
+
+    fireEvent.change(screen.getAllByLabelText("Beskrivelse")[0], { target: { value: "Fliser" } });
+    fireEvent.change(screen.getAllByLabelText("Sektion")[0], { target: { value: "Materialer" } });
+
+    fireEvent.click(screen.getByText("Opret tilbud"));
+
+    await waitFor(() => expect(createQuoteAction).toHaveBeenCalledTimes(1));
+    const call = vi.mocked(createQuoteAction).mock.calls[0][0];
+    expect(call.lineItems[0].sectionName).toBe("Materialer");
   });
 });

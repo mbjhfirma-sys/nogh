@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
 import { listCustomerAddressesAction } from "@/app/(owner)/projekter/actions";
 import { createQuoteAction, updateQuoteDraftAction } from "@/app/(owner)/tilbud/actions";
-import { computeQuoteTotals, type QuoteLineItemInput } from "@/lib/quote-calculations";
+import { computeQuoteTotals, groupLineItemsBySection, type QuoteLineItemInput } from "@/lib/quote-calculations";
 import { QuoteTotalsCard } from "./quote-totals-card";
 import { useReportUnsavedQuoteChanges } from "./quote-unsaved-changes";
 import type { Customer, CustomerAddress } from "@/lib/data/customers";
@@ -21,6 +21,7 @@ type LineItemRow = {
   unit: string;
   costPricePerUnit: string;
   sellPricePerUnit: string;
+  sectionName: string;
 };
 
 function toNumber(value: string): number {
@@ -29,7 +30,16 @@ function toNumber(value: string): number {
 }
 
 function emptyRow(key: string): LineItemRow {
-  return { key, description: "", category: "", quantity: "1", unit: "", costPricePerUnit: "0", sellPricePerUnit: "0" };
+  return {
+    key,
+    description: "",
+    category: "",
+    quantity: "1",
+    unit: "",
+    costPricePerUnit: "0",
+    sellPricePerUnit: "0",
+    sectionName: "",
+  };
 }
 
 function rowsFromQuote(quoteLineItems: QuoteLineItem[], makeKey: () => string): LineItemRow[] {
@@ -42,6 +52,7 @@ function rowsFromQuote(quoteLineItems: QuoteLineItem[], makeKey: () => string): 
     unit: item.unit ?? "",
     costPricePerUnit: String(item.costPricePerUnit),
     sellPricePerUnit: String(item.sellPricePerUnit),
+    sectionName: item.sectionName ?? "",
   }));
 }
 
@@ -155,6 +166,7 @@ export function QuoteEditor({
     description: string;
     category: string;
     unit: string;
+    sectionName: string | null;
   })[] = lineItems.map((row) => ({
     description: row.description,
     category: row.category,
@@ -162,6 +174,7 @@ export function QuoteEditor({
     unit: row.unit,
     costPricePerUnit: toNumber(row.costPricePerUnit),
     sellPricePerUnit: toNumber(row.sellPricePerUnit),
+    sectionName: row.sectionName || null,
   }));
   const parsedDiscount = discountPercent === "" ? null : toNumber(discountPercent);
   const totals = computeQuoteTotals(parsedLineItems, parsedDiscount);
@@ -291,97 +304,119 @@ export function QuoteEditor({
           <span className="w-20 font-label-md text-[11px] text-on-surface-variant uppercase">Enhed</span>
           <span className="w-24 font-label-md text-[11px] text-on-surface-variant uppercase">Kostpris/enhed</span>
           <span className="w-24 font-label-md text-[11px] text-on-surface-variant uppercase">Salgspris/enhed</span>
+          <span className="w-32 font-label-md text-[11px] text-on-surface-variant uppercase">Sektion</span>
           <span className="w-[68px]" />
         </div>
-        <div className="space-y-2">
-          {lineItems.map((row, index) => (
-            <div key={row.key} className="flex flex-wrap items-center gap-2">
-              <div className="flex-[2] min-w-[160px]">
-                <Input
-                  aria-label="Beskrivelse"
-                  placeholder="Beskrivelse"
-                  value={row.description}
-                  disabled={disabled}
-                  onChange={(e) => updateRow(row.key, { description: e.target.value })}
-                />
-              </div>
-              <div className="w-28">
-                <Input
-                  aria-label="Kategori"
-                  placeholder="Kategori"
-                  value={row.category}
-                  disabled={disabled}
-                  onChange={(e) => updateRow(row.key, { category: e.target.value })}
-                />
-              </div>
-              <div className="w-20">
-                <Input
-                  aria-label="Antal"
-                  type="number"
-                  step="any"
-                  value={row.quantity}
-                  disabled={disabled}
-                  onChange={(e) => updateRow(row.key, { quantity: e.target.value })}
-                />
-              </div>
-              <div className="w-20">
-                <Input
-                  aria-label="Enhed"
-                  placeholder="Enhed"
-                  value={row.unit}
-                  disabled={disabled}
-                  onChange={(e) => updateRow(row.key, { unit: e.target.value })}
-                />
-              </div>
-              <div className="w-24">
-                <Input
-                  aria-label="Kostpris pr. enhed"
-                  type="number"
-                  step="any"
-                  value={row.costPricePerUnit}
-                  disabled={disabled}
-                  onChange={(e) => updateRow(row.key, { costPricePerUnit: e.target.value })}
-                />
-              </div>
-              <div className="w-24">
-                <Input
-                  aria-label="Salgspris pr. enhed"
-                  type="number"
-                  step="any"
-                  value={row.sellPricePerUnit}
-                  disabled={disabled}
-                  onChange={(e) => updateRow(row.key, { sellPricePerUnit: e.target.value })}
-                />
-              </div>
-              <div className="flex gap-1">
-                <button
-                  type="button"
-                  aria-label="Flyt op"
-                  disabled={disabled || index === 0}
-                  onClick={() => moveRow(row.key, -1)}
-                  className="disabled:opacity-30 text-on-surface-variant hover:text-primary"
-                >
-                  <span className="material-symbols-outlined text-[18px]">arrow_upward</span>
-                </button>
-                <button
-                  type="button"
-                  aria-label="Flyt ned"
-                  disabled={disabled || index === lineItems.length - 1}
-                  onClick={() => moveRow(row.key, 1)}
-                  className="disabled:opacity-30 text-on-surface-variant hover:text-primary"
-                >
-                  <span className="material-symbols-outlined text-[18px]">arrow_downward</span>
-                </button>
-                <button
-                  type="button"
-                  aria-label="Fjern linje"
-                  disabled={disabled}
-                  onClick={() => removeRow(row.key)}
-                  className="disabled:opacity-30 text-error hover:text-error/80"
-                >
-                  <span className="material-symbols-outlined text-[18px]">delete</span>
-                </button>
-              </div>
+        <div className="space-y-4">
+          {groupLineItemsBySection(
+            lineItems.map((row, position) => ({ ...row, position, sectionName: row.sectionName || null }))
+          ).map((group) => (
+            <div key={group.sectionName ?? "__ungrouped__"} className="space-y-2">
+              {group.sectionName !== null && (
+                <h4 className="font-label-md text-label-md text-on-surface-variant">{group.sectionName}</h4>
+              )}
+              {group.items.map((row) => {
+                const index = lineItems.findIndex((r) => r.key === row.key);
+                return (
+                  <div key={row.key} className="flex flex-wrap items-center gap-2">
+                    <div className="flex-[2] min-w-[160px]">
+                      <Input
+                        aria-label="Beskrivelse"
+                        placeholder="Beskrivelse"
+                        value={row.description}
+                        disabled={disabled}
+                        onChange={(e) => updateRow(row.key, { description: e.target.value })}
+                      />
+                    </div>
+                    <div className="w-28">
+                      <Input
+                        aria-label="Kategori"
+                        placeholder="Kategori"
+                        value={row.category}
+                        disabled={disabled}
+                        onChange={(e) => updateRow(row.key, { category: e.target.value })}
+                      />
+                    </div>
+                    <div className="w-20">
+                      <Input
+                        aria-label="Antal"
+                        type="number"
+                        step="any"
+                        value={row.quantity}
+                        disabled={disabled}
+                        onChange={(e) => updateRow(row.key, { quantity: e.target.value })}
+                      />
+                    </div>
+                    <div className="w-20">
+                      <Input
+                        aria-label="Enhed"
+                        placeholder="Enhed"
+                        value={row.unit}
+                        disabled={disabled}
+                        onChange={(e) => updateRow(row.key, { unit: e.target.value })}
+                      />
+                    </div>
+                    <div className="w-24">
+                      <Input
+                        aria-label="Kostpris pr. enhed"
+                        type="number"
+                        step="any"
+                        value={row.costPricePerUnit}
+                        disabled={disabled}
+                        onChange={(e) => updateRow(row.key, { costPricePerUnit: e.target.value })}
+                      />
+                    </div>
+                    <div className="w-24">
+                      <Input
+                        aria-label="Salgspris pr. enhed"
+                        type="number"
+                        step="any"
+                        value={row.sellPricePerUnit}
+                        disabled={disabled}
+                        onChange={(e) => updateRow(row.key, { sellPricePerUnit: e.target.value })}
+                      />
+                    </div>
+                    <div className="w-32">
+                      <Input
+                        aria-label="Sektion"
+                        placeholder="Sektion (valgfri)"
+                        value={row.sectionName ?? ""}
+                        disabled={disabled}
+                        onChange={(e) => updateRow(row.key, { sectionName: e.target.value })}
+                      />
+                    </div>
+                    <div className="flex gap-1">
+                      <button
+                        type="button"
+                        aria-label="Flyt op"
+                        disabled={disabled || index === 0}
+                        onClick={() => moveRow(row.key, -1)}
+                        className="disabled:opacity-30 text-on-surface-variant hover:text-primary"
+                      >
+                        <span className="material-symbols-outlined text-[18px]">arrow_upward</span>
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="Flyt ned"
+                        disabled={disabled || index === lineItems.length - 1}
+                        onClick={() => moveRow(row.key, 1)}
+                        className="disabled:opacity-30 text-on-surface-variant hover:text-primary"
+                      >
+                        <span className="material-symbols-outlined text-[18px]">arrow_downward</span>
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="Fjern linje"
+                        disabled={disabled}
+                        onClick={() => removeRow(row.key)}
+                        className="disabled:opacity-30 text-error hover:text-error/80"
+                      >
+                        <span className="material-symbols-outlined text-[18px]">delete</span>
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           ))}
         </div>

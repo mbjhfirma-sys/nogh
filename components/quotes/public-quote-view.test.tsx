@@ -94,4 +94,44 @@ describe("PublicQuoteView", () => {
     expect(container.textContent?.toLowerCase()).not.toContain("dækning");
     expect(container.textContent?.toLowerCase()).not.toContain("kostpris");
   });
+
+  it("renders a section heading above items that share a sectionName", () => {
+    render(
+      <PublicQuoteView
+        quote={{
+          ...baseQuote(),
+          lineItems: [
+            lineItem({ description: "Fliser", sectionName: "Materialer" }),
+            lineItem({ description: "Arbejdsløn", sectionName: null }),
+          ],
+          organizationName: "Hansens Snedkeri",
+          customerName: "Mette Nielsen",
+          customerAddress: null,
+        }}
+      />
+    );
+
+    expect(screen.getByText("Materialer")).toBeInTheDocument();
+  });
+
+  it("renders no section heading when no line item has a sectionName (pre-existing quote)", () => {
+    const { container } = render(
+      <PublicQuoteView
+        quote={{
+          ...baseQuote(),
+          lineItems: [
+            lineItem({ description: "Træ", sectionName: null }),
+            lineItem({ description: "Søm", sectionName: null }),
+          ],
+          organizationName: "Hansens Snedkeri",
+          customerName: "Mette Nielsen",
+          customerAddress: null,
+        }}
+      />
+    );
+
+    expect(container.textContent).not.toContain("Materialer");
+    expect(screen.getByText("Træ")).toBeInTheDocument();
+    expect(screen.getByText("Søm")).toBeInTheDocument();
+  });
 });

@@ -118,4 +118,33 @@ describe("renderQuotePdf", () => {
     expect(text).toContain("Hansens Snedkeri");
     expect(text).not.toContain("Simpledesk");
   });
+
+  it("renders a section heading above items that share a sectionName", async () => {
+    const buffer = await renderQuotePdf({
+      quote: { quoteNumber: "2026-0004", version: 1, title: "Badeværelse", discountPercent: null },
+      organizationName: "Tømrerfirmaet Jensen",
+      customerName: "Mette Nielsen",
+      customerAddress: null,
+      lineItems: [
+        lineItem({ description: "Fliser", sectionName: "Materialer" }),
+        lineItem({ description: "Arbejdsløn", sectionName: null }),
+      ],
+    });
+    const text = extractPdfText(buffer);
+    expect(text).toContain("Materialer");
+  });
+
+  it("renders no section heading when no line item has a sectionName (pre-existing quote)", async () => {
+    const buffer = await renderQuotePdf({
+      quote: { quoteNumber: "2026-0005", version: 1, title: "Carport", discountPercent: null },
+      organizationName: "Tømrerfirmaet Jensen",
+      customerName: "Mette Nielsen",
+      customerAddress: null,
+      lineItems: [lineItem({ description: "Træ", sectionName: null }), lineItem({ description: "Søm", sectionName: null })],
+    });
+    const text = extractPdfText(buffer);
+    expect(text).not.toContain("Materialer");
+    expect(text).toContain("Træ");
+    expect(text).toContain("Søm");
+  });
 });
