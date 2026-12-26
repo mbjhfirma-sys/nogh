@@ -8,6 +8,7 @@ import { Card } from "@/components/ui/card";
 import { useToast } from "@/components/ui/toast";
 import { formatCopenhagenDayLabel } from "@/lib/time";
 import { NewInquiryDialog } from "./new-inquiry-dialog";
+import { ImportInquiriesDialog } from "./import-inquiries-dialog";
 import {
   sendInquiryFollowUpAction,
   updateInquiryStatusAction,
@@ -117,7 +118,10 @@ export function InquiryList({
             {inquiries.length} henvendelse{inquiries.length === 1 ? "" : "r"}
           </p>
         </div>
-        <NewInquiryDialog customers={customers} />
+        <div className="flex items-center gap-3">
+          <ImportInquiriesDialog />
+          <NewInquiryDialog customers={customers} />
+        </div>
       </div>
 
       <div className="flex flex-wrap gap-2">

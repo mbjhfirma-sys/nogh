@@ -20,6 +20,10 @@ vi.mock("@/lib/data/customer-inquiries", () => ({
   linkInquiryToCustomer: vi.fn(),
   convertInquiryToQuote: vi.fn(),
 }));
+vi.mock("@/lib/data/customer-inquiries-import", () => ({
+  parseInquiryCsv: vi.fn(),
+  bulkImportInquiries: vi.fn(),
+}));
 vi.mock("@/lib/data/customers", () => ({
   getCustomerDetail: vi.fn(),
 }));
@@ -36,6 +40,7 @@ import {
   convertInquiryToQuoteAction,
   linkInquiryToCustomerAction,
   updateInquiryDetailsAction,
+  importInquiriesAction,
 } from "./actions";
 import {
   listInquiries,
@@ -44,6 +49,7 @@ import {
   linkInquiryToCustomer,
   updateInquiryDetails,
 } from "@/lib/data/customer-inquiries";
+import { parseInquiryCsv, bulkImportInquiries } from "@/lib/data/customer-inquiries-import";
 import { getCustomerDetail } from "@/lib/data/customers";
 import { sendEmailToCustomer, sendSmsToCustomer } from "@/lib/data/customer-communications";
 import { sendEmail } from "@/lib/email";
@@ -229,5 +235,35 @@ describe("updateInquiryDetailsAction", () => {
   it("returns the error on failure", async () => {
     vi.mocked(updateInquiryDetails).mockRejectedValue(new Error("Inquiry not found"));
     expect((await updateInquiryDetailsAction(1, { priority: "low" })).error).toBe("Inquiry not found");
+  });
+});
+
+describe("importInquiriesAction", () => {
+  function fileFormData(content: string, name = "henvendelser.csv") {
+    const fd = new FormData();
+    fd.set("file", new File([content], name, { type: "text/csv" }));
+    return fd;
+  }
+
+  it("rejects when no file is given", async () => {
+    const result = await importInquiriesAction(new FormData());
+    expect(result.error).toBe("Vælg en CSV-fil");
+  });
+
+  it("parses the file and reports created/failures on success", async () => {
+    vi.mocked(parseInquiryCsv).mockReturnValue([{ subject: "Nyt tag" }]);
+    vi.mocked(bulkImportInquiries).mockResolvedValue({ created: 1, failures: [] });
+    const result = await importInquiriesAction(fileFormData("subject\nNyt tag"));
+    expect(result.created).toBe(1);
+    expect(result.failures).toEqual([]);
+    expect(result.error).toBeUndefined();
+  });
+
+  it("returns an error if reading the file throws", async () => {
+    vi.mocked(parseInquiryCsv).mockImplementation(() => {
+      throw new Error("Ugyldig CSV");
+    });
+    const result = await importInquiriesAction(fileFormData("not a csv"));
+    expect(result.error).toBe("Ugyldig CSV");
   });
 });

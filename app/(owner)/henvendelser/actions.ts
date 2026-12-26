@@ -12,6 +12,7 @@ import {
   convertInquiryToQuote,
   type CustomerInquiry,
 } from "@/lib/data/customer-inquiries";
+import { parseInquiryCsv, bulkImportInquiries } from "@/lib/data/customer-inquiries-import";
 import { getCustomerDetail } from "@/lib/data/customers";
 import { sendEmailToCustomer, sendSmsToCustomer } from "@/lib/data/customer-communications";
 import { sendEmail } from "@/lib/email";
@@ -174,5 +175,30 @@ export async function convertInquiryToQuoteAction(inquiryId: number): Promise<Co
     return { quoteId };
   } catch (err) {
     return { error: err instanceof Error ? err.message : "Kunne ikke konvertere henvendelse til tilbud" };
+  }
+}
+
+export type ImportInquiriesResult = {
+  created?: number;
+  failures?: { row: number; reason: string }[];
+  error?: string;
+};
+
+export async function importInquiriesAction(formData: FormData): Promise<ImportInquiriesResult> {
+  const file = formData.get("file");
+  if (!(file instanceof File) || file.size === 0) {
+    return { error: "Vælg en CSV-fil" };
+  }
+
+  const session = await requireOwnerSession();
+  try {
+    const csvText = await file.text();
+    const rows = parseInquiryCsv(csvText);
+    const { created, failures } = await bulkImportInquiries(session, rows);
+    revalidatePath("/henvendelser");
+    notifyChange();
+    return { created, failures };
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : "Kunne ikke læse CSV-filen" };
   }
 }
