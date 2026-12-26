@@ -221,6 +221,39 @@ describe("updatePhotoTag", () => {
 
     await expect(updatePhotoTag(sessionFor(carpenter), photo.id, { checklistItemId: item.id })).rejects.toThrow(QA_CHECKLIST_NOT_DRAFT);
   });
+
+  it("rejects a checklistItemId belonging to a different project's checklist", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const projectA = await createTestProject({ name: "Project A" });
+    cleanupProjects.push(projectA.id);
+    const projectB = await createTestProject({ name: "Project B" });
+    cleanupProjects.push(projectB.id);
+
+    const checklistB = await createQaChecklist(sessionFor(owner), projectB.id);
+    const itemOnB = await addChecklistItem(sessionFor(owner), checklistB.id, "Tjek fundament på B");
+    const photoOnA = await createProjectPhoto(sessionFor(owner), projectA.id, { blobUrl: "https://example/a.jpg" });
+
+    await expect(updatePhotoTag(sessionFor(owner), photoOnA.id, { checklistItemId: itemOnB.id })).rejects.toThrow(
+      "QA-punkt findes ikke på dette projekt"
+    );
+  });
+
+  it("rejects a pairedPhotoId belonging to a different project", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const projectA = await createTestProject({ name: "Project A" });
+    cleanupProjects.push(projectA.id);
+    const projectB = await createTestProject({ name: "Project B" });
+    cleanupProjects.push(projectB.id);
+
+    const photoOnA = await createProjectPhoto(sessionFor(owner), projectA.id, { blobUrl: "https://example/a.jpg" });
+    const photoOnB = await createProjectPhoto(sessionFor(owner), projectB.id, { blobUrl: "https://example/b.jpg" });
+
+    await expect(updatePhotoTag(sessionFor(owner), photoOnA.id, { pairedPhotoId: photoOnB.id })).rejects.toThrow(
+      "Billede findes ikke på dette projekt"
+    );
+  });
 });
 
 describe("organization boundary", () => {

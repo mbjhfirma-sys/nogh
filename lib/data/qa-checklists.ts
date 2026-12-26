@@ -152,11 +152,17 @@ export async function sendQaChecklist(session: AppSession, checklistId: number):
   }
 
   const accessToken = randomBytes(32).toString("base64url");
+  // Guarded on status = 'draft' in the WHERE itself, not just the
+  // requireDraftChecklist check above - without it, two concurrent sends
+  // (e.g. a doubled click) could both pass that read-then-check and both
+  // reach this update, the second silently overwriting the first's
+  // accessToken with no error to either caller.
   const [sent] = await db
     .update(qaChecklists)
     .set({ status: "sent", accessToken, sentAt: new Date() })
-    .where(eq(qaChecklists.id, checklistId))
+    .where(and(eq(qaChecklists.id, checklistId), eq(qaChecklists.status, "draft")))
     .returning();
+  if (!sent) throw new Error(QA_CHECKLIST_NOT_DRAFT);
   return sent;
 }
 
