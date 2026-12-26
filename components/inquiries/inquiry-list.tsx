@@ -1,13 +1,21 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { useToast } from "@/components/ui/toast";
 import { formatCopenhagenDayLabel } from "@/lib/time";
 import { NewInquiryDialog } from "./new-inquiry-dialog";
-import { sendInquiryFollowUpAction, updateInquiryStatusAction } from "@/app/(owner)/henvendelser/actions";
+import { ImportInquiriesDialog } from "./import-inquiries-dialog";
+import {
+  sendInquiryFollowUpAction,
+  updateInquiryStatusAction,
+  convertInquiryToQuoteAction,
+  linkInquiryToCustomerAction,
+} from "@/app/(owner)/henvendelser/actions";
 import type { CustomerInquiry } from "@/lib/data/customer-inquiries";
 import type { Customer } from "@/lib/data/customers";
 
@@ -16,17 +24,25 @@ type StatusFilter = "all" | CustomerInquiry["status"];
 const STATUS_LABELS: Record<CustomerInquiry["status"], string> = {
   new: "Ny",
   contacted: "Kontaktet",
+  quoted: "Tilbud sendt",
   converted: "Konverteret",
   closed: "Lukket",
 };
 
-const STATUS_ORDER: CustomerInquiry["status"][] = ["new", "contacted", "converted", "closed"];
+const STATUS_ORDER: CustomerInquiry["status"][] = ["new", "contacted", "quoted", "converted", "closed"];
 
 const STATUS_BADGE_VARIANT: Record<CustomerInquiry["status"], "primary" | "neutral" | "success"> = {
   new: "primary",
   contacted: "neutral",
+  quoted: "neutral",
   converted: "success",
   closed: "neutral",
+};
+
+const PRIORITY_LABELS: Record<"low" | "medium" | "high", string> = {
+  low: "Lav",
+  medium: "Mellem",
+  high: "Høj",
 };
 
 export function InquiryList({
@@ -41,9 +57,11 @@ export function InquiryList({
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [composerInquiryId, setComposerInquiryId] = useState<number | null>(null);
   const [pendingInquiryId, setPendingInquiryId] = useState<number | null>(null);
+  const [pickedCustomerByInquiry, setPickedCustomerByInquiry] = useState<Record<number, string>>({});
   const { showToast } = useToast();
+  const router = useRouter();
 
-  async function handleStatusChange(inquiryId: number, status: "converted" | "closed") {
+  async function handleStatusChange(inquiryId: number, status: "closed") {
     setPendingInquiryId(inquiryId);
     try {
       const result = await updateInquiryStatusAction(inquiryId, status);
@@ -51,8 +69,31 @@ export function InquiryList({
         showToast(result.error, "error");
       } else {
         setComposerInquiryId((current) => (current === inquiryId ? null : current));
-        showToast(status === "converted" ? "Henvendelse markeret som konverteret" : "Henvendelse markeret som lukket");
+        showToast("Henvendelse markeret som lukket");
       }
+    } finally {
+      setPendingInquiryId(null);
+    }
+  }
+
+  async function handleConvert(inquiry: CustomerInquiry) {
+    setPendingInquiryId(inquiry.id);
+    try {
+      if (inquiry.customerId === null) {
+        const pickedId = pickedCustomerByInquiry[inquiry.id];
+        if (!pickedId) return;
+        const linkResult = await linkInquiryToCustomerAction(inquiry.id, Number(pickedId));
+        if (linkResult.error) {
+          showToast(linkResult.error, "error");
+          return;
+        }
+      }
+      const result = await convertInquiryToQuoteAction(inquiry.id);
+      if (result.error) {
+        showToast(result.error, "error");
+        return;
+      }
+      router.push(`/tilbud/${result.quoteId}`);
     } finally {
       setPendingInquiryId(null);
     }
@@ -78,7 +119,10 @@ export function InquiryList({
             {inquiries.length} henvendelse{inquiries.length === 1 ? "" : "r"}
           </p>
         </div>
-        <NewInquiryDialog customers={customers} />
+        <div className="flex items-center gap-3">
+          <ImportInquiriesDialog />
+          <NewInquiryDialog customers={customers} />
+        </div>
       </div>
 
       <div className="flex flex-wrap gap-2">
@@ -139,11 +183,28 @@ export function InquiryList({
                         <div className="flex flex-col items-end gap-1 shrink-0">
                           <Badge variant={STATUS_BADGE_VARIANT[inquiry.status]}>{STATUS_LABELS[inquiry.status]}</Badge>
                           {isOverdue && <Badge variant="error">Opfølgning overskredet</Badge>}
+                          {inquiry.convertedQuoteId !== null && (
+                            <Link
+                              href={`/tilbud/${inquiry.convertedQuoteId}`}
+                              className="font-label-md text-label-md text-primary hover:underline"
+                            >
+                              Se tilbud
+                            </Link>
+                          )}
                         </div>
                       </div>
 
                       {inquiry.description && (
                         <p className="font-body-md text-body-md text-on-surface-variant">{inquiry.description}</p>
+                      )}
+
+                      {(inquiry.priority || inquiry.expectedValueDkk != null || inquiry.winProbabilityPercent != null || inquiry.expectedCloseDate) && (
+                        <p className="font-body-md text-[12px] text-on-surface-variant">
+                          {inquiry.priority && `Prioritet: ${PRIORITY_LABELS[inquiry.priority]}`}
+                          {inquiry.expectedValueDkk != null && ` · Forventet værdi: ${inquiry.expectedValueDkk} kr.`}
+                          {inquiry.winProbabilityPercent != null && ` · Sandsynlighed: ${inquiry.winProbabilityPercent}%`}
+                          {inquiry.expectedCloseDate && ` · Forventet lukning: ${inquiry.expectedCloseDate}`}
+                        </p>
                       )}
 
                       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -153,15 +214,35 @@ export function InquiryList({
                             : "Ingen opfølgningsdato"}
                         </p>
                         {canFollowUp && (
-                          <div className="flex flex-wrap justify-end gap-2">
-                            <Button
-                              type="button"
-                              variant="secondary"
-                              disabled={pendingInquiryId === inquiry.id}
-                              onClick={() => handleStatusChange(inquiry.id, "converted")}
-                            >
-                              Markér som konverteret
-                            </Button>
+                          <div className="flex flex-wrap items-center justify-end gap-2">
+                            {inquiry.customerId === null && (
+                              <select
+                                value={pickedCustomerByInquiry[inquiry.id] ?? ""}
+                                onChange={(e) =>
+                                  setPickedCustomerByInquiry((current) => ({ ...current, [inquiry.id]: e.target.value }))
+                                }
+                                className="bg-surface border border-outline-variant rounded-lg px-3 py-2 font-body-md text-body-md text-on-surface"
+                              >
+                                <option value="" disabled>
+                                  Vælg kunde…
+                                </option>
+                                {customers.map((c) => (
+                                  <option key={c.id} value={c.id}>
+                                    {c.name}
+                                  </option>
+                                ))}
+                              </select>
+                            )}
+                            {(inquiry.customerId !== null || pickedCustomerByInquiry[inquiry.id]) && (
+                              <Button
+                                type="button"
+                                variant="secondary"
+                                disabled={pendingInquiryId === inquiry.id}
+                                onClick={() => handleConvert(inquiry)}
+                              >
+                                Konvertér til tilbud
+                              </Button>
+                            )}
                             <Button
                               type="button"
                               variant="secondary"

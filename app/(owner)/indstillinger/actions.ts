@@ -2,7 +2,14 @@
 
 import { revalidatePath } from "next/cache";
 import { requireOwnerSession } from "@/lib/data/session";
-import { updateCompanySettings, updateWeeklyHoursTarget, updateBonusRatePerHour, updatePassword, updateOwnProfile } from "@/lib/data/settings";
+import {
+  updateCompanySettings,
+  updateWeeklyHoursTarget,
+  updateBonusRatePerHour,
+  updatePassword,
+  updateOwnProfile,
+  regeneratePublicFormKey,
+} from "@/lib/data/settings";
 import { createExternalContact, deleteExternalContact } from "@/lib/data/external-contacts";
 import { createRole, updateRole, deleteRole, type RoleWithGrants } from "@/lib/data/roles";
 import type { PermissionKey } from "@/lib/permissions";
@@ -164,4 +171,17 @@ export async function deleteRoleAction(roleId: number): Promise<SettingsActionRe
   revalidatePath("/indstillinger");
   revalidatePath("/medarbejdere");
   return {};
+}
+
+export type RegeneratePublicFormKeyResult = { key?: string; error?: string };
+
+export async function regeneratePublicFormKeyAction(): Promise<RegeneratePublicFormKeyResult> {
+  const session = await requireOwnerSession();
+  try {
+    const key = await regeneratePublicFormKey(session);
+    revalidatePath("/indstillinger");
+    return { key };
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : "Kunne ikke generere ny nøgle" };
+  }
 }

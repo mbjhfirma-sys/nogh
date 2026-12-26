@@ -10,9 +10,10 @@ import { BonusRateForm } from "./bonus-rate-form";
 import { IntegrationsPanel } from "./integrations-panel";
 import { ExternalContactsPanel } from "./external-contacts-panel";
 import { RolesPanel } from "./roles-panel";
+import { EmbedFormPanel } from "./embed-form-panel";
 import { updatePasswordAction } from "@/app/(owner)/indstillinger/actions";
 
-type Section = "firma" | "konto" | "sikkerhed" | "arbejdstid" | "bonus" | "roller" | "kontakter" | "integrationer";
+type Section = "firma" | "konto" | "sikkerhed" | "arbejdstid" | "bonus" | "roller" | "kontakter" | "formular" | "integrationer";
 
 const SECTIONS: { key: Section; label: string; icon: string; title: string; description: string }[] = [
   { key: "firma", label: "Firma", icon: "domain", title: "Firmaoplysninger", description: "Vises på fakturaer og i appens header." },
@@ -45,6 +46,13 @@ const SECTIONS: { key: Section; label: string; icon: string; title: string; desc
     icon: "contacts",
     title: "Eksterne kontakter",
     description: "Folk uden en konto i appen (fx ejendomsfunktionærer) - vises for tømrerne på deres Kontakter-side.",
+  },
+  {
+    key: "formular",
+    label: "Kontaktformular",
+    icon: "web",
+    title: "Indlejret kontaktformular",
+    description: "Modtag henvendelser direkte fra jeres egen hjemmeside.",
   },
   { key: "integrationer", label: "Integrationer", icon: "cable", title: "Integrationer", description: "Status på tilkoblede tjenester." },
 ];
@@ -80,6 +88,8 @@ export function SettingsNavigator({
   profile,
   externalContacts,
   roles,
+  publicFormKey,
+  appUrl,
 }: {
   companySettings: CompanySettings | null;
   weeklyHoursTarget: number;
@@ -87,6 +97,8 @@ export function SettingsNavigator({
   profile: OwnProfile;
   externalContacts: ExternalContact[];
   roles: Role[];
+  publicFormKey: string | null;
+  appUrl: string;
 }) {
   const [active, setActive] = useState<Section>("firma");
   const activeSection = SECTIONS.find((s) => s.key === active)!;
@@ -148,6 +160,7 @@ export function SettingsNavigator({
         {active === "bonus" && <BonusRateForm bonusRatePerHour={bonusRatePerHour} />}
         {active === "roller" && <RolesPanel roles={roles} />}
         {active === "kontakter" && <ExternalContactsPanel contacts={externalContacts} />}
+        {active === "formular" && <EmbedFormPanel initialKey={publicFormKey} appUrl={appUrl} />}
         {active === "integrationer" && <IntegrationsPanel />}
       </Card>
     </div>

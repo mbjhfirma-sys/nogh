@@ -34,6 +34,10 @@ async function main() {
   await db.delete(scheduleEntries);
   await db.delete(tasks);
   await db.delete(projectAssignments);
+  // customerInquiries.convertedQuoteId references quotes with no cascade, so
+  // it must be deleted before quotes - before quoteLineItems too, just to
+  // keep the two quote-related deletes adjacent.
+  await db.delete(customerInquiries);
   // Quotes reference customers, customerAddresses and projects, so they must
   // be deleted before all three - including the projects delete right below
   // (quotes is the referencing/child side of that FK, so it goes first even
@@ -57,9 +61,9 @@ async function main() {
   await db.delete(extraWorkCases);
   await db.delete(projects);
   // After projects (which reference customers and their addresses), before users
-  // (who authored the notes and communications).
+  // (who authored the notes and communications). customerInquiries is already
+  // deleted above, before quotes.
   await db.delete(customerCommunications);
-  await db.delete(customerInquiries);
   await db.delete(customerNotes);
   await db.delete(customerContacts);
   await db.delete(customerAddresses);

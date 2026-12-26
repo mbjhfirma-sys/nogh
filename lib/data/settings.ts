@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { organizations, users } from "@/db/schema";
@@ -158,6 +159,34 @@ export async function updateMyPhone(session: AppSession, phone: string) {
     .where(and(eq(users.id, session.user.id), eq(users.organizationId, session.user.organizationId)))
     .returning({ id: users.id, phone: users.phone });
   return updated;
+}
+
+/**
+ * Opaque token for the embeddable public contact-form endpoint (Phase C) -
+ * null until the owner first opens the embed-code panel. Same
+ * requireOwner/shape as getWeeklyHoursTarget's sibling functions above,
+ * except there is no non-owner read path: unlike those, this token is
+ * effectively a credential (anyone holding it can submit inquiries), so it
+ * is never exposed to a carpenter session.
+ */
+export async function getPublicFormKey(session: AppSession): Promise<string | null> {
+  requireOwner(session);
+  const [settings] = await db
+    .select({ publicFormKey: organizations.publicFormKey })
+    .from(organizations)
+    .where(eq(organizations.id, session.user.organizationId))
+    .limit(1);
+  return settings?.publicFormKey ?? null;
+}
+
+export async function regeneratePublicFormKey(session: AppSession): Promise<string> {
+  requireOwner(session);
+  const publicFormKey = randomBytes(32).toString("base64url");
+  await db
+    .update(organizations)
+    .set({ publicFormKey })
+    .where(eq(organizations.id, session.user.organizationId));
+  return publicFormKey;
 }
 
 export async function updatePassword(

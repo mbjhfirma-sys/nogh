@@ -14,6 +14,7 @@ vi.mock("@/app/(owner)/indstillinger/actions", () => ({
   createRoleAction: vi.fn(),
   updateRoleAction: vi.fn(),
   deleteRoleAction: vi.fn(),
+  regeneratePublicFormKeyAction: vi.fn(),
 }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 
@@ -24,6 +25,8 @@ const baseProps = {
   profile: { name: "Michael Hansen", username: "michael", email: null, phone: null },
   externalContacts: [],
   roles: [],
+  publicFormKey: null,
+  appUrl: "https://app.example.dk",
 };
 
 describe("SettingsNavigator", () => {

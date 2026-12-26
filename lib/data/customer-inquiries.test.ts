@@ -1,22 +1,43 @@
 import { describe, it, expect, afterEach } from "vitest";
 import { eq, inArray } from "drizzle-orm";
 import { createTestUser, deleteTestUser, createTestCustomer, deleteTestCustomer } from "@/db/test-helpers";
-import { customerInquiries, organizations } from "@/db/schema";
+import { customerInquiries, organizations, quotes, quoteLineItems, customerNotes } from "@/db/schema";
 import { db } from "@/db";
-import { listInquiries, createInquiry, updateInquiryStatus, getOverdueFollowUps } from "./customer-inquiries";
+import {
+  listInquiries,
+  createInquiry,
+  updateInquiryStatus,
+  updateInquiryDetails,
+  getOverdueFollowUps,
+  linkInquiryToCustomer,
+  convertInquiryToQuote,
+  INQUIRY_NO_CUSTOMER,
+  INQUIRY_ALREADY_CONVERTED,
+} from "./customer-inquiries";
+import { listCustomerNotes } from "./customer-notes";
+import { getQuoteDetail } from "./quotes";
 import type { AppSession } from "./session";
 
 const cleanupUsers: number[] = [];
 const cleanupCustomers: number[] = [];
 const cleanupOrgs: number[] = [];
 const cleanupInquiries: number[] = [];
+const cleanupQuotes: number[] = [];
 
 afterEach(async () => {
   const inquiryIds = cleanupInquiries.splice(0);
   if (inquiryIds.length > 0) {
     await db.delete(customerInquiries).where(inArray(customerInquiries.id, inquiryIds));
   }
-  for (const id of cleanupCustomers.splice(0)) await deleteTestCustomer(id);
+  const quoteIds = cleanupQuotes.splice(0);
+  if (quoteIds.length > 0) {
+    await db.delete(quoteLineItems).where(inArray(quoteLineItems.quoteId, quoteIds));
+    await db.delete(quotes).where(inArray(quotes.id, quoteIds));
+  }
+  for (const id of cleanupCustomers.splice(0)) {
+    await db.delete(customerNotes).where(eq(customerNotes.customerId, id));
+    await deleteTestCustomer(id);
+  }
   for (const id of cleanupUsers.splice(0)) await deleteTestUser(id);
   // Orgs last: users/customers/inquiries above still reference their organization_id.
   for (const id of cleanupOrgs.splice(0)) await db.delete(organizations).where(eq(organizations.id, id));
@@ -178,5 +199,145 @@ describe("customer-inquiries data layer", () => {
     }
     await updateInquiryStatus(session, ids[1], "contacted");
     expect((await listInquiries(session)).map((i) => i.id)).toEqual(ids);
+  });
+
+  it("createInquiry accepts the new pipeline fields", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const session = ownerSession(owner);
+
+    const inquiry = await createInquiry(session, {
+      subject: "Nyt tag",
+      winProbabilityPercent: 60,
+      expectedValueDkk: 85000,
+      priority: "high",
+      expectedCloseDate: "2027-03-01",
+    });
+    cleanupInquiries.push(inquiry.id);
+
+    expect(inquiry.winProbabilityPercent).toBe(60);
+    expect(inquiry.expectedValueDkk).toBe(85000);
+    expect(inquiry.priority).toBe("high");
+    expect(inquiry.expectedCloseDate).toBe("2027-03-01");
+  });
+
+  it("updateInquiryDetails updates only the pipeline fields, leaving status untouched", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const session = ownerSession(owner);
+    const inquiry = await createInquiry(session, { subject: "Nyt tag" });
+    cleanupInquiries.push(inquiry.id);
+
+    const updated = await updateInquiryDetails(session, inquiry.id, { priority: "medium" });
+    expect(updated.priority).toBe("medium");
+    expect(updated.status).toBe("new");
+  });
+
+  it("an inquiry can be set to the new quoted status", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const session = ownerSession(owner);
+    const inquiry = await createInquiry(session, { subject: "Nyt tag" });
+    cleanupInquiries.push(inquiry.id);
+
+    const updated = await updateInquiryStatus(session, inquiry.id, "quoted");
+    expect(updated.status).toBe("quoted");
+  });
+
+  it("getOverdueFollowUps still flags an overdue quoted inquiry", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const session = ownerSession(owner);
+    const past = new Date(Date.now() - 86_400_000);
+    const inquiry = await createInquiry(session, { subject: "Nyt tag", followUpAt: past });
+    cleanupInquiries.push(inquiry.id);
+
+    await updateInquiryStatus(session, inquiry.id, "quoted", { followUpAt: past });
+    const overdue = await getOverdueFollowUps(session);
+    expect(overdue.map((i) => i.id)).toContain(inquiry.id);
+  });
+
+  it("linkInquiryToCustomer attaches an existing customer", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const session = ownerSession(owner);
+    const customer = await createTestCustomer({ organizationId: owner.organizationId });
+    cleanupCustomers.push(customer.id);
+    const inquiry = await createInquiry(session, { subject: "Nyt tag" });
+    cleanupInquiries.push(inquiry.id);
+
+    const updated = await linkInquiryToCustomer(session, inquiry.id, customer.id);
+    expect(updated.customerId).toBe(customer.id);
+  });
+
+  it("linkInquiryToCustomer rejects a customer from another organization", async () => {
+    const [orgB] = await db.insert(organizations).values({ name: "Org B (link test)" }).returning();
+    cleanupOrgs.push(orgB.id);
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const session = ownerSession(owner);
+    const otherOrgCustomer = await createTestCustomer({ organizationId: orgB.id });
+    cleanupCustomers.push(otherOrgCustomer.id);
+    const inquiry = await createInquiry(session, { subject: "Nyt tag" });
+    cleanupInquiries.push(inquiry.id);
+
+    await expect(linkInquiryToCustomer(session, inquiry.id, otherOrgCustomer.id)).rejects.toThrow(
+      "Customer not found"
+    );
+  });
+
+  it("convertInquiryToQuote throws when no customer is linked", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const session = ownerSession(owner);
+    const inquiry = await createInquiry(session, { subject: "Nyt tag" });
+    cleanupInquiries.push(inquiry.id);
+
+    await expect(convertInquiryToQuote(session, inquiry.id)).rejects.toThrow(INQUIRY_NO_CUSTOMER);
+  });
+
+  it("convertInquiryToQuote creates a draft quote, a customer note, and marks the inquiry converted", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const session = ownerSession(owner);
+    const customer = await createTestCustomer({ organizationId: owner.organizationId });
+    cleanupCustomers.push(customer.id);
+    const inquiry = await createInquiry(session, {
+      subject: "Nyt tag",
+      description: "Kunden vil have et nyt tegltag inden efteråret",
+    });
+    cleanupInquiries.push(inquiry.id);
+
+    await linkInquiryToCustomer(session, inquiry.id, customer.id);
+    const { quoteId } = await convertInquiryToQuote(session, inquiry.id);
+    cleanupQuotes.push(quoteId);
+
+    const quote = await getQuoteDetail(session, quoteId);
+    expect(quote.customerId).toBe(customer.id);
+    expect(quote.title).toBe("Nyt tag");
+    expect(quote.status).toBe("draft");
+
+    const updatedInquiry = (await listInquiries(session)).find((i) => i.id === inquiry.id)!;
+    expect(updatedInquiry.status).toBe("converted");
+    expect(updatedInquiry.convertedQuoteId).toBe(quoteId);
+
+    const notes = await listCustomerNotes(session, customer.id);
+    expect(notes.some((n) => n.body === "Kunden vil have et nyt tegltag inden efteråret")).toBe(true);
+  });
+
+  it("convertInquiryToQuote on an already-converted inquiry throws", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const session = ownerSession(owner);
+    const customer = await createTestCustomer({ organizationId: owner.organizationId });
+    cleanupCustomers.push(customer.id);
+    const inquiry = await createInquiry(session, { subject: "Nyt tag" });
+    cleanupInquiries.push(inquiry.id);
+
+    await linkInquiryToCustomer(session, inquiry.id, customer.id);
+    const { quoteId } = await convertInquiryToQuote(session, inquiry.id);
+    cleanupQuotes.push(quoteId);
+
+    await expect(convertInquiryToQuote(session, inquiry.id)).rejects.toThrow(INQUIRY_ALREADY_CONVERTED);
   });
 });
