@@ -79,8 +79,19 @@ versus still unshipped on their own site.
   budget rollups exist; **actual customer-facing invoicing (generate and
   send an invoice, track paid/overdue) does not appear to be built yet** —
   flagged as a bigger gap than it might look from the feature name alone.
-- **Leads/pre-sale CRM** — none. Organizations-foundation added customers,
-  but there is no pipeline/stage/probability concept before a quote exists.
+- **Leads/pre-sale CRM** — smaller gap than first assumed. Confirmed by
+  reading the live code: `customerInquiries`
+  (`db/schema.ts:167-185`) already tracks inbound enquiries with a
+  4-stage status (`new`/`contacted`/`converted`/`closed`), a follow-up
+  date, contact info, and an optional link to a matched customer, with a
+  full owner-facing page already shipped (`app/(owner)/henvendelser/`:
+  list, create dialog, status updates, overdue-follow-up surfacing).
+  What's genuinely missing: win probability, expected value, priority,
+  and expected close date fields; a richer pipeline than the current
+  4 statuses; bulk import; an embeddable public contact-form endpoint;
+  and real one-click lead→quote conversion (today "converted" is just a
+  manually-set status with no actual quote created or data carried
+  over — `createQuote` takes no `inquiryId` at all).
 - **Mobile** — a carpenter-facing mobile web experience exists (Phase 3,
   bottom-tab nav), but it's a responsive web app, not an installable app
   with offline-first capture, geofence auto-check-in, or home-screen
@@ -173,13 +184,19 @@ quotes are the top-of-funnel moment — and the smallest true gap of any
 major area since the base module already ships.
 
 ### Phase C — Leads / pre-sale pipeline
-New subsystem: inbound leads (manual entry, bulk import, an embeddable
-contact-form script) carrying win probability, expected value, priority,
-expected close date, and a stage pipeline; one-click lead→quote conversion
-carrying over customer/notes. This is the one major area with zero
-existing foundation, so it's sequenced after the cheaper wins (A, B) but
-before the bigger net-new systems (materials/AP, invoicing) since it feeds
-quotes directly.
+**Sequencing correction, found reading the live schema**: this is not a
+net-new subsystem — `customerInquiries` and the Henvendelser page already
+ship basic inbound-enquiry tracking (4-stage status, follow-up date,
+contact info). This phase enriches it rather than building from zero: add
+win probability, expected value, priority, and expected close date
+fields; bulk import and an embeddable contact-form script for genuinely
+new lead capture; and real one-click lead→quote conversion that creates
+an actual quote carrying over customer/notes (today's "converted" status
+has no such wiring). Still sequenced after the cheaper wins (A, B) but
+before the bigger net-new systems (materials/AP, invoicing) since it
+feeds quotes directly — the existing data layer's organization-scoping
+and owner-only pattern (`requireOwner`, same as every other
+`lib/data/*.ts` file) is reused rather than rebuilt.
 
 ### Phase D — Scheduling: conflict detection + capacity
 Layer double-booking detection and booked-vs-available-hours capacity math
