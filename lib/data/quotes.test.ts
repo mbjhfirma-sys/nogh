@@ -941,6 +941,80 @@ describe("quotes data layer", () => {
       expect(row.accessToken).toBeNull();
       expect(row.followUpAt).toBeNull();
     });
+
+    // Own organization: these sweep by quoteNumber, which another test file
+    // could be handing out in the shared default organization right now.
+    async function setupVersionedQuote(createQuoteMocked: typeof createQuote, label: string) {
+      const owner = await createOwnerInNewOrg(cleanupOrgs, cleanupUsers, `Org (quotes.test ${label})`);
+      const customer = await createTestCustomer({ organizationId: owner.organizationId });
+      cleanupCustomers.push(customer.id);
+      await db.update(customers).set({ email: "kunde-versions@example.com" }).where(eq(customers.id, customer.id));
+      const session = ownerSession(owner);
+      const v1 = await createQuoteMocked(session, {
+        customerId: customer.id,
+        title: "Tilbud i flere versioner",
+        lineItems: [{ description: "Træ", quantity: 1, costPricePerUnit: 100, sellPricePerUnit: 150 }],
+      });
+      cleanupQuotes.push(v1.id);
+      return { session, v1 };
+    }
+
+    it.each(["sent", "rejected"] as const)(
+      "sending one of two drafts branched from the same %s version revokes the other's link",
+      async (sourceStatus) => {
+        const { sendQuote: sendQuoteMocked, createQuote: createQuoteMocked } = await importMockedSendQuote({
+          ok: true,
+          providerMessageId: `siblings-${sourceStatus}-${Date.now()}`,
+        });
+        const { session, v1 } = await setupVersionedQuote(createQuoteMocked, `siblings ${sourceStatus}`);
+
+        const sentV1 = await sendQuoteMocked(session, v1.id);
+        if (sourceStatus === "rejected") await rejectQuoteByToken(sentV1.accessToken as string, "Kunden", "10.0.0.11");
+        // Both branched before either is sent, so createNewVersion has no
+        // open sibling to revoke either time.
+        const v2 = await createNewVersion(session, v1.id);
+        cleanupQuotes.push(v2.id);
+        const v3 = await createNewVersion(session, v1.id);
+        cleanupQuotes.push(v3.id);
+
+        const sentV2 = await sendQuoteMocked(session, v2.id);
+        const sentV3 = await sendQuoteMocked(session, v3.id);
+
+        const [v2Row] = await db.select().from(quotes).where(eq(quotes.id, v2.id));
+        expect(v2Row.status).toBe("sent");
+        expect(v2Row.accessToken).toBeNull();
+        expect(v2Row.followUpAt).toBeNull();
+        await expect(acceptQuoteByToken(sentV2.accessToken as string, "Kunden", "10.0.0.11")).rejects.toThrow();
+        expect((await getQuoteByToken(sentV3.accessToken as string))?.id).toBe(v3.id);
+
+        // An answered version keeps its token, so its old link still shows the answer.
+        const [v1Row] = await db.select().from(quotes).where(eq(quotes.id, v1.id));
+        expect(v1Row.accessToken).toBe(sourceStatus === "rejected" ? sentV1.accessToken : null);
+      }
+    );
+
+    it("a send that loses its own race leaves a sibling version's link alive", async () => {
+      const {
+        sendEmailMock,
+        sendQuote: sendQuoteMocked,
+        createQuote: createQuoteMocked,
+      } = await importMockedSendQuote({ ok: true, providerMessageId: `siblings-lost-${Date.now()}` });
+      const { session, v1 } = await setupVersionedQuote(createQuoteMocked, "siblings lost race");
+      await sendQuoteMocked(session, v1.id);
+      const v2 = await createNewVersion(session, v1.id);
+      cleanupQuotes.push(v2.id);
+      const v3 = await createNewVersion(session, v1.id);
+      cleanupQuotes.push(v3.id);
+      const sentV2 = await sendQuoteMocked(session, v2.id);
+
+      sendEmailMock.mockImplementationOnce(async () => {
+        await db.update(quotes).set({ status: "rejected" }).where(eq(quotes.id, v3.id));
+        return { ok: true, providerMessageId: `siblings-lost-midway-${v3.id}` };
+      });
+      await expect(sendQuoteMocked(session, v3.id)).rejects.toThrow("Tilbuddet blev ændret, mens det blev sendt");
+
+      expect((await getQuoteByToken(sentV2.accessToken as string))?.id).toBe(v2.id);
+    });
   });
 
   describe("getOverdueQuoteFollowUps", () => {

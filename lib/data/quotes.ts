@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
-import { and, desc, eq, isNull, like, lt, max, sql } from "drizzle-orm";
+import { and, desc, eq, exists, isNull, like, lt, max, ne, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { db } from "@/db";
 import {
   quotes,
@@ -219,13 +220,28 @@ async function insertQuoteWithCopiedLineItems(
 }
 
 /**
+ * WHERE matching every version of this quote still out for an answer - the
+ * quote itself included. Limited to its own customer because quoteNumber
+ * alone isn't proof of the same quote: nextQuoteNumber's race can give two
+ * customers the same one.
+ */
+function openVersionsOf(quote: Quote) {
+  return and(
+    eq(quotes.quoteNumber, quote.quoteNumber),
+    eq(quotes.organizationId, quote.organizationId),
+    eq(quotes.customerId, quote.customerId),
+    eq(quotes.status, "sent")
+  );
+}
+
+/**
  * Creates the next version of a quote and, in the same db.batch, revokes the
  * customer link of every version still out for an answer: a "sent" row with a
  * null accessToken means "superseded". That covers the source and also any
  * newer sent version when branching from an older one - otherwise the customer
  * could accept two versions of the same quote and create two projects.
- * Limited to the source's customer because quoteNumber alone isn't proof of
- * the same quote: nextQuoteNumber's race can give two customers the same one.
+ * sendQuote revokes again when a version goes out, for siblings that were
+ * still drafts here.
  *
  * "sent" is checked in the update's own WHERE rather than on the row read
  * above it, so a version the customer answers in the meantime keeps its token.
@@ -276,14 +292,7 @@ export async function createNewVersion(session: AppSession, quoteId: number): Pr
   const revokeStatement = db
     .update(quotes)
     .set({ accessToken: null, followUpAt: null, updatedAt: new Date() })
-    .where(
-      and(
-        eq(quotes.quoteNumber, source.quoteNumber),
-        eq(quotes.organizationId, organizationId),
-        eq(quotes.customerId, source.customerId),
-        eq(quotes.status, "sent")
-      )
-    );
+    .where(openVersionsOf(source));
 
   const [[created]] =
     sourceItems.length > 0
@@ -544,6 +553,10 @@ export async function getQuotePdfData(session: AppSession, quoteId: number): Pro
  * row, per the brief. If the quote changed while the email was on its way,
  * the update matches nothing and this throws, but the log row stays: that
  * email did reach the customer.
+ *
+ * The same batch revokes any other version still out for an answer, so only
+ * the one just sent can be accepted: createNewVersion can't cover this alone,
+ * since two drafts may be branched before either is sent.
  */
 export async function sendQuote(session: AppSession, quoteId: number): Promise<Quote> {
   requireOwner(session);
@@ -611,12 +624,30 @@ export async function sendQuote(session: AppSession, quoteId: number): Promise<Q
   const now = new Date();
   const followUpAt = new Date(now.getTime() + QUOTE_FOLLOW_UP_DELAY_DAYS * 24 * 60 * 60 * 1000);
 
+  const justSent = alias(quotes, "just_sent");
   const [updatedRows] = await db.batch([
     db
       .update(quotes)
       .set({ status: "sent", accessToken, sentAt: now, followUpAt, updatedAt: now })
       .where(unchangedSinceRead(quote))
       .returning(),
+    // The new token is only stored if the update above matched, so a send that
+    // lost its race doesn't take a sibling's still-valid link down with it.
+    db
+      .update(quotes)
+      .set({ accessToken: null, followUpAt: null, updatedAt: now })
+      .where(
+        and(
+          openVersionsOf(quote),
+          ne(quotes.id, quoteId),
+          exists(
+            db
+              .select({ id: justSent.id })
+              .from(justSent)
+              .where(and(eq(justSent.id, quoteId), eq(justSent.accessToken, accessToken)))
+          )
+        )
+      ),
     db.insert(customerCommunications).values({
       organizationId,
       customerId: quote.customerId,
