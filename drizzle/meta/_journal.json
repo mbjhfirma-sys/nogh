@@ -232,6 +232,13 @@
       "when": 1798303301915,
       "tag": "0032_majestic_spirit",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1798304368632,
+      "tag": "0033_warm_hammerhead",
+      "breakpoints": true
     }
   ]
 }
