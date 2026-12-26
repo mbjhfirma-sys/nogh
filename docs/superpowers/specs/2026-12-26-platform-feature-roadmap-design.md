@@ -61,8 +61,11 @@ versus still unshipped on their own site.
   the link, multiple visual templates, margin-hidden-from-customer display,
   and grouped line-item sections — not the whole module.
 - **Scheduling (Kalender)** — drag-to-move weekly grid, an actual-vs-planned
-  overlay (Phase 5). Gap: double-booking conflict detection, capacity
-  (booked-vs-available hours) math.
+  overlay (Phase 5), **and** double-booking conflict detection plus
+  booked-vs-target capacity math, both already shipped and visible in
+  the grid (`lib/calendar-capacity.ts`, wired into `week-grid.tsx`).
+  Real gap: purely retrospective — no overlap warning at the point of
+  creating/editing a shift.
 - **QA/photos (Kvalitetssikring)** — photo upload/gallery with
   task/extra-work-case tagging (Phase 1, extended Phase 5). Gap: AI-derived
   checklists from quote lines, OK/deviation/not-relevant tagging,
@@ -198,10 +201,28 @@ feeds quotes directly — the existing data layer's organization-scoping
 and owner-only pattern (`requireOwner`, same as every other
 `lib/data/*.ts` file) is reused rather than rebuilt.
 
-### Phase D — Scheduling: conflict detection + capacity
-Layer double-booking detection and booked-vs-available-hours capacity math
-onto the existing Kalender grid. Small, contained, high visible value —
-no new subsystem, just smarter math over data Simpledesk already has.
+### Phase D — Scheduling: proactive conflict warning
+**Major correction, found reading the live code**: this phase is
+already almost entirely shipped, not upcoming work. `lib/calendar-capacity.ts`
+already implements both double-booking detection
+(`findConflictingEntryIds`) and booked-vs-target capacity math
+(`buildCapacityRows`/`computeWeeklyMinutesByCarpenter`, fed the
+organization's real `weeklyHoursTarget`, not a hardcoded default); both
+are already fully wired into `components/calendar/week-grid.tsx` — a
+live "⚠ Konflikter (N)" filter chip, per-entry conflict highlighting,
+and a `CapacityPanel` showing each carpenter's booked-vs-target hours
+with over/under color coding. The one genuine remaining gap: detection
+is purely retrospective — `components/calendar/assignment-dialog.tsx`
+(the shift create/edit dialog) has no overlap check at all, so an owner
+only discovers a double-booking after saving, by noticing the grid's
+conflict filter. The real scope of this phase is just that one proactive
+check: warn (non-blocking, since a deliberate double-booking is
+sometimes legitimate — e.g. a short overlap during a handoff) in the
+dialog itself when the carpenter/day/time being entered overlaps one of
+that carpenter's existing shifts, reusing the same overlap math already
+in `lib/calendar-capacity.ts` rather than duplicating it. Small enough
+that it does not need its own worktree/fork cycle — implemented directly,
+TDD, in a short follow-up to this doc.
 
 ### Phase E — QA/photo tab upgrade
 Extend the existing Kvalitetssikring tab: AI-generated checklists derived
