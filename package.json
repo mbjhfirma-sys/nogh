@@ -16,6 +16,7 @@
     "reset": "npm run db:seed"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0",
     "@neondatabase/serverless": "^1.1.0",
     "@react-pdf/renderer": "^4.9.2",
     "@vercel/blob": "^2.8.0",
