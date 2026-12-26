@@ -7,6 +7,12 @@ import {
   scheduleEntries,
   timeEntries,
   tasks,
+  projectPhotos,
+  projectDocuments,
+  projectNotes,
+  extraWorkCaseTags,
+  extraWorkCases,
+  externalContacts,
   customers,
   customerContacts,
   customerAddresses,
@@ -32,6 +38,21 @@ async function main() {
   // though it also references projects).
   await db.delete(quoteLineItems);
   await db.delete(quotes);
+  // Before projects (and, for extraWorkCaseTags/extraWorkCases, also before
+  // each other where that matters) - none of these six have an onDelete
+  // cascade/set-null on their projectId (or, for extraWorkCaseTags, their
+  // extraWorkCaseId) FK, so leaving any row behind would make the
+  // `db.delete(projects)` below fail with a foreign-key violation the
+  // moment the dev database has real photos/documents/notes/extra-work
+  // data in it. scheduleActivity, timeEntryActivity, materialRequests and
+  // messages are NOT listed here on purpose - their project/user FKs are
+  // all `onDelete: "cascade"` already, so deleting projects/users below
+  // removes them automatically.
+  await db.delete(projectPhotos);
+  await db.delete(projectDocuments);
+  await db.delete(projectNotes);
+  await db.delete(extraWorkCaseTags);
+  await db.delete(extraWorkCases);
   await db.delete(projects);
   // After projects (which reference customers and their addresses), before users
   // (who authored the notes and communications).
@@ -41,6 +62,7 @@ async function main() {
   await db.delete(customerContacts);
   await db.delete(customerAddresses);
   await db.delete(customers);
+  await db.delete(externalContacts);
   await db.delete(users);
   await db.delete(organizations);
 
