@@ -818,6 +818,11 @@ export const invoices = pgTable(
     dueAt: date("due_at"),
     paidAt: timestamp("paid_at"),
     accessToken: text("access_token").unique(),
+    // Tracked send (Task 4): incremented by recordInvoiceView on every
+    // customer-facing page load via the token, never by the owner's own
+    // invoice-detail view - same convention as quotes.viewCount/lastViewedAt.
+    viewCount: integer("view_count").notNull().default(0),
+    lastViewedAt: timestamp("last_viewed_at"),
     lastReminderAt: timestamp("last_reminder_at"),
     reminderCount: integer("reminder_count").notNull().default(0),
     externalAccountingId: text("external_accounting_id"),

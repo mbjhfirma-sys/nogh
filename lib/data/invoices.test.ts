@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { db } from "@/db";
-import { invoices, invoiceLineItems, quotes, quoteLineItems, projects, timeEntries, materialRequests, supplierCatalogItems, organizations, customers } from "@/db/schema";
+import { invoices, invoiceLineItems, quotes, quoteLineItems, projects, timeEntries, materialRequests, supplierCatalogItems, organizations, customers, customerCommunications } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { createTestUser, createTestProject, createTestCustomer, deleteTestUser, deleteTestProject, deleteTestCustomer } from "@/db/test-helpers";
 import { listInvoices, getInvoice, markInvoicePaid, voidInvoice, generateInvoiceFromQuote, generateInvoiceFromProject } from "./invoices";
@@ -33,6 +33,9 @@ afterEach(async () => {
   for (const { session, id } of cleanupSuppliers.splice(0)) await deleteSupplier(session, id);
   for (const id of cleanupUsers) await db.delete(timeEntries).where(eq(timeEntries.userId, id));
   for (const id of cleanupProjects.splice(0)) await deleteTestProject(id);
+  // sendInvoice logs a customerCommunications row (same as sendQuote) -
+  // clear it before the customer/user it references can be deleted below.
+  for (const id of cleanupCustomers) await db.delete(customerCommunications).where(eq(customerCommunications.customerId, id));
   for (const id of cleanupCustomers.splice(0)) await deleteTestCustomer(id);
   for (const id of cleanupUsers.splice(0)) await deleteTestUser(id);
   // Last: organizations.defaultHourlyBillingRate/defaultMaterialMarkupPercent

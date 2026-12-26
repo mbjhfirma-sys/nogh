@@ -1,4 +1,5 @@
-import { and, asc, desc, eq, inArray, isNotNull, like, lte, ne } from "drizzle-orm";
+import { randomBytes } from "node:crypto";
+import { and, asc, desc, eq, inArray, isNotNull, like, lte, ne, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   invoices,
@@ -12,9 +13,19 @@ import {
   supplierCatalogItems,
   userCostRates,
   organizations,
+  customers,
+  customerContacts,
+  customerCommunications,
 } from "@/db/schema";
 import type { AppSession } from "./session";
+import { sendEmail } from "@/lib/email";
+import { renderInvoicePdf, type InvoicePdfData } from "@/lib/invoice-pdf";
 import { copenhagenDateString } from "@/lib/time";
+
+// Base URL for the customer-facing link a sent invoice's email includes.
+// Same server-only, no-NEXT_PUBLIC_-prefix convention as lib/data/quotes.ts's
+// own APP_URL, duplicated here per Global Constraints rather than imported.
+const APP_URL = process.env.APP_URL ?? "http://localhost:3000";
 
 function requireOwner(session: AppSession) {
   if (session.user.role !== "owner") {
@@ -334,4 +345,150 @@ export async function generateInvoiceFromProject(
   }
 
   return { invoice, skippedMaterials };
+}
+
+/** Duplicated locally per Global Constraints, matching
+ * lib/data/qa-checklists.ts's own duplicate of quotes.ts's
+ * resolveOrganizationName rather than importing it. */
+async function resolveOrganizationName(organizationId: number): Promise<string> {
+  const [organization] = await db.select({ name: organizations.name }).from(organizations).where(eq(organizations.id, organizationId)).limit(1);
+  return organization?.name ?? "Simpledesk";
+}
+
+/** The email address a sent invoice goes to: the customer's primary
+ * contact, falling back to the customer's own email - duplicated locally,
+ * same shape as lib/data/quotes.ts's own resolveQuoteRecipientEmail, per
+ * Global Constraints. */
+async function resolveInvoiceRecipientEmail(customerId: number, customerEmail: string | null, organizationId: number): Promise<string | null> {
+  const [primaryContact] = await db
+    .select({ email: customerContacts.email })
+    .from(customerContacts)
+    .where(and(eq(customerContacts.customerId, customerId), eq(customerContacts.organizationId, organizationId), eq(customerContacts.isPrimary, true)))
+    .limit(1);
+  return primaryContact?.email ?? customerEmail;
+}
+
+function unchangedSinceRead(invoice: Invoice) {
+  return and(eq(invoices.id, invoice.id), eq(invoices.organizationId, invoice.organizationId), eq(invoices.status, invoice.status));
+}
+
+/** Everything renderInvoicePdf needs, for an invoice in any status. */
+export async function getInvoicePdfData(session: AppSession, id: number): Promise<InvoicePdfData> {
+  requireOwner(session);
+  const detail = await getInvoice(session, id);
+  const [customer] = await db
+    .select({ name: customers.name })
+    .from(customers)
+    .where(and(eq(customers.id, detail.customerId), eq(customers.organizationId, session.user.organizationId)))
+    .limit(1);
+  const organizationName = await resolveOrganizationName(session.user.organizationId);
+  return { invoice: detail, organizationName, customerName: customer?.name ?? "", lineItems: detail.lineItems };
+}
+
+/**
+ * Only from draft: sets issuedAt/dueAt (netto 14 dage), mints a fresh
+ * accessToken, renders the PDF, emails it to the customer, and logs a
+ * customerCommunications row - all mirroring lib/data/quotes.ts's own
+ * sendQuote shape, including its optimistic-concurrency unchangedSinceRead
+ * pattern (this driver's neon-http db has no db.transaction; db.batch is
+ * its atomic mechanism).
+ */
+export async function sendInvoice(session: AppSession, id: number): Promise<Invoice> {
+  requireOwner(session);
+  const organizationId = session.user.organizationId;
+
+  const invoice = await requireInvoiceInOrg(session, id);
+  if (invoice.status !== "draft") throw new Error("Kan kun sende en faktura, der er et udkast");
+
+  const lineItems = await db
+    .select()
+    .from(invoiceLineItems)
+    .where(eq(invoiceLineItems.invoiceId, id))
+    .orderBy(asc(invoiceLineItems.position));
+  if (lineItems.length === 0) throw new Error("Fakturaen har ingen linjer");
+
+  const [customer] = await db
+    .select({ name: customers.name, email: customers.email })
+    .from(customers)
+    .where(and(eq(customers.id, invoice.customerId), eq(customers.organizationId, organizationId)))
+    .limit(1);
+  const to = await resolveInvoiceRecipientEmail(invoice.customerId, customer?.email ?? null, organizationId);
+  if (!to) throw new Error("Kunden har ingen e-mailadresse");
+
+  const organizationName = await resolveOrganizationName(organizationId);
+  const now = new Date();
+  const issuedAt = copenhagenDateString(now);
+  const dueAt = copenhagenDateString(new Date(now.getTime() + 14 * 24 * 60 * 60 * 1000));
+
+  const pdf = await renderInvoicePdf({
+    invoice: { invoiceNumber: invoice.invoiceNumber, issuedAt, dueAt },
+    organizationName,
+    customerName: customer?.name ?? "",
+    lineItems,
+  });
+
+  const accessToken = randomBytes(32).toString("base64url");
+  const link = `${APP_URL}/faktura-svar/${accessToken}`;
+  const subject = `Faktura ${invoice.invoiceNumber}`;
+  const body =
+    `Hej,\n\n` +
+    `Vedhæftet finder du faktura ${invoice.invoiceNumber}.\n\n` +
+    `Du kan også se fakturaen her: ${link}\n\n` +
+    `Med venlig hilsen\n${organizationName}`;
+
+  const result = await sendEmail(to, subject, body, [{ filename: `Faktura-${invoice.invoiceNumber}.pdf`, content: pdf, contentType: "application/pdf" }]);
+  if (!result.ok) throw new Error(result.error);
+
+  const [updatedRows] = await db.batch([
+    db
+      .update(invoices)
+      .set({ status: "sent", issuedAt, dueAt, accessToken })
+      .where(unchangedSinceRead(invoice))
+      .returning(),
+    db.insert(customerCommunications).values({
+      organizationId,
+      customerId: invoice.customerId,
+      channel: "email",
+      subject,
+      body,
+      status: "sent",
+      providerMessageId: result.providerMessageId,
+      sentByUserId: session.user.id,
+    }),
+  ]);
+  if (updatedRows.length === 0) throw new Error("Fakturaen blev ændret, mens den blev sendt");
+  return updatedRows[0];
+}
+
+/** Genuinely public: no AppSession at all - the opaque token in the URL is
+ * the sole authorization boundary, mirroring lib/data/quotes.ts's own
+ * getQuoteByToken exactly. */
+export async function getInvoiceByToken(
+  token: string
+): Promise<(Invoice & { lineItems: InvoiceLineItem[]; organizationName: string; customerName: string }) | null> {
+  const [invoice] = await db.select().from(invoices).where(eq(invoices.accessToken, token)).limit(1);
+  if (!invoice) return null;
+
+  const lineItems = await db
+    .select()
+    .from(invoiceLineItems)
+    .where(eq(invoiceLineItems.invoiceId, invoice.id))
+    .orderBy(asc(invoiceLineItems.position));
+  const [customer] = await db
+    .select({ name: customers.name })
+    .from(customers)
+    .where(and(eq(customers.id, invoice.customerId), eq(customers.organizationId, invoice.organizationId)))
+    .limit(1);
+  const organizationName = await resolveOrganizationName(invoice.organizationId);
+
+  return { ...invoice, lineItems, organizationName, customerName: customer?.name ?? "" };
+}
+
+/** Best-effort, never throws on an unknown token - mirrors
+ * lib/data/quotes.ts's own recordQuoteView exactly. */
+export async function recordInvoiceView(token: string): Promise<void> {
+  await db
+    .update(invoices)
+    .set({ viewCount: sql`${invoices.viewCount} + 1`, lastViewedAt: new Date() })
+    .where(eq(invoices.accessToken, token));
 }
