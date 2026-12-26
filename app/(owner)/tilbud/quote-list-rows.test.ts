@@ -49,7 +49,7 @@ describe("buildQuoteListRows", () => {
     const quote = makeQuote({ id: 1, discountPercent: 10 });
     const lineItems = [makeLineItem({ quoteId: 1, quantity: 1, sellPricePerUnit: 1000, costPricePerUnit: 500 })];
 
-    const rows = buildQuoteListRows([quote], new Map([[10, "Hansen Tømrer ApS"]]), new Map([[1, lineItems]]));
+    const rows = buildQuoteListRows([quote], new Map([[10, "Hansen Tømrer ApS"]]), new Map([[1, lineItems]]), []);
 
     // sellTotal = 1000; 10% discount -> discountedSellTotal = 900;
     // 25% moms on 900 = 225; totalInclVat = 1125. The pre-discount sellTotal
@@ -59,16 +59,30 @@ describe("buildQuoteListRows", () => {
 
   it("resolves the customer name from the id->name map, falling back when unknown", () => {
     const quote = makeQuote({ id: 1, customerId: 10 });
-    const rowsKnown = buildQuoteListRows([quote], new Map([[10, "Hansen Tømrer ApS"]]), new Map([[1, []]]));
+    const rowsKnown = buildQuoteListRows([quote], new Map([[10, "Hansen Tømrer ApS"]]), new Map([[1, []]]), []);
     expect(rowsKnown[0].customerName).toBe("Hansen Tømrer ApS");
 
-    const rowsUnknown = buildQuoteListRows([quote], new Map(), new Map([[1, []]]));
+    const rowsUnknown = buildQuoteListRows([quote], new Map(), new Map([[1, []]]), []);
     expect(rowsUnknown[0].customerName).toBe("Ukendt kunde");
   });
 
   it("treats a quote with no line items as a zero total", () => {
     const quote = makeQuote({ id: 1 });
-    const rows = buildQuoteListRows([quote], new Map([[10, "Hansen Tømrer ApS"]]), new Map());
+    const rows = buildQuoteListRows([quote], new Map([[10, "Hansen Tømrer ApS"]]), new Map(), []);
     expect(rows[0].totalInclVat).toBe(0);
+  });
+
+  it("marks a row isOverdue when its quote id is in the overdue set, and false otherwise", () => {
+    const quoteA = makeQuote({ id: 1 });
+    const quoteB = makeQuote({ id: 2 });
+    const lineItemsByQuoteId = new Map([
+      [1, []],
+      [2, []],
+    ]);
+
+    const rows = buildQuoteListRows([quoteA, quoteB], new Map([[10, "Hansen Tømrer ApS"]]), lineItemsByQuoteId, [2]);
+
+    expect(rows[0].isOverdue).toBe(false);
+    expect(rows[1].isOverdue).toBe(true);
   });
 });

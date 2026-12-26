@@ -1,12 +1,16 @@
 import { requireOwnerSession } from "@/lib/data/session";
-import { listQuotes, getQuoteDetail } from "@/lib/data/quotes";
+import { listQuotes, getQuoteDetail, getOverdueQuoteFollowUps } from "@/lib/data/quotes";
 import { listCustomers } from "@/lib/data/customers";
 import { QuoteList } from "@/components/quotes/quote-list";
 import { buildQuoteListRows } from "./quote-list-rows";
 
 export default async function TilbudPage() {
   const session = await requireOwnerSession();
-  const [quotes, customers] = await Promise.all([listQuotes(session), listCustomers(session)]);
+  const [quotes, customers, overdue] = await Promise.all([
+    listQuotes(session),
+    listCustomers(session),
+    getOverdueQuoteFollowUps(session),
+  ]);
 
   // listQuotes doesn't join line items (it's a plain list query), so each
   // row's total needs its own getQuoteDetail call to get the line items
@@ -20,7 +24,12 @@ export default async function TilbudPage() {
   );
   const customerNameById = new Map(customers.map((customer) => [customer.id, customer.name]));
 
-  const rows = buildQuoteListRows(quotes, customerNameById, lineItemsByQuoteId);
+  const rows = buildQuoteListRows(
+    quotes,
+    customerNameById,
+    lineItemsByQuoteId,
+    overdue.map((quote) => quote.id)
+  );
 
   return <QuoteList rows={rows} />;
 }

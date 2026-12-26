@@ -10,11 +10,14 @@ import type { QuoteListRow } from "@/components/quotes/quote-list";
 export function buildQuoteListRows(
   quotes: Quote[],
   customerNameById: Map<number, string>,
-  lineItemsByQuoteId: Map<number, QuoteLineItem[]>
+  lineItemsByQuoteId: Map<number, QuoteLineItem[]>,
+  overdueQuoteIds: number[]
 ): QuoteListRow[] {
+  const overdueSet = new Set(overdueQuoteIds);
   return quotes.map((quote) => ({
     quote,
     customerName: customerNameById.get(quote.customerId) ?? "Ukendt kunde",
     totalInclVat: computeQuoteTotals(lineItemsByQuoteId.get(quote.id) ?? [], quote.discountPercent).totalInclVat,
+    isOverdue: overdueSet.has(quote.id),
   }));
 }

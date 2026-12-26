@@ -17,6 +17,7 @@ const rows: QuoteListRow[] = [
     },
     customerName: "Hansen Tømrer ApS",
     totalInclVat: 12500,
+    isOverdue: false,
   },
   {
     quote: {
@@ -29,6 +30,7 @@ const rows: QuoteListRow[] = [
     },
     customerName: "Mette Nielsen",
     totalInclVat: 8000,
+    isOverdue: false,
   },
 ];
 
@@ -66,5 +68,27 @@ describe("QuoteList", () => {
   it("renders a 'Nyt tilbud' button linking to the creation flow", () => {
     render(<QuoteList rows={rows} />);
     expect(screen.getByText("Nyt tilbud").closest("a")).toHaveAttribute("href", "/tilbud/ny");
+  });
+
+  it("highlights an overdue row with the error treatment and badge, leaving other rows alone", () => {
+    const overdueRows: QuoteListRow[] = [
+      { ...rows[0], isOverdue: true },
+      { ...rows[1], isOverdue: false },
+    ];
+    render(<QuoteList rows={overdueRows} />);
+
+    expect(screen.getByText("Opfølgning overskredet")).toBeInTheDocument();
+    expect(screen.getAllByText("Opfølgning overskredet")).toHaveLength(1);
+
+    const overdueRowEl = screen.getByText("2026-0001 · v2").closest("tr");
+    expect(overdueRowEl).toHaveClass("border-error/60", "bg-error-container/20");
+
+    const okRowEl = screen.getByText("2026-0002 · v1").closest("tr");
+    expect(okRowEl).not.toHaveClass("border-error/60");
+  });
+
+  it("shows no overdue badge when no row is overdue", () => {
+    render(<QuoteList rows={rows} />);
+    expect(screen.queryByText("Opfølgning overskredet")).not.toBeInTheDocument();
   });
 });

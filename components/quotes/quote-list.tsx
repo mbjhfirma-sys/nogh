@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { formatCopenhagenDayLabel } from "@/lib/time";
 import { QuoteStatusBadge } from "./quote-status-badge";
+import { Badge } from "@/components/ui/badge";
 import type { Quote } from "@/lib/data/quotes";
 
 export type QuoteListRow = {
@@ -11,6 +12,7 @@ export type QuoteListRow = {
   // computeQuoteTotals's own bare `sellTotal`, which is pre-discount and would
   // overstate a discounted quote's value by the discount amount.
   totalInclVat: number;
+  isOverdue: boolean;
 };
 
 const CURRENCY_FORMAT = new Intl.NumberFormat("da-DK", { maximumFractionDigits: 0 });
@@ -61,8 +63,13 @@ export function QuoteList({ rows }: { rows: QuoteListRow[] }) {
               </tr>
             </thead>
             <tbody>
-              {rows.map(({ quote, customerName, totalInclVat }) => (
-                <tr key={quote.id} className="border-b border-surface-variant last:border-b-0">
+              {rows.map(({ quote, customerName, totalInclVat, isOverdue }) => (
+                <tr
+                  key={quote.id}
+                  className={`border-b border-surface-variant last:border-b-0 ${
+                    isOverdue ? "border-error/60 bg-error-container/20" : ""
+                  }`}
+                >
                   <td className="p-0">
                     <Link
                       href={`/tilbud/${quote.id}`}
@@ -76,7 +83,10 @@ export function QuoteList({ rows }: { rows: QuoteListRow[] }) {
                   </td>
                   <td className="p-2.5 font-body-md text-body-md text-on-surface-variant">{customerName}</td>
                   <td className="p-2.5">
-                    <QuoteStatusBadge status={quote.status} />
+                    <div className="flex items-center gap-2">
+                      <QuoteStatusBadge status={quote.status} />
+                      {isOverdue && <Badge variant="error">Opfølgning overskredet</Badge>}
+                    </div>
                   </td>
                   <td className="p-2.5 font-body-md text-body-md text-on-surface-variant">{formatKr(totalInclVat)}</td>
                   <td className="p-2.5 pr-4 font-body-md text-body-md text-on-surface-variant">
