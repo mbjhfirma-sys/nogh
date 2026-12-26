@@ -15,6 +15,10 @@ export const createInquirySchema = z
       .date("Ugyldig opfølgningsdato")
       .transform((date) => copenhagenDateTimeToUTC(date, "23:59"))
       .optional(),
+    winProbabilityPercent: z.coerce.number().min(0).max(100).optional(),
+    expectedValueDkk: z.coerce.number().min(0).optional(),
+    priority: z.enum(["low", "medium", "high"]).optional(),
+    expectedCloseDate: z.iso.date("Ugyldig dato").optional(),
   })
   .refine((data) => data.customerId !== undefined || !!(data.contactName || data.contactEmail || data.contactPhone), {
     message: "Angiv en kunde eller kontaktoplysninger",
@@ -29,5 +33,9 @@ export function parseCreateInquiryInput(formData: FormData) {
     subject: formData.get("subject"),
     description: formData.get("description") || undefined,
     followUpAt: formData.get("followUpAt") || undefined,
+    winProbabilityPercent: formData.get("winProbabilityPercent") || undefined,
+    expectedValueDkk: formData.get("expectedValueDkk") || undefined,
+    priority: formData.get("priority") || undefined,
+    expectedCloseDate: formData.get("expectedCloseDate") || undefined,
   });
 }

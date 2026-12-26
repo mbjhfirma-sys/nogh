@@ -48,4 +48,31 @@ describe("parseCreateInquiryInput", () => {
     const blank = parseCreateInquiryInput(formDataFrom({ subject: "x", customerId: "3", followUpAt: "" }));
     expect(blank.success && blank.data.followUpAt).toBeUndefined();
   });
+
+  it("accepts the four optional pipeline fields", () => {
+    const result = parseCreateInquiryInput(
+      formDataFrom({
+        subject: "Nyt tag",
+        customerId: "3",
+        winProbabilityPercent: "60",
+        expectedValueDkk: "85000",
+        priority: "high",
+        expectedCloseDate: "2027-03-01",
+      })
+    );
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.data.winProbabilityPercent).toBe(60);
+      expect(result.data.expectedValueDkk).toBe(85000);
+      expect(result.data.priority).toBe("high");
+      expect(result.data.expectedCloseDate).toBe("2027-03-01");
+    }
+  });
+
+  it("rejects a win probability outside 0-100", () => {
+    const result = parseCreateInquiryInput(
+      formDataFrom({ subject: "x", customerId: "3", winProbabilityPercent: "150" })
+    );
+    expect(result.success).toBe(false);
+  });
 });

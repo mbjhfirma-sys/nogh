@@ -16,6 +16,9 @@ vi.mock("@/lib/data/customer-inquiries", () => ({
   listInquiries: vi.fn(),
   createInquiry: vi.fn(),
   updateInquiryStatus: vi.fn(),
+  updateInquiryDetails: vi.fn(),
+  linkInquiryToCustomer: vi.fn(),
+  convertInquiryToQuote: vi.fn(),
 }));
 vi.mock("@/lib/data/customers", () => ({
   getCustomerDetail: vi.fn(),
@@ -27,8 +30,20 @@ vi.mock("@/lib/data/customer-communications", () => ({
 vi.mock("@/lib/email", () => ({ sendEmail: vi.fn() }));
 vi.mock("@/lib/sms", () => ({ sendSms: vi.fn() }));
 
-import { sendInquiryFollowUpAction, updateInquiryStatusAction } from "./actions";
-import { listInquiries, updateInquiryStatus } from "@/lib/data/customer-inquiries";
+import {
+  sendInquiryFollowUpAction,
+  updateInquiryStatusAction,
+  convertInquiryToQuoteAction,
+  linkInquiryToCustomerAction,
+  updateInquiryDetailsAction,
+} from "./actions";
+import {
+  listInquiries,
+  updateInquiryStatus,
+  convertInquiryToQuote,
+  linkInquiryToCustomer,
+  updateInquiryDetails,
+} from "@/lib/data/customer-inquiries";
 import { getCustomerDetail } from "@/lib/data/customers";
 import { sendEmailToCustomer, sendSmsToCustomer } from "@/lib/data/customer-communications";
 import { sendEmail } from "@/lib/email";
@@ -47,6 +62,11 @@ const baseInquiry: CustomerInquiry = {
   description: null,
   status: "new",
   followUpAt: null,
+  winProbabilityPercent: null,
+  expectedValueDkk: null,
+  priority: null,
+  expectedCloseDate: null,
+  convertedQuoteId: null,
   createdAt: new Date(),
 };
 
@@ -165,5 +185,49 @@ describe("updateInquiryStatusAction", () => {
   it("returns the error when the update fails", async () => {
     vi.mocked(updateInquiryStatus).mockRejectedValue(new Error("Inquiry not found"));
     expect((await updateInquiryStatusAction(1, "closed")).error).toBe("Inquiry not found");
+  });
+});
+
+describe("convertInquiryToQuoteAction", () => {
+  it("returns the new quote id on success", async () => {
+    vi.mocked(convertInquiryToQuote).mockResolvedValue({ quoteId: 42 });
+    const result = await convertInquiryToQuoteAction(1);
+    expect(result.quoteId).toBe(42);
+    expect(result.error).toBeUndefined();
+  });
+
+  it("returns an error when no customer is linked", async () => {
+    vi.mocked(convertInquiryToQuote).mockRejectedValue(new Error("Henvendelsen skal kobles til en kunde først"));
+    const result = await convertInquiryToQuoteAction(1);
+    expect(result.error).toBe("Henvendelsen skal kobles til en kunde først");
+    expect(result.quoteId).toBeUndefined();
+  });
+});
+
+describe("linkInquiryToCustomerAction", () => {
+  it("returns no error on success", async () => {
+    vi.mocked(linkInquiryToCustomer).mockResolvedValue({ ...baseInquiry, customerId: 7 });
+    const result = await linkInquiryToCustomerAction(1, 7);
+    expect(result.error).toBeUndefined();
+    expect(linkInquiryToCustomer).toHaveBeenCalledWith(expect.anything(), 1, 7);
+  });
+
+  it("returns the error on failure", async () => {
+    vi.mocked(linkInquiryToCustomer).mockRejectedValue(new Error("Customer not found"));
+    expect((await linkInquiryToCustomerAction(1, 999)).error).toBe("Customer not found");
+  });
+});
+
+describe("updateInquiryDetailsAction", () => {
+  it("returns no error on success", async () => {
+    vi.mocked(updateInquiryDetails).mockResolvedValue({ ...baseInquiry, priority: "high" });
+    const result = await updateInquiryDetailsAction(1, { priority: "high" });
+    expect(result.error).toBeUndefined();
+    expect(updateInquiryDetails).toHaveBeenCalledWith(expect.anything(), 1, { priority: "high" });
+  });
+
+  it("returns the error on failure", async () => {
+    vi.mocked(updateInquiryDetails).mockRejectedValue(new Error("Inquiry not found"));
+    expect((await updateInquiryDetailsAction(1, { priority: "low" })).error).toBe("Inquiry not found");
   });
 });

@@ -54,6 +54,39 @@ export function NewInquiryDialog({ customers }: { customers: Customer[] }) {
                 <label className="block font-label-md text-label-md text-on-surface-variant mb-1">Opfølgningsdato</label>
                 <Input name="followUpAt" type="date" />
               </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-label-md text-label-md text-on-surface-variant mb-1">Prioritet</label>
+                  <select
+                    name="priority"
+                    defaultValue=""
+                    className="w-full bg-surface-container-lowest border border-outline-variant rounded-lg px-3 py-2 font-body-md text-body-md text-on-surface focus:outline-none focus:border-primary"
+                  >
+                    <option value="">Ikke angivet</option>
+                    <option value="low">Lav</option>
+                    <option value="medium">Mellem</option>
+                    <option value="high">Høj</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-label-md text-label-md text-on-surface-variant mb-1">
+                    Sandsynlighed (%)
+                  </label>
+                  <Input name="winProbabilityPercent" type="number" min={0} max={100} />
+                </div>
+                <div>
+                  <label className="block font-label-md text-label-md text-on-surface-variant mb-1">
+                    Forventet værdi (kr.)
+                  </label>
+                  <Input name="expectedValueDkk" type="number" min={0} />
+                </div>
+                <div>
+                  <label className="block font-label-md text-label-md text-on-surface-variant mb-1">
+                    Forventet lukning
+                  </label>
+                  <Input name="expectedCloseDate" type="date" />
+                </div>
+              </div>
               <div>
                 <label className="block font-label-md text-label-md text-on-surface-variant mb-1">Kontakt</label>
                 <div className="flex gap-4 mb-2">
