@@ -108,3 +108,80 @@ describe("PhotoGallery", () => {
     expect(uploadSelect.value).toBe("extra:7");
   });
 });
+
+describe("PhotoGallery QA tagging", () => {
+  const checklistItems = [{ id: 10, description: "Tjek fundament" }];
+
+  it("shows three tag buttons and an item picker for a photo on the open draft checklist", () => {
+    render(
+      <PhotoGallery
+        projectId={1}
+        photos={photos}
+        checklistItems={checklistItems}
+        editableChecklistItemIds={[10]}
+        onUpdatePhotoTag={vi.fn().mockResolvedValue({})}
+        onUpload={vi.fn()}
+      />
+    );
+    expect(screen.getByText("OK")).toBeInTheDocument();
+    expect(screen.getByText("Afvigelse")).toBeInTheDocument();
+    expect(screen.getByText("Ikke relevant")).toBeInTheDocument();
+    expect(screen.getByLabelText("QA-punkt for billede 1")).toBeInTheDocument();
+  });
+
+  it("calls onUpdatePhotoTag with qaStatus when a tag button is clicked", () => {
+    const onUpdatePhotoTag = vi.fn().mockResolvedValue({});
+    render(
+      <PhotoGallery
+        projectId={1}
+        photos={photos}
+        checklistItems={checklistItems}
+        editableChecklistItemIds={[10]}
+        onUpdatePhotoTag={onUpdatePhotoTag}
+        onUpload={vi.fn()}
+      />
+    );
+    fireEvent.click(screen.getByText("Afvigelse"));
+    expect(onUpdatePhotoTag).toHaveBeenCalledWith(1, 1, { qaStatus: "deviation" });
+  });
+
+  it("calls onUpdatePhotoTag with checklistItemId when the item picker changes", () => {
+    const onUpdatePhotoTag = vi.fn().mockResolvedValue({});
+    render(
+      <PhotoGallery
+        projectId={1}
+        photos={photos}
+        checklistItems={checklistItems}
+        editableChecklistItemIds={[10]}
+        onUpdatePhotoTag={onUpdatePhotoTag}
+        onUpload={vi.fn()}
+      />
+    );
+    fireEvent.change(screen.getByLabelText("QA-punkt for billede 1"), { target: { value: "10" } });
+    expect(onUpdatePhotoTag).toHaveBeenCalledWith(1, 1, { checklistItemId: 10 });
+  });
+
+  it("shows a photo's QA tag read-only, with no buttons, once its checklist is locked", () => {
+    const lockedPhoto = [{ ...photos[0], qaStatus: "ok" as const, checklistItemId: 10 }];
+    render(
+      <PhotoGallery
+        projectId={1}
+        photos={lockedPhoto}
+        checklistItems={checklistItems}
+        editableChecklistItemIds={[]}
+        onUpdatePhotoTag={vi.fn()}
+        onUpload={vi.fn()}
+      />
+    );
+    expect(screen.queryByText("Afvigelse")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("QA-punkt for billede 1")).not.toBeInTheDocument();
+    expect(screen.getByText("QA-punkt: Tjek fundament")).toBeInTheDocument();
+    expect(screen.getByText("OK")).toBeInTheDocument();
+  });
+
+  it("shows no QA controls at all when the gallery has no checklist wiring", () => {
+    render(<PhotoGallery projectId={1} photos={photos} onUpload={vi.fn()} />);
+    expect(screen.queryByText("OK")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("QA-punkt for billede 1")).not.toBeInTheDocument();
+  });
+});

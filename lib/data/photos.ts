@@ -40,6 +40,9 @@ export async function listProjectPhotos(session: AppSession, projectId: number, 
       taskTitle: tasks.title,
       extraWorkCaseId: projectPhotos.extraWorkCaseId,
       extraWorkCaseTitle: extraWorkCases.title,
+      qaStatus: projectPhotos.qaStatus,
+      checklistItemId: projectPhotos.checklistItemId,
+      pairedPhotoId: projectPhotos.pairedPhotoId,
     })
     .from(projectPhotos)
     .innerJoin(users, eq(projectPhotos.userId, users.id))

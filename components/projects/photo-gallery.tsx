@@ -8,6 +8,8 @@ import { StatCard } from "@/components/projects/stat-card";
 import { formatRelativeCopenhagen } from "@/lib/time";
 import { isLikelyImageUrl } from "@/lib/is-likely-image-file";
 
+type QaStatus = "ok" | "deviation" | "not_relevant";
+
 interface Photo {
   id: number;
   blobUrl: string;
@@ -19,6 +21,8 @@ interface Photo {
   taskTitle: string | null;
   extraWorkCaseId: number | null;
   extraWorkCaseTitle: string | null;
+  qaStatus?: QaStatus | null;
+  checklistItemId?: number | null;
 }
 interface TaskOption {
   id: number;
@@ -28,6 +32,13 @@ interface ExtraWorkCaseOption {
   id: number;
   title: string;
 }
+interface ChecklistItemOption {
+  id: number;
+  description: string;
+}
+
+const QA_STATUS_LABEL: Record<QaStatus, string> = { ok: "OK", deviation: "Afvigelse", not_relevant: "Ikke relevant" };
+const QA_STATUS_ORDER: QaStatus[] = ["ok", "deviation", "not_relevant"];
 
 export function PhotoGallery({
   projectId,
@@ -36,6 +47,9 @@ export function PhotoGallery({
   extraWorkCases = [],
   defaultTag,
   onUpload,
+  checklistItems = [],
+  editableChecklistItemIds = [],
+  onUpdatePhotoTag,
 }: {
   projectId: number;
   photos: Photo[];
@@ -43,6 +57,20 @@ export function PhotoGallery({
   extraWorkCases?: ExtraWorkCaseOption[];
   defaultTag?: string;
   onUpload: (projectId: number, formData: FormData) => Promise<void>;
+  // All checklist items across every one of the project's QA checklists (so
+  // a photo tagged under an older, now-locked checklist still resolves to a
+  // description) - omit entirely on pages that don't wire up QA tagging
+  // (e.g. the carpenter gallery, not in this task's scope).
+  checklistItems?: ChecklistItemOption[];
+  // The subset of checklistItems belonging to the currently-open draft
+  // checklist, if any - the only ids a photo can newly be assigned to right
+  // now. Empty when there's no checklist, or the active one is locked.
+  editableChecklistItemIds?: number[];
+  onUpdatePhotoTag?: (
+    projectId: number,
+    photoId: number,
+    data: { qaStatus?: QaStatus | null; checklistItemId?: number | null }
+  ) => Promise<{ data?: unknown; error?: string }>;
 }) {
   const [preview, setPreview] = useState<Photo | null>(null);
   const [filterTag, setFilterTag] = useState("");
@@ -56,6 +84,15 @@ export function PhotoGallery({
     const byId = new Map(photos.map((p) => [p.userId, p.userName]));
     return [...byId.entries()].map(([id, name]) => ({ id, name }));
   }, [photos]);
+
+  const checklistItemDescriptions = useMemo(() => new Map(checklistItems.map((i) => [i.id, i.description])), [checklistItems]);
+  const editableChecklistItemIdSet = useMemo(() => new Set(editableChecklistItemIds), [editableChecklistItemIds]);
+
+  async function handleTagChange(photo: Photo, data: { qaStatus?: QaStatus | null; checklistItemId?: number | null }) {
+    if (!onUpdatePhotoTag) return;
+    const result = await onUpdatePhotoTag(projectId, photo.id, data);
+    if (result.error) showToast(result.error, "error");
+  }
 
   const filteredPhotos = useMemo(() => {
     return photos.filter((p) => {
@@ -215,33 +252,92 @@ export function PhotoGallery({
           {filteredPhotos.map((photo) => {
             const isImage = isLikelyImageUrl(photo.blobUrl);
             const tagLabel = photo.taskTitle ?? photo.extraWorkCaseTitle;
+            // Editable iff the item it's currently on (or, for an untagged
+            // photo, any item at all) belongs to the open draft checklist -
+            // an item from an older, now-locked checklist stays read-only.
+            const isQaEditable =
+              !!onUpdatePhotoTag &&
+              editableChecklistItemIdSet.size > 0 &&
+              (photo.checklistItemId == null || editableChecklistItemIdSet.has(photo.checklistItemId));
+            const showQaControls = isQaEditable || photo.qaStatus != null || photo.checklistItemId != null;
             return (
-              <button
+              <div
                 key={photo.id}
-                onClick={() => (isImage ? setPreview(photo) : window.open(photo.blobUrl, "_blank", "noopener"))}
-                className="text-left rounded-lg border border-surface-variant overflow-hidden bg-surface-container-lowest hover:shadow-md transition-shadow"
+                className="rounded-lg border border-surface-variant overflow-hidden bg-surface-container-lowest hover:shadow-md transition-shadow"
               >
-                <div className="aspect-square overflow-hidden relative">
-                  {isImage ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={photo.blobUrl} alt={photo.note ?? "Projektbillede"} className="w-full h-full object-cover" />
-                  ) : (
-                    <div className="w-full h-full flex flex-col items-center justify-center gap-1 bg-surface-container text-on-surface-variant">
-                      <span className="material-symbols-outlined text-[32px]">description</span>
-                      <span className="font-label-md text-[10px]">Åbn fil</span>
+                <button
+                  type="button"
+                  onClick={() => (isImage ? setPreview(photo) : window.open(photo.blobUrl, "_blank", "noopener"))}
+                  className="block w-full text-left"
+                >
+                  <div className="aspect-square overflow-hidden relative">
+                    {isImage ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={photo.blobUrl} alt={photo.note ?? "Projektbillede"} className="w-full h-full object-cover" />
+                    ) : (
+                      <div className="w-full h-full flex flex-col items-center justify-center gap-1 bg-surface-container text-on-surface-variant">
+                        <span className="material-symbols-outlined text-[32px]">description</span>
+                        <span className="font-label-md text-[10px]">Åbn fil</span>
+                      </div>
+                    )}
+                    {tagLabel && (
+                      <span className="absolute top-1.5 left-1.5 bg-surface/90 rounded-full px-2 py-0.5 font-label-md text-[10px] text-on-surface truncate max-w-[90%]">
+                        {tagLabel}
+                      </span>
+                    )}
+                  </div>
+                  <div className="px-2.5 py-2">
+                    <p className="font-label-md text-label-md text-on-surface font-medium truncate">{photo.userName}</p>
+                    <p className="font-label-md text-label-md text-on-surface-variant">{formatRelativeCopenhagen(photo.createdAt)}</p>
+                  </div>
+                </button>
+                {showQaControls && (
+                  <div className="px-2.5 pb-2.5 space-y-1.5 border-t border-surface-variant pt-2">
+                    {isQaEditable ? (
+                      <select
+                        aria-label={`QA-punkt for billede ${photo.id}`}
+                        value={photo.checklistItemId ?? ""}
+                        onChange={(e) => handleTagChange(photo, { checklistItemId: e.target.value ? Number(e.target.value) : null })}
+                        className="w-full rounded-lg border border-outline-variant bg-surface px-2 py-1 font-label-md text-[11px] text-on-surface"
+                      >
+                        <option value="">Intet QA-punkt</option>
+                        {checklistItems.map((item) => (
+                          <option key={item.id} value={item.id}>
+                            {item.description}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      photo.checklistItemId != null && (
+                        <p className="font-label-md text-[11px] text-on-surface-variant truncate">
+                          QA-punkt: {checklistItemDescriptions.get(photo.checklistItemId) ?? `#${photo.checklistItemId}`}
+                        </p>
+                      )
+                    )}
+                    <div className="flex gap-1">
+                      {QA_STATUS_ORDER.map((status) =>
+                        isQaEditable ? (
+                          <button
+                            key={status}
+                            type="button"
+                            onClick={() => handleTagChange(photo, { qaStatus: status })}
+                            className={`flex-1 rounded px-1.5 py-1 font-label-md text-[10px] transition-colors ${
+                              photo.qaStatus === status
+                                ? "bg-primary text-on-primary"
+                                : "bg-surface border border-outline-variant text-on-surface-variant hover:bg-surface-container"
+                            }`}
+                          >
+                            {QA_STATUS_LABEL[status]}
+                          </button>
+                        ) : null
+                      )}
+                      {!isQaEditable && photo.qaStatus && (
+                        <span className="font-label-md text-[10px] text-on-surface-variant">{QA_STATUS_LABEL[photo.qaStatus]}</span>
+                      )}
                     </div>
-                  )}
-                  {tagLabel && (
-                    <span className="absolute top-1.5 left-1.5 bg-surface/90 rounded-full px-2 py-0.5 font-label-md text-[10px] text-on-surface truncate max-w-[90%]">
-                      {tagLabel}
-                    </span>
-                  )}
-                </div>
-                <div className="px-2.5 py-2">
-                  <p className="font-label-md text-label-md text-on-surface font-medium truncate">{photo.userName}</p>
-                  <p className="font-label-md text-label-md text-on-surface-variant">{formatRelativeCopenhagen(photo.createdAt)}</p>
-                </div>
-              </button>
+                  </div>
+                )}
+              </div>
             );
           })}
         </div>

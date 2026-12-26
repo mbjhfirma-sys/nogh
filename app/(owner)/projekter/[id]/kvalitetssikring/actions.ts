@@ -3,7 +3,15 @@
 import { put } from "@vercel/blob";
 import { revalidatePath } from "next/cache";
 import { requireOwnerSession } from "@/lib/data/session";
-import { createProjectPhoto } from "@/lib/data/photos";
+import { createProjectPhoto, updatePhotoTag, type ProjectPhoto } from "@/lib/data/photos";
+import {
+  createQaChecklist,
+  addChecklistItem,
+  sendQaChecklist,
+  type QaChecklist,
+  type QaChecklistItem,
+} from "@/lib/data/qa-checklists";
+import { draftQaChecklistItems } from "@/lib/ai/qa-checklist-draft";
 import { isLikelyImageFile } from "@/lib/is-likely-image-file";
 import { compressImage } from "@/lib/compress-image";
 import { notifyChange } from "@/lib/realtime";
@@ -50,4 +58,81 @@ export async function uploadPhotoAction(projectId: number, formData: FormData) {
 
   revalidatePath(`/projekter/${projectId}/kvalitetssikring`);
   notifyChange();
+}
+
+export type CreateQaChecklistResult = { data?: QaChecklist; error?: string };
+
+export async function createQaChecklistAction(projectId: number): Promise<CreateQaChecklistResult> {
+  const session = await requireOwnerSession();
+  try {
+    const checklist = await createQaChecklist(session, projectId);
+    revalidatePath(`/projekter/${projectId}/kvalitetssikring`);
+    notifyChange();
+    return { data: checklist };
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : "Kunne ikke oprette tjekliste" };
+  }
+}
+
+export type AddChecklistItemResult = { data?: QaChecklistItem; error?: string };
+
+export async function addChecklistItemAction(
+  projectId: number,
+  checklistId: number,
+  description: string
+): Promise<AddChecklistItemResult> {
+  const session = await requireOwnerSession();
+  try {
+    const item = await addChecklistItem(session, checklistId, description);
+    revalidatePath(`/projekter/${projectId}/kvalitetssikring`);
+    notifyChange();
+    return { data: item };
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : "Kunne ikke tilføje punkt" };
+  }
+}
+
+export type SendQaChecklistResult = { data?: QaChecklist; error?: string };
+
+export async function sendQaChecklistAction(projectId: number, checklistId: number): Promise<SendQaChecklistResult> {
+  const session = await requireOwnerSession();
+  try {
+    const checklist = await sendQaChecklist(session, checklistId);
+    revalidatePath(`/projekter/${projectId}/kvalitetssikring`);
+    notifyChange();
+    return { data: checklist };
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : "Kunne ikke sende rapport" };
+  }
+}
+
+export type DraftQaChecklistItemsResult = { data?: { description: string }[]; noQuote?: true; error?: string };
+
+export async function draftQaChecklistItemsAction(projectId: number): Promise<DraftQaChecklistItemsResult> {
+  const session = await requireOwnerSession();
+  try {
+    const result = await draftQaChecklistItems(session.user.organizationId, projectId);
+    if ("noQuote" in result) return { noQuote: true };
+    return { data: result };
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : "AI-generering af tjekliste mislykkedes" };
+  }
+}
+
+export type UpdatePhotoTagResult = { data?: ProjectPhoto; error?: string };
+
+export async function updatePhotoTagAction(
+  projectId: number,
+  photoId: number,
+  data: { qaStatus?: "ok" | "deviation" | "not_relevant" | null; checklistItemId?: number | null; pairedPhotoId?: number | null }
+): Promise<UpdatePhotoTagResult> {
+  const session = await requireOwnerSession();
+  try {
+    const photo = await updatePhotoTag(session, photoId, data);
+    revalidatePath(`/projekter/${projectId}/kvalitetssikring`);
+    notifyChange();
+    return { data: photo };
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : "Kunne ikke opdatere billede" };
+  }
 }
