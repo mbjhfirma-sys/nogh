@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { organizations, users, timeEntries, userCostRates, payrollExports, payrollExportEntries } from "@/db/schema";
 import { createTestUser, createTestProject, deleteTestUser, deleteTestProject, deleteTestPayrollExport } from "@/db/test-helpers";
-import { getPayrollReport } from "./payroll";
+import { getPayrollReport, markPeriodAsPaid } from "./payroll";
 import { setUserCostRate } from "./cost-rates";
 import type { AppSession } from "./session";
 
@@ -300,5 +300,171 @@ describe("getPayrollReport", () => {
     const report = await getPayrollReport(ownerSession(owner), "2026-12-07", "2026-12-13");
     expect(report.find((r) => r.userId === activeCarpenter.id)).toBeUndefined();
     expect(report.find((r) => r.userId === archivedCarpenter.id)).toBeUndefined();
+  });
+});
+
+describe("markPeriodAsPaid", () => {
+  const cleanupEntries: number[] = [];
+  const cleanupExports: number[] = [];
+  const cleanupUsers: number[] = [];
+  const cleanupProjects: number[] = [];
+  const cleanupOrgs: number[] = [];
+
+  afterEach(async () => {
+    for (const id of cleanupEntries.splice(0)) await db.delete(timeEntries).where(eq(timeEntries.id, id));
+    for (const id of cleanupExports.splice(0)) await deleteTestPayrollExport(id);
+    for (const id of cleanupProjects.splice(0)) await deleteTestProject(id);
+    for (const id of cleanupUsers.splice(0)) {
+      await db.delete(userCostRates).where(eq(userCostRates.userId, id));
+      await deleteTestUser(id);
+    }
+    for (const id of cleanupOrgs.splice(0)) await db.delete(organizations).where(eq(organizations.id, id));
+  });
+
+  // Same reasoning as getPayrollReport's own dedicated-org-per-test comment
+  // above: a shared org would let concurrently-running test files inflate
+  // the set of in-range approved entries this function exports.
+  async function createOrg(name: string, weeklyHoursTarget = 37) {
+    const [org] = await db.insert(organizations).values({ name, weeklyHoursTarget }).returning();
+    cleanupOrgs.push(org.id);
+    return org;
+  }
+
+  async function insertEntry(opts: {
+    organizationId: number;
+    userId: number;
+    projectId: number;
+    type?: "work" | "break";
+    approvalStatus?: "pending" | "approved";
+    startedAt: Date;
+    endedAt: Date;
+  }) {
+    const [entry] = await db
+      .insert(timeEntries)
+      .values({
+        organizationId: opts.organizationId,
+        userId: opts.userId,
+        projectId: opts.projectId,
+        type: opts.type ?? "work",
+        approvalStatus: opts.approvalStatus ?? "approved",
+        startedAt: opts.startedAt,
+        endedAt: opts.endedAt,
+      })
+      .returning();
+    cleanupEntries.push(entry.id);
+    return entry;
+  }
+
+  it("creates a payrollExports row and one payrollExportEntries row per in-range approved entry", async () => {
+    const org = await createOrg("Payroll Test Org - mark paid");
+    const owner = await createTestUser({ role: "owner", organizationId: org.id });
+    cleanupUsers.push(owner.id);
+    const carpenter = await createTestUser({ role: "carpenter", organizationId: org.id });
+    cleanupUsers.push(carpenter.id);
+    const project = await createTestProject({ organizationId: org.id });
+    cleanupProjects.push(project.id);
+
+    const entry1 = await insertEntry({
+      organizationId: org.id,
+      userId: carpenter.id,
+      projectId: project.id,
+      startedAt: new Date("2026-12-07T07:00:00Z"),
+      endedAt: new Date("2026-12-07T11:00:00Z"),
+    });
+    const entry2 = await insertEntry({
+      organizationId: org.id,
+      userId: carpenter.id,
+      projectId: project.id,
+      startedAt: new Date("2026-12-08T07:00:00Z"),
+      endedAt: new Date("2026-12-08T11:00:00Z"),
+    });
+    // Pending (not yet approved) - must not get a payrollExportEntries row.
+    const pendingEntry = await insertEntry({
+      organizationId: org.id,
+      userId: carpenter.id,
+      projectId: project.id,
+      approvalStatus: "pending",
+      startedAt: new Date("2026-12-09T07:00:00Z"),
+      endedAt: new Date("2026-12-09T11:00:00Z"),
+    });
+
+    await markPeriodAsPaid(ownerSession(owner), "2026-12-07", "2026-12-13");
+
+    const [exportRow] = await db.select().from(payrollExports).where(eq(payrollExports.organizationId, org.id));
+    expect(exportRow).toBeDefined();
+    cleanupExports.push(exportRow.id);
+    expect(exportRow.periodStart).toBe("2026-12-07");
+    expect(exportRow.periodEnd).toBe("2026-12-13");
+    expect(exportRow.exportedBy).toBe(owner.id);
+
+    const entryRows = await db
+      .select()
+      .from(payrollExportEntries)
+      .where(eq(payrollExportEntries.payrollExportId, exportRow.id));
+    const timeEntryIds = entryRows.map((r) => r.timeEntryId).sort((a, b) => a - b);
+    expect(timeEntryIds).toEqual([entry1.id, entry2.id].sort((a, b) => a - b));
+    expect(timeEntryIds).not.toContain(pendingEntry.id);
+  });
+
+  it("a later getPayrollReport call for the same range reports alreadyPaid true", async () => {
+    const org = await createOrg("Payroll Test Org - mark paid then report");
+    const owner = await createTestUser({ role: "owner", organizationId: org.id });
+    cleanupUsers.push(owner.id);
+    const carpenter = await createTestUser({ role: "carpenter", organizationId: org.id });
+    cleanupUsers.push(carpenter.id);
+    const project = await createTestProject({ organizationId: org.id });
+    cleanupProjects.push(project.id);
+
+    await insertEntry({
+      organizationId: org.id,
+      userId: carpenter.id,
+      projectId: project.id,
+      startedAt: new Date("2026-12-07T07:00:00Z"),
+      endedAt: new Date("2026-12-07T15:00:00Z"),
+    });
+
+    await markPeriodAsPaid(ownerSession(owner), "2026-12-07", "2026-12-13");
+
+    const [exportRow] = await db.select().from(payrollExports).where(eq(payrollExports.organizationId, org.id));
+    cleanupExports.push(exportRow.id);
+
+    const report = await getPayrollReport(ownerSession(owner), "2026-12-07", "2026-12-13");
+    const row = report.find((r) => r.userId === carpenter.id);
+    expect(row?.alreadyPaid).toBe(true);
+  });
+
+  it("does not affect or delete the underlying timeEntries rows", async () => {
+    const org = await createOrg("Payroll Test Org - mark paid preserves entries");
+    const owner = await createTestUser({ role: "owner", organizationId: org.id });
+    cleanupUsers.push(owner.id);
+    const carpenter = await createTestUser({ role: "carpenter", organizationId: org.id });
+    cleanupUsers.push(carpenter.id);
+    const project = await createTestProject({ organizationId: org.id });
+    cleanupProjects.push(project.id);
+
+    const entry = await insertEntry({
+      organizationId: org.id,
+      userId: carpenter.id,
+      projectId: project.id,
+      startedAt: new Date("2026-12-07T07:00:00Z"),
+      endedAt: new Date("2026-12-07T15:00:00Z"),
+    });
+
+    await markPeriodAsPaid(ownerSession(owner), "2026-12-07", "2026-12-13");
+
+    const [exportRow] = await db.select().from(payrollExports).where(eq(payrollExports.organizationId, org.id));
+    cleanupExports.push(exportRow.id);
+
+    const [stillThere] = await db.select().from(timeEntries).where(eq(timeEntries.id, entry.id));
+    expect(stillThere).toBeDefined();
+    expect(stillThere.approvalStatus).toBe("approved");
+    expect(stillThere.startedAt).toEqual(entry.startedAt);
+    expect(stillThere.endedAt).toEqual(entry.endedAt);
+  });
+
+  it("rejects a non-owner session", async () => {
+    const carpenter = await createTestUser({ role: "carpenter" });
+    cleanupUsers.push(carpenter.id);
+    await expect(markPeriodAsPaid(carpenterSession(carpenter), "2026-12-07", "2026-12-13")).rejects.toThrow("Not authorized");
   });
 });

@@ -1,6 +1,6 @@
-import { and, desc, eq, gte, inArray, lt, lte } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, lt, lte, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { organizations, timeEntries, users, userCostRates, payrollExportEntries } from "@/db/schema";
+import { organizations, timeEntries, users, userCostRates, payrollExports, payrollExportEntries } from "@/db/schema";
 import type { AppSession } from "./session";
 import { copenhagenDateTimeToUTC } from "@/lib/time";
 import { addDays, getMondayOf } from "@/lib/calendar-week";
@@ -27,6 +27,38 @@ async function costRateForUserAt(userId: number, dateString: string): Promise<{ 
     .orderBy(desc(userCostRates.effectiveFrom), desc(userCostRates.id))
     .limit(1);
   return row ?? null;
+}
+
+/**
+ * Shared by getPayrollReport and markPeriodAsPaid - both need the same
+ * org/type/approval/date-range filtered set of time entries, and must stay
+ * in lockstep: a markPeriodAsPaid call that priced a different set of
+ * entries than getPayrollReport's alreadyPaid check looks at would silently
+ * desync the two.
+ */
+async function getApprovedWorkEntriesInRange(organizationId: number, periodStart: string, periodEnd: string) {
+  const start = copenhagenDateTimeToUTC(periodStart, "00:00");
+  const end = copenhagenDateTimeToUTC(addDays(periodEnd, 1), "00:00");
+
+  return db
+    .select({
+      entryId: timeEntries.id,
+      userId: timeEntries.userId,
+      userName: users.name,
+      startedAt: timeEntries.startedAt,
+      endedAt: timeEntries.endedAt,
+    })
+    .from(timeEntries)
+    .innerJoin(users, eq(timeEntries.userId, users.id))
+    .where(
+      and(
+        eq(timeEntries.organizationId, organizationId),
+        eq(timeEntries.type, "work"),
+        eq(timeEntries.approvalStatus, "approved"),
+        gte(timeEntries.startedAt, start),
+        lt(timeEntries.startedAt, end)
+      )
+    );
 }
 
 export type PayrollReportRow = {
@@ -59,28 +91,7 @@ export async function getPayrollReport(session: AppSession, periodStart: string,
   if (!org) throw new Error("Organization not found");
   const weeklyTargetMinutes = org.weeklyHoursTarget * 60;
 
-  const start = copenhagenDateTimeToUTC(periodStart, "00:00");
-  const end = copenhagenDateTimeToUTC(addDays(periodEnd, 1), "00:00");
-
-  const rows = await db
-    .select({
-      entryId: timeEntries.id,
-      userId: timeEntries.userId,
-      userName: users.name,
-      startedAt: timeEntries.startedAt,
-      endedAt: timeEntries.endedAt,
-    })
-    .from(timeEntries)
-    .innerJoin(users, eq(timeEntries.userId, users.id))
-    .where(
-      and(
-        eq(timeEntries.organizationId, session.user.organizationId),
-        eq(timeEntries.type, "work"),
-        eq(timeEntries.approvalStatus, "approved"),
-        gte(timeEntries.startedAt, start),
-        lt(timeEntries.startedAt, end)
-      )
-    );
+  const rows = await getApprovedWorkEntriesInRange(session.user.organizationId, periodStart, periodEnd);
 
   if (rows.length === 0) return [];
 
@@ -131,4 +142,46 @@ export async function getPayrollReport(session: AppSession, periodStart: string,
     });
   }
   return result;
+}
+
+/**
+ * Records one payrollExports row plus, in the same db.batch, one
+ * payrollExportEntries row per currently-in-range approved work entry - the
+ * same atomicity convention lib/data/quotes.ts's createQuote and
+ * insertQuoteWithCopiedLineItems use for their own multi-row inserts, since
+ * this driver's neon-http db has no db.transaction support. The entries row
+ * needs the export row's own id, so that id is reserved up front via
+ * nextval rather than read back from a separate insert, letting both inserts
+ * still go out together as one atomic batch.
+ *
+ * A zero-entry call (nothing currently in range) still creates the export
+ * row - there's nothing in the plan's spec that says to special-case it, and
+ * recording "this period was marked paid, 0 entries" is simpler and no less
+ * correct than silently no-op'ing. db.batch doesn't tolerate a second insert
+ * with an empty values array, so that case is a plain single insert instead.
+ */
+export async function markPeriodAsPaid(session: AppSession, periodStart: string, periodEnd: string): Promise<void> {
+  requireOwner(session);
+
+  const rows = await getApprovedWorkEntriesInRange(session.user.organizationId, periodStart, periodEnd);
+
+  const exportValues = {
+    organizationId: session.user.organizationId,
+    periodStart,
+    periodEnd,
+    exportedBy: session.user.id,
+  };
+
+  if (rows.length === 0) {
+    await db.insert(payrollExports).values(exportValues);
+    return;
+  }
+
+  const reserved = await db.execute<{ nextval: string }>(sql`select nextval('payroll_exports_id_seq') as nextval`);
+  const id = Number(reserved.rows[0].nextval);
+
+  await db.batch([
+    db.insert(payrollExports).values({ id, ...exportValues }),
+    db.insert(payrollExportEntries).values(rows.map((row) => ({ payrollExportId: id, timeEntryId: row.entryId }))),
+  ]);
 }
