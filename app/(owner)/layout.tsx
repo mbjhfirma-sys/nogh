@@ -8,6 +8,7 @@ import { getNotifications } from "@/lib/data/notifications";
 import { getUnreadSummary } from "@/lib/data/messages";
 import { getMyWelcomeStatus, listCarpenters } from "@/lib/data/users";
 import { listProjects } from "@/lib/data/projects";
+import { getOrganizationBranding } from "@/lib/data/settings";
 import type { AppSession } from "@/lib/data/session";
 
 export default async function OwnerLayout({ children }: { children: React.ReactNode }) {
@@ -22,12 +23,13 @@ export default async function OwnerLayout({ children }: { children: React.ReactN
   // opens. Small firm, small lists - a full in-memory list is cheap at this
   // scale, matching the same justification used elsewhere (e.g.
   // lib/data/extra-work.ts's getAllProjectNodes).
-  const [notifications, unread, welcome, searchProjects, searchCarpenters] = await Promise.all([
+  const [notifications, unread, welcome, searchProjects, searchCarpenters, branding] = await Promise.all([
     getNotifications(session as AppSession),
     getUnreadSummary(session as AppSession),
     getMyWelcomeStatus(session as AppSession),
     listProjects(session as AppSession),
     listCarpenters(session as AppSession),
+    getOrganizationBranding(session as AppSession),
   ]);
 
   return (
@@ -40,6 +42,8 @@ export default async function OwnerLayout({ children }: { children: React.ReactN
         hasUnreadMessages={unread.totalUnreadCount > 0}
         searchProjects={searchProjects}
         searchCarpenters={searchCarpenters}
+        orgName={branding.name}
+        orgLogoUrl={branding.logoUrl}
       >
         {children}
       </OwnerShell>

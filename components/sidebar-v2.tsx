@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { useLayoutEffect, useRef } from "react";
 import { signOutAction } from "@/app/actions";
 import { Avatar } from "@/components/ui/avatar";
+import { OrgLogo } from "@/components/org-logo";
 
 type NavItem = { href: string; label: string; icon: string };
 type NavGroup = { label: string | null; items: NavItem[] };
@@ -60,6 +61,8 @@ export function SidebarV2({
   collapsed = false,
   onToggleCollapse,
   userName,
+  orgName,
+  orgLogoUrl,
 }: {
   hasUnreadMessages?: boolean;
   open?: boolean;
@@ -67,6 +70,8 @@ export function SidebarV2({
   collapsed?: boolean;
   onToggleCollapse?: () => void;
   userName: string;
+  orgName: string;
+  orgLogoUrl: string | null;
 }) {
   const pathname = usePathname();
   const navListRef = useRef<HTMLDivElement>(null);
@@ -112,8 +117,7 @@ export function SidebarV2({
             className="min-w-0 rounded-lg bg-on-primary p-1.5 shadow-sm"
           >
             <div className={`overflow-hidden transition-all duration-300 ${collapsed ? "lg:w-7" : ""}`}>
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src="/logo.svg" alt="Simpledesk" className="h-7 w-auto max-w-none" />
+              <OrgLogo name={orgName} logoUrl={orgLogoUrl} className="h-7 w-auto max-w-none" />
             </div>
           </Link>
           <button
