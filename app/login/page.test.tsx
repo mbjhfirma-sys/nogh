@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor, cleanup } from "@testing-library/react";
-import LoginPage from "./page";
+import { LoginForm as LoginPage } from "@/components/login-form";
 
 vi.mock("./actions", () => ({
   loginAction: vi.fn(async () => ({})),
@@ -29,7 +29,7 @@ describe("LoginPage", () => {
   });
 
   it("navigates with a full page load after a successful login, not a soft client navigation", async () => {
-    render(<LoginPage />);
+    render(<LoginPage orgName={null} />);
 
     fireEvent.change(screen.getByLabelText("Email"), { target: { value: "michael@normann-hansen.dk" } });
     fireEvent.change(screen.getByLabelText("Adgangskode"), { target: { value: "secret" } });

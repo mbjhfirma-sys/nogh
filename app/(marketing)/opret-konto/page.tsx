@@ -252,7 +252,7 @@ export default function OpretKontoPage() {
     // the login page uses (see components/login-loader.tsx / app/login/
     // page.tsx - a soft router.push can replay a stale unauthenticated
     // render instead of picking up the session cookie signUpAction just set).
-    return <LoginLoader onFinished={() => window.location.assign("/")} />;
+    return <LoginLoader orgName={null} onFinished={() => window.location.assign("/")} />;
   }
 
   return (

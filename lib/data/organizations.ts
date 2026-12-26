@@ -40,6 +40,17 @@ function deriveUsername(name: string): string {
   return (base.length >= 3 ? base : `${base}bruger`).slice(0, 30);
 }
 
+/**
+ * Looks up an organization's display name by its subdomain slug, for the
+ * login page (middleware.ts's x-org-slug header, Task 5) to show before
+ * anyone is signed in - no AppSession parameter, same pre-auth pattern as
+ * createOrganizationWithOwner above.
+ */
+export async function getOrganizationNameBySlug(slug: string): Promise<string | null> {
+  const [row] = await db.select({ name: organizations.name }).from(organizations).where(eq(organizations.slug, slug)).limit(1);
+  return row?.name ?? null;
+}
+
 function isUniqueViolation(err: unknown): boolean {
   if (!err || typeof err !== "object") return false;
   if ((err as { code?: unknown }).code === "23505") return true;

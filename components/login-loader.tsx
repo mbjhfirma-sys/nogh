@@ -1,6 +1,6 @@
 "use client";
 
-export function LoginLoader({ onFinished }: { onFinished: () => void }) {
+export function LoginLoader({ orgName, onFinished }: { orgName: string | null; onFinished: () => void }) {
   return (
     <div
       className="flex min-h-screen items-center justify-center"
@@ -32,7 +32,7 @@ export function LoginLoader({ onFinished }: { onFinished: () => void }) {
           width="64"
           height="64"
           role="img"
-          aria-label="Simpledesk"
+          aria-label={orgName ?? "Simpledesk"}
           style={{ animation: "loginLoaderIconIn 0.3s cubic-bezier(0.16,1,0.3,1) both" }}
         >
           <path
@@ -48,11 +48,11 @@ export function LoginLoader({ onFinished }: { onFinished: () => void }) {
         </svg>
         <span
           role="img"
-          aria-label="Simpledesk"
+          aria-label={orgName ?? "Simpledesk"}
           className="font-semibold text-[28px] tracking-tight text-[#3B3E44]"
           style={{ animation: "loginLoaderWordmarkReveal 0.3s cubic-bezier(0.65,0,0.35,1) 0.15s both" }}
         >
-          Simpledesk
+          {orgName ?? "Simpledesk"}
         </span>
       </div>
     </div>

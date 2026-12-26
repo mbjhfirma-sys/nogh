@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { organizations, users } from "@/db/schema";
 import { deleteTestOrganization } from "@/db/test-helpers";
-import { createOrganizationWithOwner } from "./organizations";
+import { createOrganizationWithOwner, getOrganizationNameBySlug } from "./organizations";
 import { verifyPassword } from "@/lib/password";
 
 const cleanupOrgs: number[] = [];
@@ -154,5 +154,24 @@ describe("createOrganizationWithOwner", () => {
     // to "byg-a-s", not "byg-as". Confirmed against lib/slug.test.ts's own
     // "collapses runs of punctuation to one hyphen" case.
     expect(organization.slug).toBe("byg-a-s-2");
+  });
+});
+
+describe("getOrganizationNameBySlug", () => {
+  it("returns the organization's name for a known slug", async () => {
+    const { organization: testOrg } = await createOrganizationWithOwner({
+      ...validInput,
+      companyName: "Slug Lookup ApS",
+      ownerEmail: uniqueEmail("slug-lookup"),
+    });
+    cleanupOrgs.push(testOrg.id);
+
+    const name = await getOrganizationNameBySlug(testOrg.slug);
+    expect(name).toBe(testOrg.name);
+  });
+
+  it("returns null for an unknown slug", async () => {
+    const name = await getOrganizationNameBySlug("no-such-slug");
+    expect(name).toBeNull();
   });
 });
