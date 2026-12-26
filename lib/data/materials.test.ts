@@ -21,6 +21,7 @@ import {
   getMaterialRequestStats,
   updateMaterialRequest,
   deleteMaterialRequest,
+  setMaterialRequestCatalogItem,
 } from "./materials";
 import type { AppSession } from "./session";
 
@@ -165,6 +166,34 @@ describe("decideMaterialRequest and markMaterialRequestFulfilled", () => {
     const request = await requestMaterial(sessionFor(carpenter), project.id, { item: "Skruer", quantity: "2 bokse" });
 
     await expect(markMaterialRequestFulfilled(sessionFor(owner), request.id)).rejects.toThrow();
+  });
+});
+
+describe("setMaterialRequestCatalogItem", () => {
+  it("sets a request's catalogItemId", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const { carpenter, project } = await assignedCarpenterAndProject();
+    const request = await requestMaterial(sessionFor(carpenter), project.id, { item: "Skruer", quantity: "2 bokse" });
+
+    const { createSupplier, deleteSupplier } = await import("./suppliers");
+    const { createCatalogItem } = await import("./catalog");
+    const supplier = await createSupplier(sessionFor(owner), { name: "Stark Trælast" });
+    const item = await createCatalogItem(sessionFor(owner), { supplierId: supplier.id, name: "Skruer", unitPrice: 1 });
+
+    try {
+      const updated = await setMaterialRequestCatalogItem(sessionFor(owner), request.id, item.id);
+      expect(updated.catalogItemId).toBe(item.id);
+    } finally {
+      await deleteSupplier(sessionFor(owner), supplier.id);
+    }
+  });
+
+  it("rejects a non-owner session", async () => {
+    const { carpenter, project } = await assignedCarpenterAndProject();
+    const request = await requestMaterial(sessionFor(carpenter), project.id, { item: "Skruer", quantity: "2 bokse" });
+
+    await expect(setMaterialRequestCatalogItem(sessionFor(carpenter), request.id, 1)).rejects.toThrow("Not authorized");
   });
 });
 

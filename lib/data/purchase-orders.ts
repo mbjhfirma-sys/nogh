@@ -2,6 +2,8 @@ import { and, asc, desc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { purchaseOrders, purchaseOrderLineItems, suppliers, projects } from "@/db/schema";
 import type { AppSession } from "./session";
+import { listProjectMaterialRequests } from "./materials";
+import { findBestPriceAcrossSuppliers } from "./catalog";
 
 function requireOwner(session: AppSession) {
   if (session.user.role !== "owner") {
@@ -128,6 +130,56 @@ export async function advancePurchaseOrderStatus(session: AppSession, id: number
     .where(eq(purchaseOrders.id, id))
     .returning();
   return updated;
+}
+
+/**
+ * For every "approved" material request on the project, looks up the best
+ * price across suppliers by the request's free-text item name and groups
+ * matches into one draft PO per supplier. A request's quantity field is
+ * free text (e.g. "10 stk"), not reliably parseable as a number, so it is
+ * folded into the line description instead of the line's own `quantity`
+ * column (which stays 1, with unitPrice set to the matched effective
+ * price). Requests with no matching catalog item anywhere are reported
+ * back in `unmatched` rather than silently dropped.
+ */
+export async function autoDraftPurchaseOrders(session: AppSession, projectId: number) {
+  requireOwner(session);
+  await requireProjectInOrg(session, projectId);
+
+  const requests = await listProjectMaterialRequests(session, projectId);
+  const approved = requests.filter((r) => r.status === "approved");
+
+  const bySupplier = new Map<
+    number,
+    { description: string; quantity: number; unitPrice: number; catalogItemId: number }[]
+  >();
+  const unmatched: { requestId: number; item: string }[] = [];
+
+  for (const request of approved) {
+    const matches = await findBestPriceAcrossSuppliers(session, request.item);
+    const best = matches[0];
+    if (!best) {
+      unmatched.push({ requestId: request.id, item: request.item });
+      continue;
+    }
+
+    const lines = bySupplier.get(best.supplierId) ?? [];
+    lines.push({
+      description: `${request.item} (${request.quantity})`,
+      quantity: 1,
+      unitPrice: best.effectivePrice,
+      catalogItemId: best.catalogItemId,
+    });
+    bySupplier.set(best.supplierId, lines);
+  }
+
+  const ordersCreated = [];
+  for (const [supplierId, lineItems] of bySupplier) {
+    const po = await createPurchaseOrder(session, { supplierId, projectId, lineItems });
+    ordersCreated.push(po);
+  }
+
+  return { ordersCreated, unmatched };
 }
 
 export async function deletePurchaseOrder(session: AppSession, id: number) {

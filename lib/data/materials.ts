@@ -172,6 +172,18 @@ export async function markMaterialRequestFulfilled(session: AppSession, requestI
   return request;
 }
 
+/** Owner-only: link a request to a catalog item (e.g. after manually picking one, or via autoDraftPurchaseOrders's matching). Does not touch status. */
+export async function setMaterialRequestCatalogItem(session: AppSession, requestId: number, catalogItemId: number) {
+  requireOwner(session);
+  const [request] = await db
+    .update(materialRequests)
+    .set({ catalogItemId })
+    .where(and(eq(materialRequests.id, requestId), eq(materialRequests.organizationId, session.user.organizationId)))
+    .returning();
+  if (!request) throw new Error("Request not found");
+  return request;
+}
+
 export async function getPendingMaterialRequestCount(session: AppSession): Promise<number> {
   requireOwner(session);
   const [row] = await db

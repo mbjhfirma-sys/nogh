@@ -1,18 +1,32 @@
 import { describe, it, expect, afterEach } from "vitest";
-import { createTestUser, deleteTestUser, deleteTestPurchaseOrder } from "@/db/test-helpers";
+import {
+  createTestUser,
+  createTestProject,
+  deleteTestUser,
+  deleteTestProject,
+  deleteTestPurchaseOrder,
+  deleteAllMaterialRequestsForProject,
+} from "@/db/test-helpers";
 import { createSupplier, deleteSupplier } from "./suppliers";
+import { createCatalogItem } from "./catalog";
+import { requestMaterial, decideMaterialRequest } from "./materials";
 import {
   createPurchaseOrder,
   listPurchaseOrders,
   getPurchaseOrder,
   advancePurchaseOrderStatus,
   deletePurchaseOrder,
+  autoDraftPurchaseOrders,
 } from "./purchase-orders";
 import type { AppSession } from "./session";
 
 const cleanupUsers: number[] = [];
+const cleanupProjects: number[] = [];
 
 afterEach(async () => {
+  const projectIds = cleanupProjects.splice(0);
+  await Promise.all(projectIds.map(deleteAllMaterialRequestsForProject));
+  await Promise.all(projectIds.map(deleteTestProject));
   for (const id of cleanupUsers.splice(0)) await deleteTestUser(id);
 });
 
@@ -105,6 +119,77 @@ describe("advancePurchaseOrderStatus", () => {
       );
     } finally {
       await deleteTestPurchaseOrder(po.id);
+      await deleteSupplier(ownerSession(owner), supplier.id);
+    }
+  });
+});
+
+describe("autoDraftPurchaseOrders", () => {
+  it("auto-drafts one purchase order per best-price supplier from approved requests", async () => {
+    const { owner, supplier } = await setup();
+    const supplierB = await createSupplier(ownerSession(owner), { name: "Supplier B" });
+    const project = await createTestProject({ organizationId: owner.organizationId });
+    cleanupProjects.push(project.id);
+
+    await createCatalogItem(ownerSession(owner), { supplierId: supplier.id, name: "Spunset 95mm", unitPrice: 100 });
+    await createCatalogItem(ownerSession(owner), { supplierId: supplierB.id, name: "Søm 3x80", unitPrice: 50 });
+
+    const requestA = await requestMaterial(ownerSession(owner), project.id, { item: "Spunset 95mm", quantity: "10 stk" });
+    await decideMaterialRequest(ownerSession(owner), requestA.id, "approved");
+    const requestB = await requestMaterial(ownerSession(owner), project.id, { item: "Søm 3x80", quantity: "4 kg" });
+    await decideMaterialRequest(ownerSession(owner), requestB.id, "approved");
+
+    let createdOrderIds: number[] = [];
+    try {
+      const result = await autoDraftPurchaseOrders(ownerSession(owner), project.id);
+      createdOrderIds = result.ordersCreated.map((po) => po.id);
+
+      expect(result.ordersCreated).toHaveLength(2);
+      expect(result.unmatched).toHaveLength(0);
+
+      const supplierIds = result.ordersCreated.map((po) => po.supplierId).sort();
+      expect(supplierIds).toEqual([supplier.id, supplierB.id].sort());
+    } finally {
+      for (const id of createdOrderIds) await deleteTestPurchaseOrder(id);
+      await deleteSupplier(ownerSession(owner), supplier.id);
+      await deleteSupplier(ownerSession(owner), supplierB.id);
+    }
+  });
+
+  it("returns unmatched requests without creating an order for them", async () => {
+    const { owner, supplier } = await setup();
+    const project = await createTestProject({ organizationId: owner.organizationId });
+    cleanupProjects.push(project.id);
+
+    const request = await requestMaterial(ownerSession(owner), project.id, { item: "Helt ukendt vare", quantity: "1" });
+    await decideMaterialRequest(ownerSession(owner), request.id, "approved");
+
+    try {
+      const result = await autoDraftPurchaseOrders(ownerSession(owner), project.id);
+      expect(result.ordersCreated).toHaveLength(0);
+      expect(result.unmatched).toEqual([{ requestId: request.id, item: "Helt ukendt vare" }]);
+    } finally {
+      await deleteSupplier(ownerSession(owner), supplier.id);
+    }
+  });
+
+  it("ignores pending and rejected requests", async () => {
+    const { owner, supplier } = await setup();
+    const project = await createTestProject({ organizationId: owner.organizationId });
+    cleanupProjects.push(project.id);
+
+    await createCatalogItem(ownerSession(owner), { supplierId: supplier.id, name: "Spunset 95mm", unitPrice: 100 });
+
+    const pending = await requestMaterial(ownerSession(owner), project.id, { item: "Spunset 95mm", quantity: "1" });
+    const rejectedRequest = await requestMaterial(ownerSession(owner), project.id, { item: "Spunset 95mm", quantity: "1" });
+    await decideMaterialRequest(ownerSession(owner), rejectedRequest.id, "rejected");
+    void pending;
+
+    try {
+      const result = await autoDraftPurchaseOrders(ownerSession(owner), project.id);
+      expect(result.ordersCreated).toHaveLength(0);
+      expect(result.unmatched).toHaveLength(0);
+    } finally {
       await deleteSupplier(ownerSession(owner), supplier.id);
     }
   });
