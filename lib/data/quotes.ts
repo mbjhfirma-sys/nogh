@@ -1,9 +1,10 @@
 import { randomBytes } from "node:crypto";
-import { and, desc, eq, like, lt, max, sql } from "drizzle-orm";
+import { and, desc, eq, isNull, like, lt, max, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { quotes, quoteLineItems, customers, customerAddresses, customerContacts, customerCommunications } from "@/db/schema";
 import { sendEmail } from "@/lib/email";
 import { renderQuotePdf } from "@/lib/quote-pdf";
+import { copenhagenDateString } from "@/lib/time";
 import { createProject } from "./projects";
 import type { AppSession } from "./session";
 
@@ -96,13 +97,14 @@ function lineItemValues(organizationId: number, quoteId: number, lineItems: Crea
 }
 
 /**
- * 1 + the highest existing sequence this organization has used this year,
- * read fresh on every call (not reserved/locked) - matches the brief exactly
- * and accepts the same small race window a concurrent create could hit as
- * any other sequence-by-query-then-insert in this codebase.
+ * 1 + the highest existing sequence this organization has used this year
+ * (Copenhagen's year, not the server's), read fresh on every call (not
+ * reserved/locked) - matches the brief exactly and accepts the same small
+ * race window a concurrent create could hit as any other
+ * sequence-by-query-then-insert in this codebase.
  */
 async function nextQuoteNumber(organizationId: number): Promise<string> {
-  const prefix = `${new Date().getFullYear()}-`;
+  const prefix = `${copenhagenDateString(new Date()).slice(0, 4)}-`;
   const existing = await db
     .select({ quoteNumber: quotes.quoteNumber })
     .from(quotes)
@@ -372,6 +374,8 @@ export async function duplicateQuote(
   );
 }
 
+const QUOTE_NOT_DRAFT = "Kun kladder kan redigeres";
+
 export async function updateQuoteDraft(
   session: AppSession,
   quoteId: number,
@@ -386,7 +390,7 @@ export async function updateQuoteDraft(
     .where(and(eq(quotes.id, quoteId), eq(quotes.organizationId, organizationId)))
     .limit(1);
   if (!existing) throw new Error("Quote not found");
-  if (existing.status !== "draft") throw new Error("Kun kladder kan redigeres");
+  if (existing.status !== "draft") throw new Error(QUOTE_NOT_DRAFT);
 
   const customerId = data.customerId ?? existing.customerId;
   if (data.customerId != null) {
@@ -397,7 +401,11 @@ export async function updateQuoteDraft(
     if (addressCustomerId !== customerId) throw new Error(ADDRESS_CUSTOMER_MISMATCH);
   }
 
-  const updateStatement = db
+  // The status check above can be stale by now, so this update is itself the
+  // guard and must succeed before any line item is touched. A send landing
+  // between it and the batch below is still possible - accepted as the same
+  // kind of small race window nextQuoteNumber accepts.
+  const [updated] = await db
     .update(quotes)
     .set({
       customerId,
@@ -406,25 +414,44 @@ export async function updateQuoteDraft(
       discountPercent: data.discountPercent ?? null,
       updatedAt: new Date(),
     })
-    .where(and(eq(quotes.id, quoteId), eq(quotes.organizationId, organizationId)))
+    .where(and(eq(quotes.id, quoteId), eq(quotes.organizationId, organizationId), eq(quotes.status, "draft")))
     .returning();
+  if (!updated) throw new Error(QUOTE_NOT_DRAFT);
+
   const deleteStatement = db
     .delete(quoteLineItems)
     .where(and(eq(quoteLineItems.quoteId, quoteId), eq(quoteLineItems.organizationId, organizationId)));
-
   const items = lineItemValues(organizationId, quoteId, data.lineItems);
-  const [updatedRows] =
-    items.length > 0
-      ? await db.batch([updateStatement, deleteStatement, db.insert(quoteLineItems).values(items)])
-      : await db.batch([updateStatement, deleteStatement]);
+  if (items.length > 0) {
+    await db.batch([deleteStatement, db.insert(quoteLineItems).values(items)]);
+  } else {
+    await deleteStatement;
+  }
 
-  return updatedRows[0];
+  return updated;
 }
 
 const QUOTE_NO_LINE_ITEMS = "Et tilbud uden linjer kan ikke sendes";
 const QUOTE_CUSTOMER_NO_EMAIL = "Kunden har ingen e-mailadresse";
 const QUOTE_ALREADY_RESPONDED = "Tilbuddet er allerede besvaret og kan ikke sendes igen";
+const QUOTE_SUPERSEDED = "Tilbuddet er overhalet af en nyere version og kan ikke sendes";
+const QUOTE_CHANGED_WHILE_SENDING = "Tilbuddet blev ændret, mens det blev sendt - prøv igen";
 const QUOTE_FOLLOW_UP_NOT_SENT = "Kun afsendte tilbud kan få en påmindelse";
+
+/**
+ * WHERE for the write that follows a send's PDF/email work: matches only if
+ * the quote is still in the state it was read in before that work started.
+ * accessToken is pinned alongside status because a quote superseded by a new
+ * version meanwhile stays "sent" and only loses its token.
+ */
+function unchangedSinceRead(quote: Quote) {
+  return and(
+    eq(quotes.id, quote.id),
+    eq(quotes.organizationId, quote.organizationId),
+    eq(quotes.status, quote.status),
+    quote.accessToken === null ? isNull(quotes.accessToken) : eq(quotes.accessToken, quote.accessToken)
+  );
+}
 
 /**
  * The email address a sent quote goes to: the customer's primary contact
@@ -479,7 +506,9 @@ async function resolveCustomerAddressText(customerAddressId: number | null, orga
  * log row both happen only after sendEmail reports success, in one
  * db.batch (this driver's neon-http db has no db.transaction) - a failed
  * send leaves the quote's prior status/token untouched and writes no log
- * row, per the brief.
+ * row, per the brief. If the quote changed while the email was on its way,
+ * the update matches nothing and this throws, but the log row stays: that
+ * email did reach the customer.
  */
 export async function sendQuote(session: AppSession, quoteId: number): Promise<Quote> {
   requireOwner(session);
@@ -491,12 +520,13 @@ export async function sendQuote(session: AppSession, quoteId: number): Promise<Q
     .where(and(eq(quotes.id, quoteId), eq(quotes.organizationId, organizationId)))
     .limit(1);
   if (!quote) throw new Error("Quote not found");
-  // accepted/rejected aren't reachable yet (Task 7 wires up the public
-  // accept/reject flow that sets them), but guarded here now rather than
-  // left for later: without this, re-sending a responded quote would flip
-  // status back to "sent" and overwrite accessToken while respondedAt/
-  // respondedByName/respondedByIp/rejectionReason stayed stale.
+  // Without this, re-sending a quote the customer already answered through
+  // the public accept/reject flow would flip status back to "sent" and
+  // overwrite accessToken while respondedAt/respondedByName/respondedByIp/
+  // rejectionReason stayed stale.
   if (quote.status === "accepted" || quote.status === "rejected") throw new Error(QUOTE_ALREADY_RESPONDED);
+  // Re-sending would hand a superseded quote a fresh, working token again.
+  if (quote.status === "sent" && quote.accessToken === null) throw new Error(QUOTE_SUPERSEDED);
 
   const lineItems = await db
     .select()
@@ -548,7 +578,7 @@ export async function sendQuote(session: AppSession, quoteId: number): Promise<Q
     db
       .update(quotes)
       .set({ status: "sent", accessToken, sentAt: now, followUpAt, updatedAt: now })
-      .where(and(eq(quotes.id, quoteId), eq(quotes.organizationId, organizationId)))
+      .where(unchangedSinceRead(quote))
       .returning(),
     db.insert(customerCommunications).values({
       organizationId,
@@ -561,6 +591,7 @@ export async function sendQuote(session: AppSession, quoteId: number): Promise<Q
       sentByUserId: session.user.id,
     }),
   ]);
+  if (updatedRows.length === 0) throw new Error(QUOTE_CHANGED_WHILE_SENDING);
 
   return updatedRows[0];
 }
@@ -602,6 +633,7 @@ export async function sendQuoteFollowUp(session: AppSession, quoteId: number): P
     .limit(1);
   if (!quote) throw new Error("Quote not found");
   if (quote.status !== "sent") throw new Error(QUOTE_FOLLOW_UP_NOT_SENT);
+  if (quote.accessToken === null) throw new Error(QUOTE_SUPERSEDED);
 
   const [customer] = await db
     .select({ name: customers.name, email: customers.email })
@@ -630,7 +662,7 @@ export async function sendQuoteFollowUp(session: AppSession, quoteId: number): P
     db
       .update(quotes)
       .set({ followUpAt, updatedAt: now })
-      .where(and(eq(quotes.id, quoteId), eq(quotes.organizationId, organizationId)))
+      .where(unchangedSinceRead(quote))
       .returning(),
     db.insert(customerCommunications).values({
       organizationId,
@@ -643,6 +675,7 @@ export async function sendQuoteFollowUp(session: AppSession, quoteId: number): P
       sentByUserId: session.user.id,
     }),
   ]);
+  if (updatedRows.length === 0) throw new Error(QUOTE_CHANGED_WHILE_SENDING);
 
   return updatedRows[0];
 }

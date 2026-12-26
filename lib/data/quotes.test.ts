@@ -31,6 +31,7 @@ import {
   QUOTE_FOLLOW_UP_DELAY_DAYS,
 } from "./quotes";
 import { createCustomerAddress } from "./customers";
+import { copenhagenDateString } from "@/lib/time";
 import type { AppSession } from "./session";
 
 const cleanupQuotes: number[] = [];
@@ -204,7 +205,7 @@ describe("quotes data layer", () => {
   });
 
   it("gives sequential quoteNumbers per organization per year, independently per organization", async () => {
-    const year = new Date().getFullYear();
+    const year = copenhagenDateString(new Date()).slice(0, 4);
     const owner = await createTestUser({ role: "owner" });
     cleanupUsers.push(owner.id);
     const customer = await createTestCustomer({ organizationId: owner.organizationId });
@@ -228,6 +229,27 @@ describe("quotes data layer", () => {
     cleanupQuotes.push(qB.id);
 
     expect(qB.quoteNumber).toBe(`${year}-0001`);
+  });
+
+  it("prefixes quoteNumber with the Copenhagen year, not the server's own, around New Year", async () => {
+    const owner = await createOwnerInNewOrg(cleanupOrgs, cleanupUsers, "Org (quotes.test year boundary)");
+    const customer = await createTestCustomer({ organizationId: owner.organizationId });
+    cleanupCustomers.push(customer.id);
+
+    // A UTC server, 30 minutes into the new year in Copenhagen (UTC+1).
+    const originalTZ = process.env.TZ;
+    process.env.TZ = "UTC";
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2030-12-31T23:30:00Z") });
+    try {
+      expect(new Date().getFullYear()).toBe(2030);
+      const quote = await createQuote(ownerSession(owner), { customerId: customer.id, title: "Nytår", lineItems: [] });
+      cleanupQuotes.push(quote.id);
+      expect(quote.quoteNumber).toBe("2031-0001");
+    } finally {
+      vi.useRealTimers();
+      if (originalTZ === undefined) delete process.env.TZ;
+      else process.env.TZ = originalTZ;
+    }
   });
 
   it("updates a draft's title and replaces its line items entirely", async () => {
@@ -281,6 +303,44 @@ describe("quotes data layer", () => {
     const detail = await getQuoteDetail(session, quote.id);
     expect(detail.title).toBe("Original");
     expect(detail.lineItems).toHaveLength(1);
+  });
+
+  it("updateQuoteDraft throws and leaves line items untouched when the quote stops being a draft after its initial read", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const customer = await createTestCustomer({ organizationId: owner.organizationId });
+    cleanupCustomers.push(customer.id);
+    const session = ownerSession(owner);
+
+    const quote = await createQuote(session, {
+      customerId: customer.id,
+      title: "Original",
+      lineItems: [{ description: "A", quantity: 1, costPricePerUnit: 10, sellPricePerUnit: 20 }],
+    });
+    cleanupQuotes.push(quote.id);
+    await db.update(quotes).set({ status: "sent" }).where(eq(quotes.id, quote.id));
+
+    // The function's own first read gets the row as it was before that
+    // update, i.e. a send that lands between its read and its write - without
+    // this the early status check would throw and the write guard would never
+    // be reached.
+    const staleRead = { from: () => ({ where: () => ({ limit: async () => [quote] }) }) };
+    const selectSpy = vi.spyOn(db, "select").mockImplementationOnce(() => staleRead as never);
+    try {
+      await expect(
+        updateQuoteDraft(session, quote.id, {
+          title: "Hacked",
+          lineItems: [{ description: "B", quantity: 9, costPricePerUnit: 1, sellPricePerUnit: 1 }],
+        })
+      ).rejects.toThrow("Kun kladder kan redigeres");
+      expect(selectSpy).toHaveBeenCalled();
+    } finally {
+      selectSpy.mockRestore();
+    }
+
+    const detail = await getQuoteDetail(session, quote.id);
+    expect(detail.title).toBe("Original");
+    expect(detail.lineItems.map((item) => item.description)).toEqual(["A"]);
   });
 
   it("lists only the caller's organization's quotes, newest first", async () => {
@@ -697,9 +757,8 @@ describe("quotes data layer", () => {
           lineItems: [{ description: "Træ", quantity: 1, costPricePerUnit: 100, sellPricePerUnit: 150 }],
         });
         cleanupQuotes.push(quote.id);
-        // accepted/rejected aren't reachable through any lib/data function
-        // yet (Task 7's job) - set directly, same as other tests in this
-        // file reach into draft-vs-sent status via a direct db.update.
+        // Set directly rather than through the accept/reject flow - only the
+        // resulting status matters here.
         await db.update(quotes).set({ status }).where(eq(quotes.id, quote.id));
 
         await expect(sendQuoteMocked(session, quote.id)).rejects.toThrow();
@@ -758,6 +817,103 @@ describe("quotes data layer", () => {
 
       await expect(sendQuoteMocked(ownerSession(ownerA), quoteB.id)).rejects.toThrow("Quote not found");
       expect(sendEmailMock).not.toHaveBeenCalled();
+    });
+
+    it("refuses to act on a superseded quote (sent, but with its token revoked), and sends no email", async () => {
+      const { sendEmailMock, createQuote: createQuoteMocked, sendQuote: sendQuoteMocked } = await importMockedSendQuote({
+        ok: true,
+        providerMessageId: "send-superseded",
+      });
+      const owner = await createTestUser({ role: "owner" });
+      cleanupUsers.push(owner.id);
+      const customer = await createTestCustomer({ organizationId: owner.organizationId });
+      cleanupCustomers.push(customer.id);
+      await db.update(customers).set({ email: "kunde-race@example.com" }).where(eq(customers.id, customer.id));
+      const session = ownerSession(owner);
+      const quote = await createQuoteMocked(session, {
+        customerId: customer.id,
+        title: "Tilbud",
+        lineItems: [{ description: "Træ", quantity: 1, costPricePerUnit: 100, sellPricePerUnit: 150 }],
+      });
+      cleanupQuotes.push(quote.id);
+      await db.update(quotes).set({ status: "sent", accessToken: null }).where(eq(quotes.id, quote.id));
+
+      await expect(sendQuoteMocked(session, quote.id)).rejects.toThrow("overhalet af en nyere version");
+      expect(sendEmailMock).not.toHaveBeenCalled();
+
+      const [row] = await db.select().from(quotes).where(eq(quotes.id, quote.id));
+      expect(row.accessToken).toBeNull();
+      expect(row.followUpAt).toBeNull();
+    });
+
+    it("throws and leaves the customer's answer untouched when the quote is accepted while the email is being sent", async () => {
+      const { sendEmailMock, createQuote: createQuoteMocked, sendQuote: sendQuoteMocked } = await importMockedSendQuote({
+        ok: true,
+        providerMessageId: "send-accepted-midway",
+      });
+      const owner = await createTestUser({ role: "owner" });
+      cleanupUsers.push(owner.id);
+      const customer = await createTestCustomer({ organizationId: owner.organizationId });
+      cleanupCustomers.push(customer.id);
+      await db.update(customers).set({ email: "kunde-race@example.com" }).where(eq(customers.id, customer.id));
+      const session = ownerSession(owner);
+      const quote = await createQuoteMocked(session, {
+        customerId: customer.id,
+        title: "Tilbud",
+        lineItems: [{ description: "Træ", quantity: 1, costPricePerUnit: 100, sellPricePerUnit: 150 }],
+      });
+      cleanupQuotes.push(quote.id);
+      await markQuoteSent(quote.id, "send-accepted-midway");
+      const respondedAt = new Date("2026-12-01T10:00:00Z");
+      sendEmailMock.mockImplementationOnce(async () => {
+        await db
+          .update(quotes)
+          .set({ status: "accepted", respondedAt, respondedByName: "Kunden", respondedByIp: "10.0.0.8" })
+          .where(eq(quotes.id, quote.id));
+        return { ok: true, providerMessageId: `send-accepted-midway-${quote.id}` };
+      });
+
+      await expect(sendQuoteMocked(session, quote.id)).rejects.toThrow("Tilbuddet blev ændret, mens det blev sendt");
+
+      const [row] = await db.select().from(quotes).where(eq(quotes.id, quote.id));
+      expect(row.status).toBe("accepted");
+      expect(row.accessToken).toBe("send-accepted-midway");
+      expect(row.followUpAt).toBeNull();
+      expect(row.respondedByName).toBe("Kunden");
+      expect(row.respondedByIp).toBe("10.0.0.8");
+      expect(row.respondedAt).toEqual(respondedAt);
+    });
+
+    it("throws and leaves the quote superseded when a new version replaces it while the email is being sent", async () => {
+      const { sendEmailMock, createQuote: createQuoteMocked, sendQuote: sendQuoteMocked } = await importMockedSendQuote({
+        ok: true,
+        providerMessageId: "send-superseded-midway",
+      });
+      const owner = await createTestUser({ role: "owner" });
+      cleanupUsers.push(owner.id);
+      const customer = await createTestCustomer({ organizationId: owner.organizationId });
+      cleanupCustomers.push(customer.id);
+      await db.update(customers).set({ email: "kunde-race@example.com" }).where(eq(customers.id, customer.id));
+      const session = ownerSession(owner);
+      const quote = await createQuoteMocked(session, {
+        customerId: customer.id,
+        title: "Tilbud",
+        lineItems: [{ description: "Træ", quantity: 1, costPricePerUnit: 100, sellPricePerUnit: 150 }],
+      });
+      cleanupQuotes.push(quote.id);
+      await markQuoteSent(quote.id, "send-superseded-midway");
+      sendEmailMock.mockImplementationOnce(async () => {
+        const v2 = await createNewVersion(session, quote.id);
+        cleanupQuotes.push(v2.id);
+        return { ok: true, providerMessageId: `send-superseded-midway-${quote.id}` };
+      });
+
+      await expect(sendQuoteMocked(session, quote.id)).rejects.toThrow("Tilbuddet blev ændret, mens det blev sendt");
+
+      // Status is still "sent" here, so only the token tells the two apart.
+      const [row] = await db.select().from(quotes).where(eq(quotes.id, quote.id));
+      expect(row.accessToken).toBeNull();
+      expect(row.followUpAt).toBeNull();
     });
   });
 
@@ -869,6 +1025,103 @@ describe("quotes data layer", () => {
       await expect(sendQuoteFollowUpMocked(session, quote.id)).rejects.toThrow();
       expect(sendEmailMock).not.toHaveBeenCalled();
     });
+
+    it("refuses to act on a superseded quote (sent, but with its token revoked), and sends no email", async () => {
+      const { sendEmailMock, createQuote: createQuoteMocked, sendQuoteFollowUp: sendQuoteFollowUpMocked } = await importMockedSendQuote({
+        ok: true,
+        providerMessageId: "followup-superseded",
+      });
+      const owner = await createTestUser({ role: "owner" });
+      cleanupUsers.push(owner.id);
+      const customer = await createTestCustomer({ organizationId: owner.organizationId });
+      cleanupCustomers.push(customer.id);
+      await db.update(customers).set({ email: "kunde-race@example.com" }).where(eq(customers.id, customer.id));
+      const session = ownerSession(owner);
+      const quote = await createQuoteMocked(session, {
+        customerId: customer.id,
+        title: "Tilbud",
+        lineItems: [{ description: "Træ", quantity: 1, costPricePerUnit: 100, sellPricePerUnit: 150 }],
+      });
+      cleanupQuotes.push(quote.id);
+      await db.update(quotes).set({ status: "sent", accessToken: null }).where(eq(quotes.id, quote.id));
+
+      await expect(sendQuoteFollowUpMocked(session, quote.id)).rejects.toThrow("overhalet af en nyere version");
+      expect(sendEmailMock).not.toHaveBeenCalled();
+
+      const [row] = await db.select().from(quotes).where(eq(quotes.id, quote.id));
+      expect(row.accessToken).toBeNull();
+      expect(row.followUpAt).toBeNull();
+    });
+
+    it("throws and leaves the customer's answer untouched when the quote is accepted while the email is being sent", async () => {
+      const { sendEmailMock, createQuote: createQuoteMocked, sendQuoteFollowUp: sendQuoteFollowUpMocked } = await importMockedSendQuote({
+        ok: true,
+        providerMessageId: "followup-accepted-midway",
+      });
+      const owner = await createTestUser({ role: "owner" });
+      cleanupUsers.push(owner.id);
+      const customer = await createTestCustomer({ organizationId: owner.organizationId });
+      cleanupCustomers.push(customer.id);
+      await db.update(customers).set({ email: "kunde-race@example.com" }).where(eq(customers.id, customer.id));
+      const session = ownerSession(owner);
+      const quote = await createQuoteMocked(session, {
+        customerId: customer.id,
+        title: "Tilbud",
+        lineItems: [{ description: "Træ", quantity: 1, costPricePerUnit: 100, sellPricePerUnit: 150 }],
+      });
+      cleanupQuotes.push(quote.id);
+      await markQuoteSent(quote.id, "followup-accepted-midway");
+      const respondedAt = new Date("2026-12-01T10:00:00Z");
+      sendEmailMock.mockImplementationOnce(async () => {
+        await db
+          .update(quotes)
+          .set({ status: "accepted", respondedAt, respondedByName: "Kunden", respondedByIp: "10.0.0.8" })
+          .where(eq(quotes.id, quote.id));
+        return { ok: true, providerMessageId: `followup-accepted-midway-${quote.id}` };
+      });
+
+      await expect(sendQuoteFollowUpMocked(session, quote.id)).rejects.toThrow("Tilbuddet blev ændret, mens det blev sendt");
+
+      const [row] = await db.select().from(quotes).where(eq(quotes.id, quote.id));
+      expect(row.status).toBe("accepted");
+      expect(row.accessToken).toBe("followup-accepted-midway");
+      expect(row.followUpAt).toBeNull();
+      expect(row.respondedByName).toBe("Kunden");
+      expect(row.respondedByIp).toBe("10.0.0.8");
+      expect(row.respondedAt).toEqual(respondedAt);
+    });
+
+    it("throws and leaves the quote superseded when a new version replaces it while the email is being sent", async () => {
+      const { sendEmailMock, createQuote: createQuoteMocked, sendQuoteFollowUp: sendQuoteFollowUpMocked } = await importMockedSendQuote({
+        ok: true,
+        providerMessageId: "followup-superseded-midway",
+      });
+      const owner = await createTestUser({ role: "owner" });
+      cleanupUsers.push(owner.id);
+      const customer = await createTestCustomer({ organizationId: owner.organizationId });
+      cleanupCustomers.push(customer.id);
+      await db.update(customers).set({ email: "kunde-race@example.com" }).where(eq(customers.id, customer.id));
+      const session = ownerSession(owner);
+      const quote = await createQuoteMocked(session, {
+        customerId: customer.id,
+        title: "Tilbud",
+        lineItems: [{ description: "Træ", quantity: 1, costPricePerUnit: 100, sellPricePerUnit: 150 }],
+      });
+      cleanupQuotes.push(quote.id);
+      await markQuoteSent(quote.id, "followup-superseded-midway");
+      sendEmailMock.mockImplementationOnce(async () => {
+        const v2 = await createNewVersion(session, quote.id);
+        cleanupQuotes.push(v2.id);
+        return { ok: true, providerMessageId: `followup-superseded-midway-${quote.id}` };
+      });
+
+      await expect(sendQuoteFollowUpMocked(session, quote.id)).rejects.toThrow("Tilbuddet blev ændret, mens det blev sendt");
+
+      // Status is still "sent" here, so only the token tells the two apart.
+      const [row] = await db.select().from(quotes).where(eq(quotes.id, quote.id));
+      expect(row.accessToken).toBeNull();
+      expect(row.followUpAt).toBeNull();
+    });
   });
 
   describe("public token-based access (getQuoteByToken / acceptQuoteByToken / rejectQuoteByToken)", () => {
@@ -902,7 +1155,7 @@ describe("quotes data layer", () => {
     });
 
     it("Review Focus 2: is scoped strictly to the exact accessToken row, even when two organizations' quotes share a quoteNumber", async () => {
-      const year = new Date().getFullYear();
+      const year = copenhagenDateString(new Date()).slice(0, 4);
       const ownerA = await createOwnerInNewOrg(cleanupOrgs, cleanupUsers, "Org A (quotes.test getQuoteByToken collision)");
       const customerA = await createTestCustomer({ organizationId: ownerA.organizationId });
       cleanupCustomers.push(customerA.id);
