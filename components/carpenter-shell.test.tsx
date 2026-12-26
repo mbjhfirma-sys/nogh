@@ -13,7 +13,13 @@ vi.mock("@/app/actions", () => ({
 
 function renderShell() {
   return render(
-    <CarpenterShell userName="Mads Jensen" hasUnreadMessages={false} notifications={[]}>
+    <CarpenterShell
+      userName="Mads Jensen"
+      hasUnreadMessages={false}
+      notifications={[]}
+      orgName="Acme Byg"
+      orgLogoUrl={null}
+    >
       <p>Side-indhold</p>
     </CarpenterShell>
   );
