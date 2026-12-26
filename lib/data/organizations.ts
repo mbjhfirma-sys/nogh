@@ -4,6 +4,7 @@ import { organizations, users } from "@/db/schema";
 import { hashPassword } from "@/lib/password";
 import { RESERVED_SLUGS, slugify } from "@/lib/slug";
 import { normalizeEmail } from "@/lib/username";
+import { seedDefaultRoles } from "./roles";
 
 export type CreateOrganizationInput = {
   companyName: string;
@@ -145,6 +146,7 @@ export async function createOrganizationWithOwner(input: CreateOrganizationInput
         })
         .returning({ id: users.id, name: users.name, email: users.email, role: users.role, organizationId: users.organizationId }),
     ]);
+    await seedDefaultRoles(organizationId);
     return { organization, user };
   } catch (err) {
     if (isUniqueViolation(err)) {

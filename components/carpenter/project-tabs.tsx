@@ -12,12 +12,15 @@ const TABS = [
   { slug: "noter", label: "Noter" },
 ];
 
-export function CarpenterProjectTabs({ projectId }: { projectId: number }) {
+export function CarpenterProjectTabs({ projectId, showTimer = false }: { projectId: number; showTimer?: boolean }) {
   const pathname = usePathname();
+  const tabs = showTimer
+    ? [...TABS.slice(0, 4), { slug: "timer", label: "Timer" }, ...TABS.slice(4)]
+    : TABS;
 
   return (
     <div className="border-b border-surface-variant flex gap-6 overflow-x-auto">
-      {TABS.map((tab) => {
+      {tabs.map((tab) => {
         const href = `/mine-projekter/${projectId}/${tab.slug}`;
         const isActive = pathname === href;
         return (

@@ -24,6 +24,8 @@ import {
 } from "./schema";
 import { hashPassword } from "@/lib/password";
 import { normalizeEmail } from "@/lib/username";
+import { seedDefaultRoles } from "@/lib/data/roles";
+import { roles, userCostRates } from "./schema";
 
 async function main() {
   console.log("Seeding database...");
@@ -63,13 +65,20 @@ async function main() {
   await db.delete(customerAddresses);
   await db.delete(customers);
   await db.delete(externalContacts);
+  // user_cost_rates before users (user_cost_rates.user_id references
+  // users.id, no cascade - see db/schema.ts). users before roles - users
+  // is the referencing side of custom_role_id, so it must go first, or
+  // deleting a still-referenced role violates that FK.
+  await db.delete(userCostRates);
   await db.delete(users);
+  await db.delete(roles);
   await db.delete(organizations);
 
   const [organization] = await db
     .insert(organizations)
     .values({ name: "Normann & Hansen (dev)", slug: "normann-hansen" })
     .returning();
+  await seedDefaultRoles(organization.id);
 
   const ownerPasswordHash = await hashPassword("Micheal123");
   const carpenterPasswordHash = await hashPassword("carpenter123");

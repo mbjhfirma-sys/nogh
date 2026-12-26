@@ -8,6 +8,7 @@ declare module "next-auth" {
       image?: string | null;
       role: "owner" | "carpenter";
       organizationId: number;
+      permissionKeys: string[];
     };
   }
   interface User {
@@ -22,5 +23,6 @@ declare module "next-auth/jwt" {
     id: number;
     role: "owner" | "carpenter";
     organizationId: number;
+    permissionKeys: string[];
   }
 }

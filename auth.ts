@@ -3,7 +3,7 @@ import NextAuth from "next-auth";
 import Credentials from "next-auth/providers/credentials";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
-import { organizations, users } from "@/db/schema";
+import { organizations, users, rolePermissions } from "@/db/schema";
 import { verifyPassword } from "@/lib/password";
 import { normalizeEmail } from "@/lib/username";
 import { registerLoginFailure, isLockedOut } from "@/lib/login-rate-limit";
@@ -69,7 +69,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       // by-primary-key lookup per request is cheap.
       if (token.id) {
         const [dbUser] = await db
-          .select({ name: users.name, role: users.role, organizationId: users.organizationId })
+          .select({ name: users.name, role: users.role, organizationId: users.organizationId, customRoleId: users.customRoleId })
           .from(users)
           .where(eq(users.id, Number(token.id)))
           .limit(1);
@@ -77,6 +77,22 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
           token.name = dbUser.name;
           token.role = dbUser.role;
           token.organizationId = dbUser.organizationId;
+          // Granted permission keys from the caller's custom role, loaded
+          // on every request alongside name/role/organizationId above - a
+          // role/permission change takes effect on the very next request,
+          // same freshness guarantee as those existing fields. Empty array
+          // (not just for an owner, who never needs it - hasPermission
+          // short-circuits on role first) when customRoleId is null, the
+          // carpenter baseline.
+          token.permissionKeys =
+            dbUser.customRoleId == null
+              ? []
+              : (
+                  await db
+                    .select({ key: rolePermissions.permissionKey })
+                    .from(rolePermissions)
+                    .where(eq(rolePermissions.roleId, dbUser.customRoleId))
+                ).map((r) => r.key);
         }
       }
       return token;
@@ -92,6 +108,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         id: Number(token.id),
         role: token.role as "owner" | "carpenter",
         organizationId: token.organizationId as number,
+        permissionKeys: (token.permissionKeys as string[] | undefined) ?? [],
       });
       return session;
     },

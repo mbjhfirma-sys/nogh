@@ -81,6 +81,11 @@ export const users = pgTable(
     // Null until the user dismisses the one-time welcome dialog shown on their
     // first login after it shipped - set once, never cleared.
     welcomeSeenAt: timestamp("welcome_seen_at"),
+    // Null = the carpenter baseline, unchanged from today. Set = this person
+    // additionally holds whatever lib/permissions.ts keys the referenced role
+    // grants (see lib/data/permissions.ts's hasPermission) - purely additive,
+    // never consulted for an owner (role === "owner" always short-circuits).
+    customRoleId: integer("custom_role_id").references((): AnyPgColumn => roles.id),
     // Null = active. Set when the owner archives a carpenter who has left the
     // firm - excludes them from "all active employees" pickers (new-project
     // default assignment, the Kalender shift dialog's carpenter list) without
@@ -528,3 +533,56 @@ export const quoteLineItems = pgTable(
     quoteIdIdx: index("quote_line_items_quote_id_idx").on(t.quoteId),
   })
 );
+
+// A per-organization custom role in the additive granular-permissions system
+// (see lib/permissions.ts, lib/data/roles.ts) - sits alongside the existing
+// binary users.role ("owner"/"carpenter") rather than replacing it. A
+// carpenter with no role assigned (users.customRoleId null) keeps today's
+// baseline exactly as before.
+export const roles = pgTable(
+  "roles",
+  {
+    id: serial("id").primaryKey(),
+    organizationId: integer("organization_id").notNull().references(() => organizations.id),
+    name: text("name").notNull(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => ({
+    uniq: unique().on(t.organizationId, t.name),
+  })
+);
+
+// What a role grants. scope is informational metadata for a future
+// "all my projects vs. only my own" distinction - no check in this phase
+// reads it (hasPermission only tests key membership) - and is null for a
+// permission that has no such distinction (e.g. economy.view, a flat
+// boolean). Organization scope is inherited through roleId -> roles.organizationId,
+// never duplicated onto this table directly.
+export const rolePermissions = pgTable(
+  "role_permissions",
+  {
+    id: serial("id").primaryKey(),
+    roleId: integer("role_id").notNull().references(() => roles.id, { onDelete: "cascade" }),
+    permissionKey: text("permission_key").notNull(),
+    scope: text("scope"),
+  },
+  (t) => ({
+    uniq: unique().on(t.roleId, t.permissionKey),
+  })
+);
+
+// An hourly cost rate + overhead % for a person, append-only and
+// effective-dated rather than a mutable column (same convention as this
+// project's other history-preserving tables, e.g. schedule_entries' plain
+// date/time strings) - a correction entered out of chronological order must
+// never corrupt "the current rate", which is resolved by effectiveFrom <=
+// today, not by insertion order (see lib/data/cost-rates.ts). Organization
+// scope is inherited through userId -> users.organizationId.
+export const userCostRates = pgTable("user_cost_rates", {
+  id: serial("id").primaryKey(),
+  userId: integer("user_id").notNull().references(() => users.id),
+  hourlyCostRate: real("hourly_cost_rate").notNull(),
+  overheadPercent: real("overhead_percent").notNull(),
+  effectiveFrom: date("effective_from").notNull(),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});

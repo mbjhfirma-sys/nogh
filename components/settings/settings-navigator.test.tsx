@@ -11,7 +11,11 @@ vi.mock("@/app/(owner)/indstillinger/actions", () => ({
   updateBonusRateAction: vi.fn(),
   addExternalContactAction: vi.fn(),
   removeExternalContactAction: vi.fn(),
+  createRoleAction: vi.fn(),
+  updateRoleAction: vi.fn(),
+  deleteRoleAction: vi.fn(),
 }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 
 const baseProps = {
   companySettings: { name: "Normann & Hansen ApS", cvr: null, address: null, logoUrl: null },
@@ -19,6 +23,7 @@ const baseProps = {
   bonusRatePerHour: 150,
   profile: { name: "Michael Hansen", username: "michael", email: null, phone: null },
   externalContacts: [],
+  roles: [],
 };
 
 describe("SettingsNavigator", () => {

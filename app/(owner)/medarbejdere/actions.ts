@@ -3,6 +3,8 @@
 import { revalidatePath } from "next/cache";
 import { requireOwnerSession } from "@/lib/data/session";
 import { createCarpenter, resetCarpenterPassword, updateCarpenterUsername, setCarpenterArchived } from "@/lib/data/users";
+import { assignRoleToUser } from "@/lib/data/roles";
+import { setUserCostRate } from "@/lib/data/cost-rates";
 import { parseCreateCarpenterInput, parseResetPasswordInput, parseUpdateUsernameInput } from "./validation";
 
 export type CreateCarpenterResult = { error?: string };
@@ -72,4 +74,20 @@ export async function setCarpenterArchivedAction(userId: number, archived: boole
   revalidatePath("/medarbejdere");
   revalidatePath(`/medarbejdere/${userId}`);
   return {};
+}
+
+export async function assignRoleAction(userId: number, roleId: number | null): Promise<void> {
+  const session = await requireOwnerSession();
+  await assignRoleToUser(session, userId, roleId);
+  revalidatePath("/medarbejdere");
+  revalidatePath(`/medarbejdere/${userId}`);
+}
+
+export async function setCostRateAction(
+  userId: number,
+  input: { hourlyCostRate: number; overheadPercent: number; effectiveFrom: string }
+): Promise<void> {
+  const session = await requireOwnerSession();
+  await setUserCostRate(session, userId, input);
+  revalidatePath(`/medarbejdere/${userId}`);
 }
