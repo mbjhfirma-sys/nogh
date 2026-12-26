@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { db } from "@/db";
-import { invoices, invoiceLineItems, quotes, quoteLineItems, projects, timeEntries, materialRequests, supplierCatalogItems, organizations, customers, customerCommunications } from "@/db/schema";
+import { invoices, invoiceLineItems, quotes, quoteLineItems, projects, timeEntries, materialRequests, supplierCatalogItems, organizations, customers, customerCommunications, userCostRates } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { createTestUser, createTestProject, createTestCustomer, deleteTestUser, deleteTestProject, deleteTestCustomer } from "@/db/test-helpers";
 import { listInvoices, getInvoice, markInvoicePaid, voidInvoice, generateInvoiceFromQuote, generateInvoiceFromProject } from "./invoices";
@@ -31,6 +31,7 @@ afterEach(async () => {
   for (const id of cleanupMaterialRequests.splice(0)) await db.delete(materialRequests).where(eq(materialRequests.id, id));
   for (const id of cleanupCatalogItems.splice(0)) await db.delete(supplierCatalogItems).where(eq(supplierCatalogItems.id, id));
   for (const { session, id } of cleanupSuppliers.splice(0)) await deleteSupplier(session, id);
+  for (const id of cleanupUsers) await db.delete(userCostRates).where(eq(userCostRates.userId, id));
   for (const id of cleanupUsers) await db.delete(timeEntries).where(eq(timeEntries.userId, id));
   for (const id of cleanupProjects.splice(0)) await deleteTestProject(id);
   // sendInvoice logs a customerCommunications row (same as sendQuote) -
@@ -380,6 +381,85 @@ describe("generateInvoiceFromProject", () => {
     expect(hoursLines[0].quantity).toBe(4);
     expect(hoursLines[0].sellPricePerUnit).toBe(450);
     expect(hoursLines[0].costPricePerUnit).toBe(0);
+  });
+
+  it("prices logged hours at the carpenter's historical cost rate on record", async () => {
+    const { owner, project } = await setupProject();
+    await updateBillingRates(ownerSession(owner), { defaultHourlyBillingRate: 450, defaultMaterialMarkupPercent: 10 });
+    const carpenter = await createTestUser({ role: "carpenter", organizationId: owner.organizationId });
+    cleanupUsers.push(carpenter.id);
+    await db.insert(userCostRates).values({ userId: carpenter.id, hourlyCostRate: 250, overheadPercent: 0, effectiveFrom: "2020-01-01" });
+    const today = copenhagenDateString(new Date());
+    const startedAt = copenhagenDateTimeToUTC(today, "07:00");
+    const endedAt = new Date(startedAt.getTime() + 2 * 3600000);
+    await db.insert(timeEntries).values({ organizationId: owner.organizationId, userId: carpenter.id, projectId: project.id, type: "work", startedAt, endedAt });
+
+    const result = await generateInvoiceFromProject(ownerSession(owner), project.id);
+    cleanupInvoices.push(result.invoice.id);
+
+    const detail = await getInvoice(ownerSession(owner), result.invoice.id);
+    const hoursLines = detail.lineItems.filter((l) => l.sourceHoursEntryId !== null);
+    expect(hoursLines).toHaveLength(1);
+    expect(hoursLines[0].costPricePerUnit).toBe(250);
+  });
+
+  it("picks the cost rate whose effectiveFrom is the latest at-or-before the entry's date, not the most recently inserted row and not a future-dated one", async () => {
+    const { owner, project } = await setupProject();
+    await updateBillingRates(ownerSession(owner), { defaultHourlyBillingRate: 450, defaultMaterialMarkupPercent: 10 });
+    const carpenter = await createTestUser({ role: "carpenter", organizationId: owner.organizationId });
+    cleanupUsers.push(carpenter.id);
+    // Inserted in an order where the correct winner (300) is neither the
+    // most recently inserted row nor the row with the overall-latest
+    // effectiveFrom (999, future-dated) - only costRateForUserAt's
+    // effectiveFrom <= entry-date, then-latest-wins ordering picks it.
+    await db.insert(userCostRates).values({ userId: carpenter.id, hourlyCostRate: 300, overheadPercent: 0, effectiveFrom: "2024-01-01" });
+    await db.insert(userCostRates).values({ userId: carpenter.id, hourlyCostRate: 200, overheadPercent: 0, effectiveFrom: "2020-01-01" });
+    await db.insert(userCostRates).values({ userId: carpenter.id, hourlyCostRate: 999, overheadPercent: 0, effectiveFrom: "2099-01-01" });
+    const today = copenhagenDateString(new Date());
+    const startedAt = copenhagenDateTimeToUTC(today, "07:00");
+    const endedAt = new Date(startedAt.getTime() + 2 * 3600000);
+    await db.insert(timeEntries).values({ organizationId: owner.organizationId, userId: carpenter.id, projectId: project.id, type: "work", startedAt, endedAt });
+
+    const result = await generateInvoiceFromProject(ownerSession(owner), project.id);
+    cleanupInvoices.push(result.invoice.id);
+
+    const detail = await getInvoice(ownerSession(owner), result.invoice.id);
+    const hoursLines = detail.lineItems.filter((l) => l.sourceHoursEntryId !== null);
+    expect(hoursLines[0].costPricePerUnit).toBe(300);
+  });
+
+  it("rolls up hours logged against a descendant Etape when invoicing the top-level project", async () => {
+    const { owner, project } = await setupProject();
+    await updateBillingRates(ownerSession(owner), { defaultHourlyBillingRate: 450, defaultMaterialMarkupPercent: 10 });
+    const etape = await createTestProject({ organizationId: owner.organizationId, parentProjectId: project.id });
+    const carpenter = await createTestUser({ role: "carpenter", organizationId: owner.organizationId });
+    cleanupUsers.push(carpenter.id);
+    const today = copenhagenDateString(new Date());
+    const startedAt = copenhagenDateTimeToUTC(today, "08:00");
+    const endedAt = new Date(startedAt.getTime() + 3 * 3600000);
+    const [entry] = await db
+      .insert(timeEntries)
+      .values({ organizationId: owner.organizationId, userId: carpenter.id, projectId: etape.id, type: "work", startedAt, endedAt })
+      .returning();
+
+    try {
+      const result = await generateInvoiceFromProject(ownerSession(owner), project.id);
+      cleanupInvoices.push(result.invoice.id);
+
+      const detail = await getInvoice(ownerSession(owner), result.invoice.id);
+      const hoursLines = detail.lineItems.filter((l) => l.sourceHoursEntryId !== null);
+      expect(hoursLines).toHaveLength(1);
+      expect(hoursLines[0].quantity).toBe(3);
+    } finally {
+      // Entry, then etape, then (via cleanupProjects) the top-level project -
+      // a parent can't be deleted while a child still points at it, either
+      // via time_entries.project_id or projects.parent_project_id, same
+      // ordering project-hours-tree.test.ts's own rollup test follows. Not
+      // pushed to cleanupProjects (that list's afterEach processes in push
+      // order, parent-first, which would hit the same FK ordering problem).
+      await db.delete(timeEntries).where(eq(timeEntries.id, entry.id));
+      await deleteTestProject(etape.id);
+    }
   });
 
   it("generates an invoice pricing a fulfilled material at its cost plus the org's markup", async () => {

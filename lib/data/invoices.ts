@@ -161,33 +161,46 @@ export async function generateInvoiceFromQuote(session: AppSession, quoteId: num
     .orderBy(asc(quoteLineItems.position));
 
   const invoiceNumber = await nextInvoiceNumber(organizationId);
-  const [invoice] = await db
-    .insert(invoices)
-    .values({
-      organizationId,
-      customerId: quote.customerId,
-      projectId: quote.projectId,
-      quoteId: quote.id,
-      invoiceNumber,
-      status: "draft",
-    })
-    .returning();
+  const values = {
+    organizationId,
+    customerId: quote.customerId,
+    projectId: quote.projectId,
+    quoteId: quote.id,
+    invoiceNumber,
+    status: "draft" as const,
+  };
 
-  if (sourceItems.length > 0) {
-    await db.insert(invoiceLineItems).values(
+  if (sourceItems.length === 0) {
+    const [created] = await db.insert(invoices).values(values).returning();
+    return created;
+  }
+
+  // The line items need the invoice's id, so they can't be pre-built
+  // independently for db.batch - reserve the id up front instead, so both
+  // inserts can still be sent together as one atomic batch (this driver's
+  // neon-http db has no db.transaction support; db.batch is its actual
+  // atomic mechanism - same pattern as lib/data/quotes.ts's own createQuote).
+  // Without this, a failure on the second insert would otherwise leave an
+  // orphaned, line-item-less invoice row from the first insert already
+  // committed.
+  const reserved = await db.execute<{ nextval: string }>(sql`select nextval('invoices_id_seq') as nextval`);
+  const id = Number(reserved.rows[0].nextval);
+
+  const [[created]] = await db.batch([
+    db.insert(invoices).values({ id, ...values }).returning(),
+    db.insert(invoiceLineItems).values(
       sourceItems.map((item) => ({
         organizationId,
-        invoiceId: invoice.id,
+        invoiceId: id,
         position: item.position,
         description: item.description,
         quantity: item.quantity,
         costPricePerUnit: item.costPricePerUnit,
         sellPricePerUnit: item.sellPricePerUnit,
       }))
-    );
-  }
-
-  return invoice;
+    ),
+  ]);
+  return created;
 }
 
 /** The entry owner's cost rate effective at the entry's own date - never
@@ -205,6 +218,28 @@ async function costRateForUserAt(userId: number, dateString: string): Promise<nu
     .orderBy(desc(userCostRates.effectiveFrom), desc(userCostRates.id))
     .limit(1);
   return row?.hourlyCostRate ?? 0;
+}
+
+/** projectId itself plus its descendants (Etaper, and their Bloker) - the
+ * project tree is capped at two hops down. Duplicated locally rather than
+ * importing lib/data/projects.ts's own tree-walk helpers, per this file's
+ * Global Constraints. Real work is almost always logged at the leaf level,
+ * so without this rollup, invoicing a top-level Project or an Etape would
+ * silently miss hours/materials logged against its children. */
+async function descendantProjectIds(projectId: number, organizationId: number): Promise<number[]> {
+  const children = await db
+    .select({ id: projects.id })
+    .from(projects)
+    .where(and(eq(projects.parentProjectId, projectId), eq(projects.organizationId, organizationId)));
+  const childIds = children.map((c) => c.id);
+  if (childIds.length === 0) return [projectId];
+
+  const grandchildren = await db
+    .select({ id: projects.id })
+    .from(projects)
+    .where(and(inArray(projects.parentProjectId, childIds), eq(projects.organizationId, organizationId)));
+
+  return [projectId, ...childIds, ...grandchildren.map((g) => g.id)];
 }
 
 /**
@@ -256,16 +291,18 @@ export async function generateInvoiceFromProject(
     ).map((r) => r.id)
   );
 
+  const projectIds = await descendantProjectIds(projectId, organizationId);
+
   const entries = await db
     .select()
     .from(timeEntries)
-    .where(and(eq(timeEntries.projectId, projectId), eq(timeEntries.type, "work")));
+    .where(and(inArray(timeEntries.projectId, projectIds), eq(timeEntries.type, "work")));
   const billableEntries = entries.filter((e) => e.endedAt != null && !alreadyBilledHours.has(e.id));
 
   const requests = await db
     .select()
     .from(materialRequests)
-    .where(and(eq(materialRequests.projectId, projectId), eq(materialRequests.status, "fulfilled")));
+    .where(and(inArray(materialRequests.projectId, projectIds), eq(materialRequests.status, "fulfilled")));
   const billableRequests = requests.filter((r) => !alreadyBilledMaterials.has(r.id));
 
   type NewLine = { description: string; quantity: number; costPricePerUnit: number; sellPricePerUnit: number; sourceHoursEntryId: number | null; sourceMaterialId: number | null };
@@ -321,30 +358,39 @@ export async function generateInvoiceFromProject(
   }
 
   const invoiceNumber = await nextInvoiceNumber(organizationId);
-  const [invoice] = await db
-    .insert(invoices)
-    .values({
-      organizationId,
-      customerId: project.customerId,
-      projectId: project.id,
-      quoteId: null,
-      invoiceNumber,
-      status: "draft",
-    })
-    .returning();
+  const values = {
+    organizationId,
+    customerId: project.customerId,
+    projectId: project.id,
+    quoteId: null,
+    invoiceNumber,
+    status: "draft" as const,
+  };
 
-  if (lines.length > 0) {
-    await db.insert(invoiceLineItems).values(
+  if (lines.length === 0) {
+    const [created] = await db.insert(invoices).values(values).returning();
+    return { invoice: created, skippedMaterials };
+  }
+
+  // Same reserve-the-id-then-db.batch shape as generateInvoiceFromQuote
+  // above (see its comment) - without it, a failure on the line-items
+  // insert would leave an orphaned, line-item-less invoice row committed.
+  const reserved = await db.execute<{ nextval: string }>(sql`select nextval('invoices_id_seq') as nextval`);
+  const id = Number(reserved.rows[0].nextval);
+
+  const [[created]] = await db.batch([
+    db.insert(invoices).values({ id, ...values }).returning(),
+    db.insert(invoiceLineItems).values(
       lines.map((line, index) => ({
         organizationId,
-        invoiceId: invoice.id,
+        invoiceId: id,
         position: index + 1,
         ...line,
       }))
-    );
-  }
+    ),
+  ]);
 
-  return { invoice, skippedMaterials };
+  return { invoice: created, skippedMaterials };
 }
 
 /** Duplicated locally per Global Constraints, matching
