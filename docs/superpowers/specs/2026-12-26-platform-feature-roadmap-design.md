@@ -122,7 +122,7 @@ into the plan. My recommendation, to confirm or override:
 |---|---|---|
 | Supplier-invoice AP automation | **Build** (Phase F below) | Genuine differentiator even though Byggers hasn't shipped it either; real document-AI applied to a workflow few competitors touch. |
 | Mobile offline-first capture + GPS check-in | **Build** (Phase I) | Job sites lose signal regardless of what Byggers ships — this is a real need, not a copy. |
-| Payroll export | **Build** (Phase J, small) | Cheap once Phase B's cost-rate+overhead model exists; bookkeepers will ask for it. |
+| Payroll export | **Build** (Phase J, small) | Cheap once Phase A's cost-rate+overhead model exists; bookkeepers will ask for it. |
 | Purchase orders | **Build, folded into Phase G** (materials) | Natural extension of the supplier-catalog work already planned there. |
 | Online payments | **Fold into Phase H** (invoicing), not a separate phase | Redundant as a standalone item — it's a checkout flow on an invoice. |
 | Reviews | **Defer, revisit only if Marketplace is ever built** | Low standalone value; exists mainly to feed a marketplace reputation score. |
