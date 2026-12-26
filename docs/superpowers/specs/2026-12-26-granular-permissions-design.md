@@ -132,14 +132,30 @@ its own, same as every permission key will be added over time.)
 
 ## The one concrete enforcement example
 
-A carpenter whose `custom_role_id` grants `"economy.view"` sees the
-project's `TimeTargetCard` (target/used/potential-bonus figures) on their
-own Mine Projekter detail page — today that card is owner-only; carpenters
-never see it regardless of role. This is purely additive: the carpenter
-baseline (no custom role) is pixel-identical to today, and the owner's own
-pages are untouched. It proves the full pipeline — role creation → grant →
-assignment → `hasPermission()` check → UI gate — end to end with a real,
-visible effect, without touching a single existing owner screen.
+**Corrected after reading the live code** — the carpenter project view
+already shows a personal `TimeTargetCard` (own hours vs. target), so that
+component is not a usable example; the real owner-only surface is the
+**Timer tab** on a project (`app/(owner)/projekter/[id]/timer/page.tsx`),
+which renders `HoursTreeView` backed by `getProjectHoursTree` and
+`getProjectPhaseSummaries` — the full etape/blok hours rollup. Carpenters
+have no route for this today (`app/(carpenter)/mine-projekter/[id]/`
+has only six tabs: overblik/opgaver/materialer/kvalitetssikring/
+dokumenter/noter — no timer). Notably, **the data functions themselves are
+already not owner-restricted** — both delegate to `getProjectDetail(session,
+projectId)`, which already allows owner-or-assigned-carpenter (confirmed at
+`lib/data/projects.ts:247` and `:327`). The gap is purely a missing route,
+not a data-layer authorization hole.
+
+So the example is: a carpenter whose `custom_role_id` grants
+`"economy.view"` gets a **new** `app/(carpenter)/mine-projekter/[id]/timer/page.tsx`
+route (and its tab, conditionally rendered by `CarpenterProjectTabs` from a
+new `showTimer` prop computed in the carpenter project `layout.tsx` via
+`hasPermission(session, "economy.view")`), reusing the existing
+`HoursTreeView` component and existing, already-authorized data functions
+completely unchanged. This is additive in the strongest sense: new route,
+zero changes to any data function, zero changes to any owner screen, and
+the carpenter baseline (no custom role) is pixel-identical to today since
+the tab simply doesn't render without the permission.
 
 ## How a check reads
 
@@ -192,8 +208,11 @@ every other table already does), so the review focus is narrower than a
 multi-tenancy phase: (1) a carpenter with no custom role sees exactly what
 they see today, on every existing screen — regression tests on the
 carpenter project-detail page prove this; (2) a carpenter granted
-`economy.view` sees the `TimeTargetCard` and one without it does not, on
-the same page, same data; (3) `role_permissions` and `user_cost_rates` are
+`economy.view` sees the new Timer tab and one without it does not, on the
+same project, same data, and a carpenter who isn't even assigned to the
+project still gets `notFound()` regardless of permission (the existing
+`getProjectDetail` assignment check is unchanged, so a permission grant
+never substitutes for an assignment); (3) `role_permissions` and `user_cost_rates` are
 both scoped so organization A's roles grant nothing to organization B's
 users even if a permission key or role name collides; (4) deleting a role
 that's still assigned to a carpenter doesn't orphan `users.custom_role_id`
