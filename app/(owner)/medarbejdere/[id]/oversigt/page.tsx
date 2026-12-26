@@ -1,9 +1,13 @@
 import { requireOwnerSession } from "@/lib/data/session";
-import { getEmployeeWeekHours } from "@/lib/data/users";
+import { getEmployeeWeekHours, getCarpenter } from "@/lib/data/users";
 import { getTodayTeamStatus } from "@/lib/data/time-entries";
+import { listRoles } from "@/lib/data/roles";
+import { getCurrentUserCostRate } from "@/lib/data/cost-rates";
 import { getMondayOf } from "@/lib/calendar-week";
 import { copenhagenDateString } from "@/lib/time";
 import { TEAM_MEMBER_STATUS_LABELS, TEAM_MEMBER_STATUS_DOT_CLASSES } from "@/lib/status-labels";
+import { RolePicker } from "@/components/employees/role-picker";
+import { CostRateForm } from "@/components/employees/cost-rate-form";
 
 function formatHours(minutes: number): string {
   return `${(minutes / 60).toFixed(1).replace(".", ",")} timer`;
@@ -15,9 +19,12 @@ export default async function EmployeeOverviewPage({ params }: { params: Promise
   const session = await requireOwnerSession();
 
   const weekStart = getMondayOf(new Date());
-  const [teamStatus, weekHours] = await Promise.all([
+  const [teamStatus, weekHours, carpenter, roles, currentRate] = await Promise.all([
     getTodayTeamStatus(session),
     getEmployeeWeekHours(session, employeeId, weekStart),
+    getCarpenter(session, employeeId),
+    listRoles(session),
+    getCurrentUserCostRate(session, employeeId),
   ]);
 
   const status = teamStatus.find((t) => t.user.id === employeeId);
@@ -47,6 +54,16 @@ export default async function EmployeeOverviewPage({ params }: { params: Promise
       <div className="bg-surface-container-lowest rounded-xl border border-surface-variant p-6">
         <h4 className="font-label-md text-label-md text-on-surface-variant uppercase mb-2">Timer denne uge</h4>
         <p className="font-headline-md text-headline-md text-on-surface">{formatHours(weekHours.totalMinutes)}</p>
+      </div>
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-gutter">
+        <div className="bg-surface-container-lowest rounded-xl border border-surface-variant p-6">
+          <h4 className="font-label-md text-label-md text-on-surface-variant uppercase mb-2">Rolle</h4>
+          <RolePicker employeeId={employeeId} roles={roles} currentRoleId={carpenter.customRoleId} />
+        </div>
+        <div className="bg-surface-container-lowest rounded-xl border border-surface-variant p-6">
+          <h4 className="font-label-md text-label-md text-on-surface-variant uppercase mb-2">Timepris</h4>
+          <CostRateForm employeeId={employeeId} currentRate={currentRate} />
+        </div>
       </div>
     </div>
   );

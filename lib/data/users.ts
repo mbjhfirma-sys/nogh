@@ -138,6 +138,7 @@ export async function getCarpenter(session: AppSession, userId: number) {
       phone: users.phone,
       createdAt: users.createdAt,
       archivedAt: users.archivedAt,
+      customRoleId: users.customRoleId,
     })
     .from(users)
     .where(and(eq(users.id, userId), eq(users.role, "carpenter"), eq(users.organizationId, session.user.organizationId)))
