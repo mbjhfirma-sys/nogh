@@ -147,25 +147,47 @@ git commit -m "feat: add slugify helper for organization subdomains"
 
 **Interfaces:**
 - Consumes: nothing from Task 1.
-- Produces: `organizations.slug` — `text("slug").notNull().unique()` —
-  every later task in this plan reads/writes this column.
+- Produces: `organizations.slug` — `text("slug").notNull().unique()`, with
+  a database-level random default (see Step 1) — every later task in this
+  plan reads/writes this column.
+
+**Why a database-level default, not a bare `NOT NULL`:** confirmed by
+grepping the whole repo (`grep -rln "insert(organizations)"`) before
+writing this task — **28 files** insert an `organizations` row directly
+(most test files create a second "Org B" inline for cross-tenant
+isolation checks, each with its own local helper rather than a shared
+one; `db/test-helpers.ts`'s own `getDefaultOrganizationId` fallback does
+the same). Requiring every one of those 28 call sites to supply a slug
+would turn this task into an unrelated 28-file mechanical sweep. A
+database-level default sidesteps that entirely: any insert that doesn't
+specify `slug` gets a harmless, collision-proof random one automatically
+(nothing outside this plan's own production code paths — signup,
+provisioning, seed — needs a *meaningful* slug), while every insert that
+*does* specify `slug` (Task 3's `createOrganizationWithOwner`, the
+provisioning script, the seed file) overrides the default exactly as
+normal for any column default.
 
 - [ ] **Step 1: Add the column**
 
-In `db/schema.ts`, add `slug: text("slug").notNull().unique(),` to the
-`organizations` table definition, directly after `name`.
+In `db/schema.ts`, add
+`` slug: text("slug").notNull().unique().default(sql`gen_random_uuid()`), ``
+to the `organizations` table definition, directly after `name`
+(`gen_random_uuid()` is a Postgres built-in since v13, available on Neon
+with no extension to enable; import `sql` from `drizzle-orm` at the top
+of the file if it isn't already imported there).
 
 - [ ] **Step 2: Generate the migration**
 
 Run: `npm run db:generate`
 Expected: a new `drizzle/00XX_<name>.sql` adding the `slug` column with a
-`NOT NULL` + `UNIQUE` constraint, plus the matching `drizzle/meta/*`
-snapshot/journal entries.
+`NOT NULL` + `UNIQUE` constraint and a `gen_random_uuid()` default, plus
+the matching `drizzle/meta/*` snapshot/journal entries.
 
 - [ ] **Step 3: Update the seed data**
 
 In `db/seed.ts`, add `slug: "normann-hansen"` to the one organization row
-it inserts (`"Normann & Hansen (dev)"`).
+it inserts (`"Normann & Hansen (dev)"`) — explicit here since this is the
+one seeded row a human might actually visit by subdomain in local dev.
 
 - [ ] **Step 4: Apply the migration and reseed**
 
@@ -175,9 +197,7 @@ Before running either, print the resolved `DATABASE_URL` host and confirm
 it is this project's own Neon dev database, not Normann & Hansen's
 (`ep-little-sun-a5tc0dq7-pooler` — must never match).
 
-Expected: both commands exit 0; `db:seed`'s full wipe-and-reseed means the
-existing single dev row never needs a backfill — it's simply recreated
-with a slug already set, so `NOT NULL` is never violated by stale data.
+Expected: both commands exit 0.
 
 - [ ] **Step 5: Fix any test asserting the organization row's exact shape**
 
@@ -185,15 +205,14 @@ Run: `npx vitest run db/seed.test.ts`
 If it fails on a row-shape assertion that doesn't yet expect `slug`,
 update that one assertion to include `slug: "normann-hansen"`.
 
-- [ ] **Step 6: Run the full suite to confirm nothing else broke**
+- [ ] **Step 6: Run the full suite to confirm the default avoided any breakage**
 
 Run: `npm test`
-Expected: PASS (the `organizations` table gaining a required column could
-only break a test that constructs an organization row by hand without
-going through `db/test-helpers.ts`'s `createTestOrganization`-style
-helper, if a direct `db.insert(organizations)` exists anywhere outside
-`db/seed.ts` and `lib/data/organizations.ts` — grep for
-`insert(organizations)` if this step fails and fix each call site found).
+Expected: PASS, with no fixes needed in any of the 28 files identified
+above — the whole point of the default from Step 1. If any test *does*
+fail here, it means that test asserts something about `organizations`
+rows that a random `slug` value violates (e.g. a snapshot/shape
+assertion) — fix that specific assertion, not the insert call.
 
 - [ ] **Step 7: Commit**
 
