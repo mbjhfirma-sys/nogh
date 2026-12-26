@@ -10,6 +10,7 @@ function formatKr(amount: number): string {
 
 export type PublicQuoteData = Quote & {
   lineItems: QuoteLineItem[];
+  organizationName: string;
   customerName: string;
   customerAddress: string | null;
 };
@@ -35,6 +36,7 @@ export function PublicQuoteView({ quote }: { quote: PublicQuoteData }) {
   return (
     <div className="space-y-6">
       <div>
+        <p className="font-title-lg text-title-lg text-on-surface mb-4">{quote.organizationName}</p>
         <p className="font-label-md text-label-md text-on-surface-variant">
           Tilbud {quote.quoteNumber} &middot; version {quote.version}
         </p>

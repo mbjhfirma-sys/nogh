@@ -659,6 +659,8 @@ describe("quotes data layer", () => {
       // quote-detail route at the Next.js routing level - see middleware.ts).
       expect(body).toContain(`/tilbud-svar/${sent.accessToken}`);
       expect(body).not.toContain(`/tilbud/${sent.accessToken}`);
+      const [organization] = await db.select().from(organizations).where(eq(organizations.id, owner.organizationId));
+      expect(body.endsWith(`Med venlig hilsen\n${organization.name}`)).toBe(true);
 
       const commRows = await db
         .select()
@@ -988,6 +990,8 @@ describe("quotes data layer", () => {
       // test's comment above.
       expect(followUpBody).toContain(`/tilbud-svar/${result.accessToken}`);
       expect(followUpBody).not.toContain(`/tilbud/${result.accessToken}`);
+      const [organization] = await db.select().from(organizations).where(eq(organizations.id, owner.organizationId));
+      expect(followUpBody.endsWith(`Med venlig hilsen\n${organization.name}`)).toBe(true);
 
       const commRows = await db
         .select()
@@ -1192,10 +1196,12 @@ describe("quotes data layer", () => {
       const resolvedA = await getQuoteByToken("tok-org-a");
       expect(resolvedA?.id).toBe(quoteA.id);
       expect(resolvedA?.customerName).toBe(customerA.name);
+      expect(resolvedA?.organizationName).toBe("Org A (quotes.test getQuoteByToken collision)");
 
       const resolvedB = await getQuoteByToken("tok-org-b");
       expect(resolvedB?.id).toBe(quoteB.id);
       expect(resolvedB?.customerName).toBe(customerB.name);
+      expect(resolvedB?.organizationName).toBe("Org B (quotes.test getQuoteByToken collision)");
     });
 
     it("acceptQuoteByToken creates a project from a sent quote's title/address/customer and marks the quote accepted", async () => {

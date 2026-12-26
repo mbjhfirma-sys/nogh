@@ -69,6 +69,7 @@ describe("renderQuotePdf", () => {
   it("resolves to a non-empty Buffer whose first bytes are the PDF magic number", async () => {
     const data: QuotePdfData = {
       quote: { quoteNumber: "2026-0001", version: 1, title: "Køkkenrenovering", discountPercent: null },
+      organizationName: "Tømrerfirmaet Jensen",
       customerName: "Jens Jensen",
       customerAddress: "Testvej 1, 8000 Aarhus C",
       lineItems: [lineItem()],
@@ -83,6 +84,7 @@ describe("renderQuotePdf", () => {
   it("never renders the cost price or coverage data, only sell-side numbers", async () => {
     const data: QuotePdfData = {
       quote: { quoteNumber: "2026-0002", version: 1, title: "Terrasse", discountPercent: 10 },
+      organizationName: "Tømrerfirmaet Jensen",
       customerName: "Mette Nielsen",
       customerAddress: "Skovvej 12, 2100 København Ø",
       lineItems: [
@@ -99,5 +101,19 @@ describe("renderQuotePdf", () => {
     // "1.234,00 kr.") can't split a number and hide a real match/non-match.
     expect(text).toContain("543");
     expect(text).not.toContain("876");
+  });
+
+  it("is headed by the sending organization's own name, not the platform's", async () => {
+    const buffer = await renderQuotePdf({
+      quote: { quoteNumber: "2026-0003", version: 1, title: "Terrasse", discountPercent: null },
+      organizationName: "Hansens Snedkeri",
+      customerName: "Mette Nielsen",
+      customerAddress: null,
+      lineItems: [lineItem()],
+    });
+    const text = extractPdfText(buffer);
+
+    expect(text).toContain("Hansens Snedkeri");
+    expect(text).not.toContain("Nogh");
   });
 });

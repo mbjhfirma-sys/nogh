@@ -1,7 +1,15 @@
 import { randomBytes } from "node:crypto";
 import { and, desc, eq, isNull, like, lt, max, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { quotes, quoteLineItems, customers, customerAddresses, customerContacts, customerCommunications } from "@/db/schema";
+import {
+  quotes,
+  quoteLineItems,
+  customers,
+  customerAddresses,
+  customerContacts,
+  customerCommunications,
+  organizations,
+} from "@/db/schema";
 import { sendEmail } from "@/lib/email";
 import { renderQuotePdf, type QuotePdfData } from "@/lib/quote-pdf";
 import { copenhagenDateString } from "@/lib/time";
@@ -495,6 +503,16 @@ async function resolveCustomerAddressText(customerAddressId: number | null, orga
   return address?.address ?? null;
 }
 
+/** The name a quote is sent under - every customer-facing surface shows this, never the platform's own. */
+async function resolveOrganizationName(organizationId: number): Promise<string> {
+  const [organization] = await db
+    .select({ name: organizations.name })
+    .from(organizations)
+    .where(eq(organizations.id, organizationId))
+    .limit(1);
+  return organization.name;
+}
+
 /** Everything renderQuotePdf needs for the owner's own PDF view, for a quote in any status. */
 export async function getQuotePdfData(session: AppSession, quoteId: number): Promise<QuotePdfData> {
   const quote = await getQuoteDetail(session, quoteId);
@@ -504,8 +522,9 @@ export async function getQuotePdfData(session: AppSession, quoteId: number): Pro
     .where(and(eq(customers.id, quote.customerId), eq(customers.organizationId, quote.organizationId)))
     .limit(1);
   const customerAddress = await resolveCustomerAddressText(quote.customerAddressId, quote.organizationId);
+  const organizationName = await resolveOrganizationName(quote.organizationId);
 
-  return { quote, customerName: customer.name, customerAddress, lineItems: quote.lineItems };
+  return { quote, organizationName, customerName: customer.name, customerAddress, lineItems: quote.lineItems };
 }
 
 /**
@@ -557,9 +576,11 @@ export async function sendQuote(session: AppSession, quoteId: number): Promise<Q
   if (!to) throw new Error(QUOTE_CUSTOMER_NO_EMAIL);
 
   const customerAddress = await resolveCustomerAddressText(quote.customerAddressId, organizationId);
+  const organizationName = await resolveOrganizationName(organizationId);
 
   const pdf = await renderQuotePdf({
     quote,
+    organizationName,
     customerName: customer.name,
     customerAddress,
     lineItems,
@@ -577,7 +598,7 @@ export async function sendQuote(session: AppSession, quoteId: number): Promise<Q
     `Hej,\n\n` +
     `Vedhæftet finder du tilbud ${quote.quoteNumber} (version ${quote.version}): ${quote.title}.\n\n` +
     `Du kan også se og besvare tilbuddet her: ${link}\n\n` +
-    `Med venlig hilsen`;
+    `Med venlig hilsen\n${organizationName}`;
 
   const result = await sendEmail(to, subject, body, [
     { filename: `Tilbud-${quote.quoteNumber}.pdf`, content: pdf, contentType: "application/pdf" },
@@ -656,6 +677,8 @@ export async function sendQuoteFollowUp(session: AppSession, quoteId: number): P
   const to = await resolveQuoteRecipientEmail(quote.customerId, customer.email, organizationId);
   if (!to) throw new Error(QUOTE_CUSTOMER_NO_EMAIL);
 
+  const organizationName = await resolveOrganizationName(organizationId);
+
   // Same corrected public path as sendQuote's own link above.
   const link = `${APP_URL}/tilbud-svar/${quote.accessToken}`;
   const subject = `Påmindelse: Tilbud ${quote.quoteNumber}`;
@@ -663,7 +686,7 @@ export async function sendQuoteFollowUp(session: AppSession, quoteId: number): P
     `Hej,\n\n` +
     `Vi har endnu ikke hørt fra dig vedrørende tilbud ${quote.quoteNumber} (version ${quote.version}): ${quote.title}.\n\n` +
     `Du kan se og besvare tilbuddet her: ${link}\n\n` +
-    `Med venlig hilsen`;
+    `Med venlig hilsen\n${organizationName}`;
 
   const result = await sendEmail(to, subject, body);
   if (!result.ok) throw new Error(result.error);
@@ -693,7 +716,8 @@ export async function sendQuoteFollowUp(session: AppSession, quoteId: number): P
   return updatedRows[0];
 }
 
-const QUOTE_RESPONSE_INVALID = "Tilbuddet kan ikke findes, eller er allerede besvaret";
+/** Written for the customer to read - the public actions show this one message as-is. */
+export const QUOTE_RESPONSE_INVALID = "Tilbuddet kan ikke findes, eller er allerede besvaret";
 
 /**
  * Public, token-only lookup for the customer-facing accept/reject page
@@ -714,7 +738,15 @@ const QUOTE_RESPONSE_INVALID = "Tilbuddet kan ikke findes, eller er allerede bes
  */
 export async function getQuoteByToken(
   token: string
-): Promise<(Quote & { lineItems: QuoteLineItem[]; customerName: string; customerAddress: string | null }) | null> {
+): Promise<
+  | (Quote & {
+      lineItems: QuoteLineItem[];
+      organizationName: string;
+      customerName: string;
+      customerAddress: string | null;
+    })
+  | null
+> {
   const [quote] = await db.select().from(quotes).where(eq(quotes.accessToken, token)).limit(1);
   if (!quote) return null;
 
@@ -731,8 +763,9 @@ export async function getQuoteByToken(
     .limit(1);
 
   const customerAddress = await resolveCustomerAddressText(quote.customerAddressId, quote.organizationId);
+  const organizationName = await resolveOrganizationName(quote.organizationId);
 
-  return { ...quote, lineItems, customerName: customer.name, customerAddress };
+  return { ...quote, lineItems, organizationName, customerName: customer.name, customerAddress };
 }
 
 /**

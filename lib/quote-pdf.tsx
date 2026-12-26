@@ -4,6 +4,8 @@ import { computeQuoteTotals } from "./quote-calculations";
 
 export type QuotePdfData = {
   quote: Pick<Quote, "quoteNumber" | "version" | "title" | "discountPercent">;
+  /** The tenant the quote is from - what the customer sees as the sender. */
+  organizationName: string;
   customerName: string;
   customerAddress: string | null;
   lineItems: QuoteLineItem[];
@@ -61,6 +63,7 @@ function QuotePdfDocument(props: {
   quoteNumber: string;
   version: number;
   title: string;
+  organizationName: string;
   customerName: string;
   customerAddress: string | null;
   lineItems: PdfLineItem[];
@@ -76,7 +79,7 @@ function QuotePdfDocument(props: {
     <Document>
       <Page size="A4" style={styles.page}>
         <View style={styles.header}>
-          <Text style={styles.company}>Nogh</Text>
+          <Text style={styles.company}>{props.organizationName}</Text>
           <Text style={styles.quoteMeta}>
             Tilbud {props.quoteNumber} &middot; version {props.version}
           </Text>
@@ -144,6 +147,7 @@ export async function renderQuotePdf(data: QuotePdfData): Promise<Buffer> {
       quoteNumber={data.quote.quoteNumber}
       version={data.quote.version}
       title={data.quote.title}
+      organizationName={data.organizationName}
       customerName={data.customerName}
       customerAddress={data.customerAddress}
       lineItems={lineItems}

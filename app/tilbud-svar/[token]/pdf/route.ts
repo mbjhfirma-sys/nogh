@@ -17,6 +17,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ tok
 
   const pdf = await renderQuotePdf({
     quote,
+    organizationName: quote.organizationName,
     customerName: quote.customerName,
     customerAddress: quote.customerAddress,
     lineItems: quote.lineItems,

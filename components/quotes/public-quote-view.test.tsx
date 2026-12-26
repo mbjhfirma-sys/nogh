@@ -52,6 +52,7 @@ describe("PublicQuoteView", () => {
         quote={{
           ...baseQuote(),
           lineItems: [lineItem()],
+          organizationName: "Hansens Snedkeri",
           customerName: "Mette Nielsen",
           customerAddress: "Skovvej 12, 2100 København Ø",
         }}
@@ -59,6 +60,7 @@ describe("PublicQuoteView", () => {
     );
 
     expect(screen.getByText(/2026-0001/)).toBeInTheDocument();
+    expect(screen.getByText("Hansens Snedkeri")).toBeInTheDocument();
     expect(screen.getByText("Terrasse")).toBeInTheDocument();
     expect(screen.getByText("Mette Nielsen")).toBeInTheDocument();
     expect(screen.getByText("Terrassebrædder")).toBeInTheDocument();
@@ -73,6 +75,7 @@ describe("PublicQuoteView", () => {
         quote={{
           ...baseQuote(),
           lineItems: [lineItem({ costPricePerUnit: 876, sellPricePerUnit: 543 })],
+          organizationName: "Hansens Snedkeri",
           customerName: "Mette Nielsen",
           customerAddress: "Skovvej 12, 2100 København Ø",
         }}

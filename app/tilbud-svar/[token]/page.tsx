@@ -1,3 +1,5 @@
+import { cache } from "react";
+import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { getQuoteByToken } from "@/lib/data/quotes";
 import { PublicQuoteView } from "@/components/quotes/public-quote-view";
@@ -6,12 +8,28 @@ import { Badge } from "@/components/ui/badge";
 
 const DATE_FORMAT = new Intl.DateTimeFormat("da-DK", { dateStyle: "long", timeZone: "Europe/Copenhagen" });
 
+// Shared by generateMetadata and the page, so one request looks the quote up once.
+const loadQuote = cache(getQuoteByToken);
+
+// This route sits outside both route groups, so without its own metadata it
+// would inherit the root layout's, which names one specific tenant.
+export async function generateMetadata({ params }: { params: Promise<{ token: string }> }): Promise<Metadata> {
+  const { token } = await params;
+  // A failed lookup is the page's own to report, not the title's.
+  const quote = await loadQuote(token).catch(() => null);
+  if (!quote) return { title: "Tilbud", description: "Tilbud" };
+  return {
+    title: `Tilbud fra ${quote.organizationName}`,
+    description: `Tilbud ${quote.quoteNumber}: ${quote.title}`,
+  };
+}
+
 // Genuinely public: no auth()/session call anywhere in this page's call
 // chain. getQuoteByToken (lib/data/quotes.ts) takes no AppSession at all -
 // the opaque token in the URL is the sole authorization boundary.
 export default async function PublicQuotePage({ params }: { params: Promise<{ token: string }> }) {
   const { token } = await params;
-  const quote = await getQuoteByToken(token);
+  const quote = await loadQuote(token);
   if (!quote) notFound();
 
   return (
