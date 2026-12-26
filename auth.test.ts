@@ -112,6 +112,41 @@ describe("authorize", () => {
     expect(result).toBeNull();
   });
 
+  it("rejects valid credentials when the subdomain resolves to no real organization (fail closed)", async () => {
+    // This is the gap the credentials-callback route itself never closes:
+    // middleware's host-resolution/404 logic only gates page navigation, not
+    // the POST to /api/auth/callback/credentials that actually invokes
+    // authorize(). A syntactically valid but unregistered subdomain must
+    // still be rejected here, or the whole cross-tenant check is bypassable
+    // by sending any made-up Host header straight to the API route.
+    const [org] = await db.insert(organizations).values({ name: "Org D (auth.test)" }).returning();
+    cleanupOrgIds.push(org.id);
+
+    const passwordHash = await hashPassword("test-password-123");
+
+    const [jonas] = await db
+      .insert(users)
+      .values({
+        organizationId: org.id,
+        name: "Jonas D",
+        username: "jonas",
+        email: "jonas.d@example.com",
+        passwordHash,
+        role: "carpenter",
+      })
+      .returning();
+    cleanupUserIds.push(jonas.id);
+
+    const fakeRequest = new Request("https://nonexistent-tenant.simpledesk.dk/login", {
+      headers: { host: "nonexistent-tenant.simpledesk.dk" },
+    });
+    const result = await authorize(
+      { email: "jonas.d@example.com", password: "test-password-123" },
+      fakeRequest
+    );
+    expect(result).toBeNull();
+  });
+
   it("accepts valid credentials with no request (existing callers unaffected)", async () => {
     const [org] = await db.insert(organizations).values({ name: "Org C (auth.test)" }).returning();
     cleanupOrgIds.push(org.id);
