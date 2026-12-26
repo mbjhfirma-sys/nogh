@@ -30,6 +30,12 @@ const CARPENTER_PREFIXES = [
   "/mine-kontakter",
   "/mine-indstillinger",
 ];
+// Public marketing pages - no session required. "/" is exact (the landing
+// page itself redirects an already-logged-in visitor onward), "/priser" has
+// no sub-routes, "/opret-konto" is a prefix in case the signup flow grows
+// into multiple steps (e.g. /opret-konto/bekraeft).
+const PUBLIC_PATHS = ["/", "/priser"];
+const PUBLIC_PREFIXES = ["/opret-konto"];
 
 // Prefix match with a segment boundary, not a bare startsWith: without the
 // exact-or-followed-by-"/" check, "/tilbud-svar/[token]" (Task 13's public
@@ -45,6 +51,7 @@ export default auth((req) => {
   const { pathname } = req.nextUrl;
   const isOwnerRoute = matchesPrefix(pathname, OWNER_PREFIXES);
   const isCarpenterRoute = matchesPrefix(pathname, CARPENTER_PREFIXES);
+  const isPublicRoute = PUBLIC_PATHS.includes(pathname) || matchesPrefix(pathname, PUBLIC_PREFIXES);
 
   if (!req.auth) {
     if (pathname === "/login") return NextResponse.next();
@@ -54,6 +61,7 @@ export default auth((req) => {
     // "/login" special case right above: an early return that takes
     // priority over the redirect-to-login below.
     if (pathname.startsWith("/tilbud-svar/")) return NextResponse.next();
+    if (isPublicRoute) return NextResponse.next();
     return NextResponse.redirect(new URL("/login", req.url));
   }
 
