@@ -27,7 +27,14 @@ export const materialRequestStatusEnum = pgEnum("material_request_status", ["pen
 export const materialRequestUrgencyEnum = pgEnum("material_request_urgency", ["normal", "urgent"]);
 export const extraWorkStatusEnum = pgEnum("extra_work_status", ["open", "completed"]);
 export const customerTypeEnum = pgEnum("customer_type", ["private", "business"]);
-export const customerInquiryStatusEnum = pgEnum("customer_inquiry_status", ["new", "contacted", "converted", "closed"]);
+export const customerInquiryStatusEnum = pgEnum("customer_inquiry_status", [
+  "new",
+  "contacted",
+  "quoted",
+  "converted",
+  "closed",
+]);
+export const inquiryPriorityEnum = pgEnum("inquiry_priority", ["low", "medium", "high"]);
 export const communicationChannelEnum = pgEnum("communication_channel", ["email", "sms", "manual"]);
 export const communicationStatusEnum = pgEnum("communication_status", ["sent", "delivered", "bounced", "failed", "logged"]);
 export const quoteStatusEnum = pgEnum("quote_status", ["draft", "sent", "accepted", "rejected"]);
@@ -50,6 +57,10 @@ export const organizations = pgTable("organizations", {
   // feature (see lib/time-balance.ts computeBonusAmount) - a real, not an
   // integer, since a per-hour rate is a normal place for a non-whole number.
   bonusRatePerHour: real("bonus_rate_per_hour").notNull().default(25),
+  // Opaque token for the embeddable public contact-form endpoint (Phase C) -
+  // same shape as quotes.accessToken: null until the owner first opens the
+  // embed-code panel, regenerable to invalidate a previously embedded copy.
+  publicFormKey: text("public_form_key").unique(),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
@@ -177,6 +188,15 @@ export const customerInquiries = pgTable(
     description: text("description"),
     status: customerInquiryStatusEnum("status").notNull().default("new"),
     followUpAt: timestamp("follow_up_at"),
+    // Pipeline fields (percent as a plain integer, not customers.discountPercent's
+    // real - a win probability has no fractional-percent use case here).
+    winProbabilityPercent: integer("win_probability_percent"),
+    expectedValueDkk: real("expected_value_dkk"),
+    priority: inquiryPriorityEnum("priority"),
+    expectedCloseDate: date("expected_close_date"),
+    // Set once by convertInquiryToQuote; lets the UI link straight to the
+    // quote a converted inquiry produced instead of a dead-end status badge.
+    convertedQuoteId: integer("converted_quote_id").references((): AnyPgColumn => quotes.id),
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
   (t) => ({

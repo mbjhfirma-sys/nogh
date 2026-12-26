@@ -33,8 +33,13 @@ export type CustomerInquiry = {
   contactPhone: string | null;
   subject: string;
   description: string | null;
-  status: "new" | "contacted" | "converted" | "closed";
+  status: "new" | "contacted" | "quoted" | "converted" | "closed";
   followUpAt: Date | null;
+  winProbabilityPercent: number | null;
+  expectedValueDkk: number | null;
+  priority: "low" | "medium" | "high" | null;
+  expectedCloseDate: string | null;
+  convertedQuoteId: number | null;
   createdAt: Date;
 };
 
@@ -57,6 +62,10 @@ export async function createInquiry(
     subject: string;
     description?: string;
     followUpAt?: Date;
+    winProbabilityPercent?: number;
+    expectedValueDkk?: number;
+    priority?: "low" | "medium" | "high";
+    expectedCloseDate?: string;
   }
 ): Promise<CustomerInquiry> {
   requireOwner(session);
@@ -75,6 +84,10 @@ export async function createInquiry(
       subject: data.subject,
       description: data.description,
       followUpAt: data.followUpAt,
+      winProbabilityPercent: data.winProbabilityPercent,
+      expectedValueDkk: data.expectedValueDkk,
+      priority: data.priority,
+      expectedCloseDate: data.expectedCloseDate,
     })
     .returning();
   return created;
@@ -84,13 +97,40 @@ export async function createInquiry(
 export async function updateInquiryStatus(
   session: AppSession,
   inquiryId: number,
-  status: "new" | "contacted" | "converted" | "closed",
+  status: "new" | "contacted" | "quoted" | "converted" | "closed",
   data: { followUpAt?: Date | null } = {}
 ): Promise<CustomerInquiry> {
   requireOwner(session);
   const [updated] = await db
     .update(customerInquiries)
     .set({ status, followUpAt: data.followUpAt })
+    .where(and(eq(customerInquiries.id, inquiryId), eq(customerInquiries.organizationId, session.user.organizationId)))
+    .returning();
+  if (!updated) throw new Error("Inquiry not found");
+  return updated;
+}
+
+/**
+ * Updates only the pipeline fields (never status) - a separate function
+ * from updateInquiryStatus, matching this codebase's existing convention
+ * of one function per concern (e.g. createCustomer vs createCustomerContact
+ * in lib/data/customers.ts). A field left out of data keeps its current
+ * value; pass null explicitly to clear one.
+ */
+export async function updateInquiryDetails(
+  session: AppSession,
+  inquiryId: number,
+  data: {
+    winProbabilityPercent?: number | null;
+    expectedValueDkk?: number | null;
+    priority?: "low" | "medium" | "high" | null;
+    expectedCloseDate?: string | null;
+  }
+): Promise<CustomerInquiry> {
+  requireOwner(session);
+  const [updated] = await db
+    .update(customerInquiries)
+    .set(data)
     .where(and(eq(customerInquiries.id, inquiryId), eq(customerInquiries.organizationId, session.user.organizationId)))
     .returning();
   if (!updated) throw new Error("Inquiry not found");
