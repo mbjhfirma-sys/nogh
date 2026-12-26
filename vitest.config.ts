@@ -1,4 +1,4 @@
-import { defineConfig } from "vitest/config";
+import { defineConfig, configDefaults } from "vitest/config";
 import react from "@vitejs/plugin-react";
 import path from "path";
 
@@ -8,6 +8,13 @@ export default defineConfig({
     environment: "jsdom",
     setupFiles: ["./vitest.setup.ts"],
     server: { deps: { inline: [/next-auth/, /@auth\/core/] } },
+    // Worktrees under .worktrees/ are git-ignored but still live inside this
+    // repo's own directory tree, so vitest's default recursive glob finds
+    // and runs their test files too unless excluded here - doubling up
+    // concurrent writes against the same shared dev DB (see CLAUDE.md) and
+    // producing spurious failures that have nothing to do with the code
+    // being tested.
+    exclude: [...configDefaults.exclude, "**/.worktrees/**", "**/worktrees/**"],
     // Tests hit the real remote Neon dev DB over HTTP (see CLAUDE.md) - round-trip
     // latency is observed to spike well past vitest's 5s/10s defaults under load.
     // When a test is killed for exceeding the timeout, its own cleanup (afterEach,
