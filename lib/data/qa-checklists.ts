@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, max } from "drizzle-orm";
 import { db } from "@/db";
 import { qaChecklists, qaChecklistItems, projectPhotos, projects, organizations } from "@/db/schema";
 import type { AppSession } from "./session";
@@ -259,4 +259,56 @@ export async function listChecklistsForProject(session: AppSession, projectId: n
     .from(qaChecklists)
     .where(and(eq(qaChecklists.projectId, projectId), eq(qaChecklists.organizationId, session.user.organizationId)))
     .orderBy(desc(qaChecklists.version));
+}
+
+// Same named-constant convention as quotes.ts's own QUOTE_FOLLOW_UP_DELAY_DAYS.
+export const QA_STALE_THRESHOLD_DAYS = 7;
+
+/**
+ * Active projects whose QA is stale: either no qaChecklists row at all, or
+ * the latest version is still "sent" (never signed) and overdue. A project
+ * with only a never-sent draft is deliberately not flagged - QA work is
+ * already in progress for it, not stale. ids, not full rows, mirroring
+ * getOverdueQuoteFollowUps's own shape where it returns full Quote rows -
+ * here the caller (the project-list page) only ever needs to know which
+ * project ids to badge, not the checklist itself.
+ */
+export async function getStaleQaProjectIds(session: AppSession): Promise<number[]> {
+  requireOwner(session);
+  const organizationId = session.user.organizationId;
+
+  const activeProjects = await db
+    .select({ id: projects.id })
+    .from(projects)
+    .where(and(eq(projects.organizationId, organizationId), eq(projects.status, "active")));
+  if (activeProjects.length === 0) return [];
+  const activeProjectIds = activeProjects.map((p) => p.id);
+
+  // The highest id for a project is its latest-created checklist row,
+  // which is always its highest version too - versions are only ever
+  // created forward (createQaChecklist starts at 1, createNewChecklistVersion
+  // always increments), never reordered or backfilled.
+  const latestIdPerProject = await db
+    .select({ projectId: qaChecklists.projectId, latestId: max(qaChecklists.id) })
+    .from(qaChecklists)
+    .where(and(eq(qaChecklists.organizationId, organizationId), inArray(qaChecklists.projectId, activeProjectIds)))
+    .groupBy(qaChecklists.projectId);
+
+  const latestIds = latestIdPerProject.map((row) => row.latestId).filter((id): id is number => id != null);
+  const latestChecklists =
+    latestIds.length > 0 ? await db.select().from(qaChecklists).where(inArray(qaChecklists.id, latestIds)) : [];
+
+  const projectIdsWithChecklist = new Set(latestIdPerProject.map((row) => row.projectId));
+  const threshold = new Date(Date.now() - QA_STALE_THRESHOLD_DAYS * 24 * 60 * 60 * 1000);
+
+  const stale = new Set<number>();
+  for (const projectId of activeProjectIds) {
+    if (!projectIdsWithChecklist.has(projectId)) stale.add(projectId);
+  }
+  for (const checklist of latestChecklists) {
+    if (checklist.status === "sent" && checklist.sentAt != null && checklist.sentAt < threshold) {
+      stale.add(checklist.projectId);
+    }
+  }
+  return [...stale];
 }

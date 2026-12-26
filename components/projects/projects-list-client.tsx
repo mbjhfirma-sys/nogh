@@ -78,10 +78,13 @@ function Row({ row, indent = false }: { row: ProjectOverviewRow | ProjectPhaseRo
 export function ProjectsListClient({
   projects,
   customers = [],
+  staleProjectIds = [],
 }: {
   projects: ProjectOverviewRow[];
   customers?: Customer[];
+  staleProjectIds?: number[];
 }) {
+  const staleProjectIdSet = useMemo(() => new Set(staleProjectIds), [staleProjectIds]);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
   const [sortAsc, setSortAsc] = useState(true);
@@ -230,7 +233,10 @@ export function ProjectsListClient({
                       </div>
                     </td>
                     <td className="p-2.5">
-                      <StatusBadge status={project.status} overdue={project.overdue} />
+                      <div className="flex flex-wrap gap-1.5">
+                        <StatusBadge status={project.status} overdue={project.overdue} />
+                        {staleProjectIdSet.has(project.id) && <Badge variant="error">QA mangler</Badge>}
+                      </div>
                     </td>
                     <td className="p-2.5">
                       <div className="flex -space-x-2">

@@ -19,7 +19,9 @@ import {
   sendQaChecklist,
   getQaChecklistByToken,
   signQaChecklistByToken,
+  getStaleQaProjectIds,
   QA_CHECKLIST_NOT_DRAFT,
+  QA_STALE_THRESHOLD_DAYS,
 } from "./qa-checklists";
 import { createProjectPhoto, updatePhotoTag } from "./photos";
 import type { AppSession } from "./session";
@@ -278,5 +280,73 @@ describe("listChecklistsForProject", () => {
 
     const all = await listChecklistsForProject(sessionFor(owner), project.id);
     expect(all).toHaveLength(2);
+  });
+});
+
+describe("getStaleQaProjectIds", () => {
+  it("flags an active project with no QA checklist at all", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const project = await createTestProject({ organizationId: owner.organizationId, status: "active" });
+    cleanupProjects.push(project.id);
+
+    const stale = await getStaleQaProjectIds(sessionFor(owner));
+    expect(stale).toContain(project.id);
+  });
+
+  it("flags an active project whose sent checklist is overdue and unsigned", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const project = await createTestProject({ organizationId: owner.organizationId, status: "active" });
+    cleanupProjects.push(project.id);
+
+    const checklist = await createQaChecklist(sessionFor(owner), project.id);
+    const overdueSentAt = new Date(Date.now() - (QA_STALE_THRESHOLD_DAYS + 1) * 24 * 60 * 60 * 1000);
+    await db
+      .update(qaChecklists)
+      .set({ status: "sent", accessToken: "tok-stale", sentAt: overdueSentAt })
+      .where(eq(qaChecklists.id, checklist.id));
+
+    const stale = await getStaleQaProjectIds(sessionFor(owner));
+    expect(stale).toContain(project.id);
+  });
+
+  it("never flags a planned or completed project", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const planned = await createTestProject({ organizationId: owner.organizationId, status: "planned" });
+    cleanupProjects.push(planned.id);
+    const completed = await createTestProject({ organizationId: owner.organizationId, status: "completed" });
+    cleanupProjects.push(completed.id);
+
+    const stale = await getStaleQaProjectIds(sessionFor(owner));
+    expect(stale).not.toContain(planned.id);
+    expect(stale).not.toContain(completed.id);
+  });
+
+  it("does not flag a project whose checklist is already signed", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const project = await createTestProject({ organizationId: owner.organizationId, status: "active" });
+    cleanupProjects.push(project.id);
+
+    const checklist = await createQaChecklist(sessionFor(owner), project.id);
+    const overdueSentAt = new Date(Date.now() - (QA_STALE_THRESHOLD_DAYS + 1) * 24 * 60 * 60 * 1000);
+    await db
+      .update(qaChecklists)
+      .set({ status: "signed", accessToken: "tok-signed", sentAt: overdueSentAt, signedAt: new Date() })
+      .where(eq(qaChecklists.id, checklist.id));
+
+    const stale = await getStaleQaProjectIds(sessionFor(owner));
+    expect(stale).not.toContain(project.id);
+  });
+
+  it("is owner-only", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const carpenter = await createTestUser({ role: "carpenter", organizationId: owner.organizationId });
+    cleanupUsers.push(carpenter.id);
+
+    await expect(getStaleQaProjectIds(sessionFor(carpenter))).rejects.toThrow("Not authorized");
   });
 });
