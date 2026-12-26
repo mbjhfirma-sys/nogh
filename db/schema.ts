@@ -784,3 +784,30 @@ export const supplierInvoiceLineItems = pgTable("supplier_invoice_line_items", {
   unitPrice: real("unit_price").notNull(),
   lineTotal: real("line_total").notNull(),
 });
+
+// A payroll export run for a date range - one row per "Download CSV"/
+// "Markér som udbetalt" action, not per person (see payrollExportEntries
+// for the per-entry join this drives the alreadyPaid check off of).
+// organizationId/exportedBy have no onDelete (restrict) - deliberately,
+// same as purchaseOrders.supplierId above - so this record of what was
+// exported can't be silently destroyed by deleting the org or the owner
+// who ran it.
+export const payrollExports = pgTable("payroll_exports", {
+  id: serial("id").primaryKey(),
+  organizationId: integer("organization_id").notNull().references(() => organizations.id),
+  periodStart: date("period_start").notNull(),
+  periodEnd: date("period_end").notNull(),
+  exportedAt: timestamp("exported_at").notNull().defaultNow(),
+  exportedBy: integer("exported_by").notNull().references(() => users.id),
+});
+
+// One row per time entry included in a payroll export - what "Markér som
+// udbetalt" writes to, and what a later export run checks against to warn
+// (not block) on overlap. Both FKs cascade: deleting the export itself, or
+// the underlying time entry it refers to, should take this join row with
+// it rather than leaving it dangling.
+export const payrollExportEntries = pgTable("payroll_export_entries", {
+  id: serial("id").primaryKey(),
+  payrollExportId: integer("payroll_export_id").notNull().references(() => payrollExports.id, { onDelete: "cascade" }),
+  timeEntryId: integer("time_entry_id").notNull().references(() => timeEntries.id, { onDelete: "cascade" }),
+});

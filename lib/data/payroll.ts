@@ -1,0 +1,134 @@
+import { and, desc, eq, gte, inArray, lt, lte } from "drizzle-orm";
+import { db } from "@/db";
+import { organizations, timeEntries, users, userCostRates, payrollExportEntries } from "@/db/schema";
+import type { AppSession } from "./session";
+import { copenhagenDateTimeToUTC } from "@/lib/time";
+import { addDays, getMondayOf } from "@/lib/calendar-week";
+import { computeNormalOvertimeSplit } from "@/lib/payroll-split";
+
+function requireOwner(session: AppSession) {
+  if (session.user.role !== "owner") {
+    throw new Error("Not authorized");
+  }
+}
+
+/**
+ * Same shape as lib/data/cost-rates.ts's getCurrentUserCostRate - the row
+ * with the latest effectiveFrom that is <= dateString, never the most
+ * recently *inserted* row - but parameterized by the given date instead of
+ * hardcoding today, since a payroll report resolves rates as of the
+ * period's start date, not "now".
+ */
+async function costRateForUserAt(userId: number, dateString: string): Promise<{ hourlyCostRate: number; overheadPercent: number } | null> {
+  const [row] = await db
+    .select({ hourlyCostRate: userCostRates.hourlyCostRate, overheadPercent: userCostRates.overheadPercent })
+    .from(userCostRates)
+    .where(and(eq(userCostRates.userId, userId), lte(userCostRates.effectiveFrom, dateString)))
+    .orderBy(desc(userCostRates.effectiveFrom), desc(userCostRates.id))
+    .limit(1);
+  return row ?? null;
+}
+
+export type PayrollReportRow = {
+  userId: number;
+  name: string;
+  weeks: { weekStart: string; normalMinutes: number; overtimeMinutes: number }[];
+  totalNormalMinutes: number;
+  totalOvertimeMinutes: number;
+  hourlyCostRate: number;
+  overheadPercent: number;
+  totalCost: number;
+  alreadyPaid: boolean;
+};
+
+/**
+ * Starts from every approved, type:"work" time entry in the org that falls
+ * in range - never from an iterated list of active users - so a carpenter
+ * with no in-range entries is simply absent from the result with no
+ * special-case code, whether archived or not, and an archived carpenter
+ * with real in-range entries still appears correctly.
+ */
+export async function getPayrollReport(session: AppSession, periodStart: string, periodEnd: string): Promise<PayrollReportRow[]> {
+  requireOwner(session);
+
+  const [org] = await db
+    .select({ weeklyHoursTarget: organizations.weeklyHoursTarget })
+    .from(organizations)
+    .where(eq(organizations.id, session.user.organizationId))
+    .limit(1);
+  if (!org) throw new Error("Organization not found");
+  const weeklyTargetMinutes = org.weeklyHoursTarget * 60;
+
+  const start = copenhagenDateTimeToUTC(periodStart, "00:00");
+  const end = copenhagenDateTimeToUTC(addDays(periodEnd, 1), "00:00");
+
+  const rows = await db
+    .select({
+      entryId: timeEntries.id,
+      userId: timeEntries.userId,
+      userName: users.name,
+      startedAt: timeEntries.startedAt,
+      endedAt: timeEntries.endedAt,
+    })
+    .from(timeEntries)
+    .innerJoin(users, eq(timeEntries.userId, users.id))
+    .where(
+      and(
+        eq(timeEntries.organizationId, session.user.organizationId),
+        eq(timeEntries.type, "work"),
+        eq(timeEntries.approvalStatus, "approved"),
+        gte(timeEntries.startedAt, start),
+        lt(timeEntries.startedAt, end)
+      )
+    );
+
+  if (rows.length === 0) return [];
+
+  const paidRows = await db
+    .select({ timeEntryId: payrollExportEntries.timeEntryId })
+    .from(payrollExportEntries)
+    .where(
+      inArray(
+        payrollExportEntries.timeEntryId,
+        rows.map((r) => r.entryId)
+      )
+    );
+  const paidEntryIds = new Set(paidRows.map((p) => p.timeEntryId));
+
+  const byUser = new Map<number, { name: string; weekMinutes: Map<string, number>; entryIds: number[] }>();
+  for (const row of rows) {
+    let user = byUser.get(row.userId);
+    if (!user) {
+      user = { name: row.userName, weekMinutes: new Map(), entryIds: [] };
+      byUser.set(row.userId, user);
+    }
+    const weekStart = getMondayOf(row.startedAt);
+    const minutes = (row.endedAt!.getTime() - row.startedAt.getTime()) / 60000;
+    user.weekMinutes.set(weekStart, (user.weekMinutes.get(weekStart) ?? 0) + minutes);
+    user.entryIds.push(row.entryId);
+  }
+
+  const result: PayrollReportRow[] = [];
+  for (const [userId, user] of byUser) {
+    const weeks = computeNormalOvertimeSplit(user.weekMinutes, weeklyTargetMinutes);
+    const totalNormalMinutes = weeks.reduce((sum, w) => sum + w.normalMinutes, 0);
+    const totalOvertimeMinutes = weeks.reduce((sum, w) => sum + w.overtimeMinutes, 0);
+    const rate = (await costRateForUserAt(userId, periodStart)) ?? { hourlyCostRate: 0, overheadPercent: 0 };
+    const totalHours = (totalNormalMinutes + totalOvertimeMinutes) / 60;
+    const totalCost = totalHours * rate.hourlyCostRate * (1 + rate.overheadPercent / 100);
+    const alreadyPaid = user.entryIds.every((id) => paidEntryIds.has(id));
+
+    result.push({
+      userId,
+      name: user.name,
+      weeks,
+      totalNormalMinutes,
+      totalOvertimeMinutes,
+      hourlyCostRate: rate.hourlyCostRate,
+      overheadPercent: rate.overheadPercent,
+      totalCost,
+      alreadyPaid,
+    });
+  }
+  return result;
+}

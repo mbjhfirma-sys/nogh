@@ -281,6 +281,13 @@
       "when": 1798313477451,
       "tag": "0039_workable_multiple_man",
       "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1798325228551,
+      "tag": "0040_yellow_tempest",
+      "breakpoints": true
     }
   ]
 }

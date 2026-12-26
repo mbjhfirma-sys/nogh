@@ -23,6 +23,7 @@ import {
   purchaseOrderLineItems,
   supplierInvoices,
   supplierInvoiceLineItems,
+  payrollExports,
 } from "./schema";
 import { hashPassword } from "@/lib/password";
 
@@ -165,6 +166,12 @@ export async function deleteTestSupplierInvoice(id: number) {
   await db.delete(supplierInvoiceLineItems).where(eq(supplierInvoiceLineItems.supplierInvoiceId, id));
   await db.update(supplierInvoices).set({ duplicateOfId: null }).where(eq(supplierInvoices.duplicateOfId, id));
   await db.delete(supplierInvoices).where(eq(supplierInvoices.id, id));
+}
+
+// payrollExportEntries.payrollExportId cascades, so deleting the export row
+// alone takes its own entries with it - no separate line-item delete needed.
+export async function deleteTestPayrollExport(id: number) {
+  await db.delete(payrollExports).where(eq(payrollExports.id, id));
 }
 
 export async function deleteTestOrganization(id: number) {
