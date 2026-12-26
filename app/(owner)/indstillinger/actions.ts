@@ -4,6 +4,8 @@ import { revalidatePath } from "next/cache";
 import { requireOwnerSession } from "@/lib/data/session";
 import { updateCompanySettings, updateWeeklyHoursTarget, updateBonusRatePerHour, updatePassword, updateOwnProfile } from "@/lib/data/settings";
 import { createExternalContact, deleteExternalContact } from "@/lib/data/external-contacts";
+import { createRole, updateRole, deleteRole, type RoleWithGrants } from "@/lib/data/roles";
+import type { PermissionKey } from "@/lib/permissions";
 import { notifyChange } from "@/lib/realtime";
 import {
   parseCompanySettingsInput,
@@ -121,5 +123,45 @@ export async function deleteExternalContactAction(id: number): Promise<SettingsA
   revalidatePath("/indstillinger");
   revalidatePath("/mine-kontakter");
   notifyChange();
+  return {};
+}
+
+export type RoleGrantInput = { key: PermissionKey; scope?: "all" | "own" };
+export type RoleActionResult = { error?: string; role?: RoleWithGrants };
+
+export async function createRoleAction(input: { name: string; grants: RoleGrantInput[] }): Promise<RoleActionResult> {
+  const session = await requireOwnerSession();
+  try {
+    const role = await createRole(session, input);
+    revalidatePath("/indstillinger");
+    return { role: { ...role, grants: input.grants.map((g) => ({ key: g.key, scope: g.scope ?? null })) } };
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : "Kunne ikke oprette rolle" };
+  }
+}
+
+export async function updateRoleAction(
+  roleId: number,
+  input: { name?: string; grants?: RoleGrantInput[] }
+): Promise<RoleActionResult> {
+  const session = await requireOwnerSession();
+  try {
+    const role = await updateRole(session, roleId, input);
+    revalidatePath("/indstillinger");
+    return { role };
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : "Kunne ikke opdatere rolle" };
+  }
+}
+
+export async function deleteRoleAction(roleId: number): Promise<SettingsActionResult> {
+  const session = await requireOwnerSession();
+  try {
+    await deleteRole(session, roleId);
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : "Kunne ikke slette rolle" };
+  }
+  revalidatePath("/indstillinger");
+  revalidatePath("/medarbejdere");
   return {};
 }

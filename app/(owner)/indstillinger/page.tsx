@@ -1,16 +1,18 @@
 import { requireOwnerSession } from "@/lib/data/session";
 import { getCompanySettings, getWeeklyHoursTarget, getBonusRatePerHour, getOwnProfile } from "@/lib/data/settings";
 import { listExternalContacts } from "@/lib/data/external-contacts";
+import { listRoles } from "@/lib/data/roles";
 import { SettingsNavigator } from "@/components/settings/settings-navigator";
 
 export default async function SettingsPage() {
   const session = await requireOwnerSession();
-  const [settings, weeklyHoursTarget, bonusRatePerHour, profile, externalContacts] = await Promise.all([
+  const [settings, weeklyHoursTarget, bonusRatePerHour, profile, externalContacts, roles] = await Promise.all([
     getCompanySettings(session),
     getWeeklyHoursTarget(session),
     getBonusRatePerHour(session),
     getOwnProfile(session),
     listExternalContacts(session),
+    listRoles(session),
   ]);
 
   return (
@@ -22,6 +24,7 @@ export default async function SettingsPage() {
         bonusRatePerHour={bonusRatePerHour}
         profile={profile}
         externalContacts={externalContacts}
+        roles={roles}
       />
     </div>
   );

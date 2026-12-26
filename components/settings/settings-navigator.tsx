@@ -9,9 +9,10 @@ import { WorkHoursForm } from "./work-hours-form";
 import { BonusRateForm } from "./bonus-rate-form";
 import { IntegrationsPanel } from "./integrations-panel";
 import { ExternalContactsPanel } from "./external-contacts-panel";
+import { RolesPanel } from "./roles-panel";
 import { updatePasswordAction } from "@/app/(owner)/indstillinger/actions";
 
-type Section = "firma" | "konto" | "sikkerhed" | "arbejdstid" | "bonus" | "kontakter" | "integrationer";
+type Section = "firma" | "konto" | "sikkerhed" | "arbejdstid" | "bonus" | "roller" | "kontakter" | "integrationer";
 
 const SECTIONS: { key: Section; label: string; icon: string; title: string; description: string }[] = [
   { key: "firma", label: "Firma", icon: "domain", title: "Firmaoplysninger", description: "Vises på fakturaer og i appens header." },
@@ -30,6 +31,13 @@ const SECTIONS: { key: Section; label: string; icon: string; title: string; desc
     icon: "payments",
     title: "Bonusrate",
     description: "Kronebeløbet pr. potentiel bonustime på tidsmål-visningen.",
+  },
+  {
+    key: "roller",
+    label: "Roller",
+    icon: "admin_panel_settings",
+    title: "Roller og rettigheder",
+    description: "Giv medarbejdere adgang ud over den almindelige tømrer-rolle, fx til økonomi eller planlægning.",
   },
   {
     key: "kontakter",
@@ -59,6 +67,11 @@ interface ExternalContact {
   title: string | null;
   phone: string | null;
 }
+interface Role {
+  id: number;
+  name: string;
+  grants: { key: string; scope: string | null }[];
+}
 
 export function SettingsNavigator({
   companySettings,
@@ -66,12 +79,14 @@ export function SettingsNavigator({
   bonusRatePerHour,
   profile,
   externalContacts,
+  roles,
 }: {
   companySettings: CompanySettings | null;
   weeklyHoursTarget: number;
   bonusRatePerHour: number;
   profile: OwnProfile;
   externalContacts: ExternalContact[];
+  roles: Role[];
 }) {
   const [active, setActive] = useState<Section>("firma");
   const activeSection = SECTIONS.find((s) => s.key === active)!;
@@ -131,6 +146,7 @@ export function SettingsNavigator({
         {active === "sikkerhed" && <PasswordForm action={updatePasswordAction} />}
         {active === "arbejdstid" && <WorkHoursForm weeklyHoursTarget={weeklyHoursTarget} />}
         {active === "bonus" && <BonusRateForm bonusRatePerHour={bonusRatePerHour} />}
+        {active === "roller" && <RolesPanel roles={roles} />}
         {active === "kontakter" && <ExternalContactsPanel contacts={externalContacts} />}
         {active === "integrationer" && <IntegrationsPanel />}
       </Card>
