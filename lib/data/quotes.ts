@@ -3,7 +3,7 @@ import { and, desc, eq, isNull, like, lt, max, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { quotes, quoteLineItems, customers, customerAddresses, customerContacts, customerCommunications } from "@/db/schema";
 import { sendEmail } from "@/lib/email";
-import { renderQuotePdf } from "@/lib/quote-pdf";
+import { renderQuotePdf, type QuotePdfData } from "@/lib/quote-pdf";
 import { copenhagenDateString } from "@/lib/time";
 import { createProject } from "./projects";
 import type { AppSession } from "./session";
@@ -493,6 +493,19 @@ async function resolveCustomerAddressText(customerAddressId: number | null, orga
     .where(and(eq(customerAddresses.id, customerAddressId), eq(customerAddresses.organizationId, organizationId)))
     .limit(1);
   return address?.address ?? null;
+}
+
+/** Everything renderQuotePdf needs for the owner's own PDF view, for a quote in any status. */
+export async function getQuotePdfData(session: AppSession, quoteId: number): Promise<QuotePdfData> {
+  const quote = await getQuoteDetail(session, quoteId);
+  const [customer] = await db
+    .select({ name: customers.name })
+    .from(customers)
+    .where(and(eq(customers.id, quote.customerId), eq(customers.organizationId, quote.organizationId)))
+    .limit(1);
+  const customerAddress = await resolveCustomerAddressText(quote.customerAddressId, quote.organizationId);
+
+  return { quote, customerName: customer.name, customerAddress, lineItems: quote.lineItems };
 }
 
 /**

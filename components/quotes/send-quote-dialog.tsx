@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/ui/toast";
 import { sendQuoteAction, sendQuoteFollowUpAction } from "@/app/(owner)/tilbud/actions";
+import { useHasUnsavedQuoteChanges } from "./quote-unsaved-changes";
 import type { Quote } from "@/lib/data/quotes";
 
 const CURRENCY_FORMAT = new Intl.NumberFormat("da-DK", { maximumFractionDigits: 0 });
@@ -36,6 +37,7 @@ export function SendQuoteDialog({
 }) {
   const router = useRouter();
   const { showToast } = useToast();
+  const hasUnsavedChanges = useHasUnsavedQuoteChanges();
   const [open, setOpen] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -65,7 +67,16 @@ export function SendQuoteDialog({
 
   return (
     <>
-      <Button onClick={() => setOpen(true)}>{label}</Button>
+      <div className="flex flex-col items-end gap-1">
+        <Button onClick={() => setOpen(true)} disabled={hasUnsavedChanges} className="disabled:opacity-50">
+          {label}
+        </Button>
+        {hasUnsavedChanges && (
+          <p className="font-label-md text-label-md text-on-surface-variant">
+            Gem dine ændringer, før du sender tilbuddet.
+          </p>
+        )}
+      </div>
       {open && (
         <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4">
           <div className="bg-surface-container-lowest rounded-xl p-container-padding w-full max-w-md space-y-4">

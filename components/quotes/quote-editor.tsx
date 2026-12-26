@@ -9,6 +9,7 @@ import { listCustomerAddressesAction } from "@/app/(owner)/projekter/actions";
 import { createQuoteAction, updateQuoteDraftAction } from "@/app/(owner)/tilbud/actions";
 import { computeQuoteTotals, type QuoteLineItemInput } from "@/lib/quote-calculations";
 import { QuoteTotalsCard } from "./quote-totals-card";
+import { useReportUnsavedQuoteChanges } from "./quote-unsaved-changes";
 import type { Customer, CustomerAddress } from "@/lib/data/customers";
 import type { Quote, QuoteLineItem } from "@/lib/data/quotes";
 
@@ -79,6 +80,16 @@ export function QuoteEditor({
   );
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+
+  const formSnapshot = JSON.stringify([
+    customerId,
+    addressId,
+    title,
+    discountPercent,
+    lineItems.map(({ key: _key, ...fields }) => fields),
+  ]);
+  const [savedSnapshot, setSavedSnapshot] = useState(formSnapshot);
+  useReportUnsavedQuoteChanges(!readOnly && formSnapshot !== savedSnapshot);
 
   // Bumped per load, same race guard as edit-project-dialog.tsx: a slow
   // response for a since-deselected customer is dropped rather than
@@ -190,6 +201,8 @@ export function QuoteEditor({
       router.push(`/tilbud/${result.data.id}`);
       return;
     }
+    // Inputs are disabled while saving, so this is exactly what was stored.
+    setSavedSnapshot(formSnapshot);
     showToast("Tilbud opdateret");
     router.refresh();
   }
@@ -254,6 +267,7 @@ export function QuoteEditor({
             type="number"
             min={0}
             max={100}
+            step="any"
             value={discountPercent}
             disabled={disabled}
             onChange={(e) => setDiscountPercent(e.target.value)}
@@ -304,6 +318,7 @@ export function QuoteEditor({
                 <Input
                   aria-label="Antal"
                   type="number"
+                  step="any"
                   value={row.quantity}
                   disabled={disabled}
                   onChange={(e) => updateRow(row.key, { quantity: e.target.value })}
@@ -322,6 +337,7 @@ export function QuoteEditor({
                 <Input
                   aria-label="Kostpris pr. enhed"
                   type="number"
+                  step="any"
                   value={row.costPricePerUnit}
                   disabled={disabled}
                   onChange={(e) => updateRow(row.key, { costPricePerUnit: e.target.value })}
@@ -331,6 +347,7 @@ export function QuoteEditor({
                 <Input
                   aria-label="Salgspris pr. enhed"
                   type="number"
+                  step="any"
                   value={row.sellPricePerUnit}
                   disabled={disabled}
                   onChange={(e) => updateRow(row.key, { sellPricePerUnit: e.target.value })}

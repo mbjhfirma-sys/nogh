@@ -138,8 +138,9 @@ A quote's PDF is rendered server-side with `@react-pdf/renderer`
 (`lib/quote-pdf.tsx`'s `renderQuotePdf`), fresh on every request rather than
 from a stored file, so a download always reflects the quote's current state.
 `sendQuote` in `lib/data/quotes.ts` calls it to attach the PDF to the sent
-email, and `app/tilbud-svar/[token]/pdf/route.ts` calls it again for the
-public page's own download link.
+email, `app/tilbud-svar/[token]/pdf/route.ts` calls it for the public page's
+own download link, and `app/(owner)/tilbud/[id]/pdf/route.ts` for the owner's,
+which works in every status (no token needed).
 
 ## Timezone convention
 
