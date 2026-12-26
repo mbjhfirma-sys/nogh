@@ -3,7 +3,14 @@ import { eq } from "drizzle-orm";
 import { createTestUser, createTestProject, deleteTestUser, deleteTestProject, deleteAllQaChecklistsForProject } from "@/db/test-helpers";
 import { qaChecklists } from "@/db/schema";
 import { db } from "@/db";
-import { createQaChecklist, addChecklistItem, getChecklistDetail, listChecklistsForProject, QA_CHECKLIST_NOT_DRAFT } from "./qa-checklists";
+import {
+  createQaChecklist,
+  addChecklistItem,
+  getChecklistDetail,
+  listChecklistsForProject,
+  createNewChecklistVersion,
+  QA_CHECKLIST_NOT_DRAFT,
+} from "./qa-checklists";
 import type { AppSession } from "./session";
 
 const cleanupUsers: number[] = [];
@@ -104,6 +111,48 @@ describe("addChecklistItem", () => {
     const checklist = await createQaChecklist(sessionFor(owner), project.id);
 
     await expect(addChecklistItem(sessionFor(carpenter), checklist.id, "Tjek fundament")).rejects.toThrow("Not authorized");
+  });
+});
+
+describe("createNewChecklistVersion", () => {
+  it("throws when the source is still a draft", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const project = await createTestProject();
+    cleanupProjects.push(project.id);
+
+    const checklist = await createQaChecklist(sessionFor(owner), project.id);
+    await expect(createNewChecklistVersion(sessionFor(owner), checklist.id)).rejects.toThrow();
+  });
+
+  it("copies items into a fresh draft, version incremented", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const project = await createTestProject();
+    cleanupProjects.push(project.id);
+
+    const checklist = await createQaChecklist(sessionFor(owner), project.id);
+    await addChecklistItem(sessionFor(owner), checklist.id, "Tjek fundament");
+    await db.update(qaChecklists).set({ status: "sent" }).where(eq(qaChecklists.id, checklist.id));
+
+    const next = await createNewChecklistVersion(sessionFor(owner), checklist.id);
+    expect(next.version).toBe(2);
+    expect(next.status).toBe("draft");
+    const detail = await getChecklistDetail(sessionFor(owner), next.id);
+    expect(detail.items.map((i) => i.description)).toEqual(["Tjek fundament"]);
+  });
+
+  it("is owner-only", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const carpenter = await createTestUser({ role: "carpenter" });
+    cleanupUsers.push(carpenter.id);
+    const project = await createTestProject();
+    cleanupProjects.push(project.id);
+    const checklist = await createQaChecklist(sessionFor(owner), project.id);
+    await db.update(qaChecklists).set({ status: "sent" }).where(eq(qaChecklists.id, checklist.id));
+
+    await expect(createNewChecklistVersion(sessionFor(carpenter), checklist.id)).rejects.toThrow("Not authorized");
   });
 });
 
