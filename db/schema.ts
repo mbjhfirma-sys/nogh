@@ -13,6 +13,7 @@ import {
   unique,
   type AnyPgColumn,
 } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
 
 export const roleEnum = pgEnum("role", ["owner", "carpenter"]);
 export const projectStatusEnum = pgEnum("project_status", ["planned", "active", "completed"]);
@@ -39,6 +40,7 @@ export const quoteStatusEnum = pgEnum("quote_status", ["draft", "sent", "accepte
 export const organizations = pgTable("organizations", {
   id: serial("id").primaryKey(),
   name: text("name").notNull(),
+  slug: text("slug").notNull().unique().default(sql`gen_random_uuid()`),
   cvr: text("cvr"),
   address: text("address"),
   logoUrl: text("logo_url"),
