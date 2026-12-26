@@ -31,6 +31,7 @@ import {
   QUOTE_FOLLOW_UP_DELAY_DAYS,
 } from "./quotes";
 import { createCustomerAddress } from "./customers";
+import { deleteProject } from "./projects";
 import { copenhagenDateString } from "@/lib/time";
 import type { AppSession } from "./session";
 
@@ -1228,6 +1229,31 @@ describe("quotes data layer", () => {
       expect(createdProject.address).toBe("Accepttestvej 7");
       expect(createdProject.customerId).toBe(customer.id);
       expect(createdProject.customerAddressId).toBe(address.id);
+    });
+
+    it("a project created by accepting a quote can still be deleted, which unlinks the quote", async () => {
+      const owner = await createTestUser({ role: "owner" });
+      cleanupUsers.push(owner.id);
+      const customer = await createTestCustomer({ organizationId: owner.organizationId });
+      cleanupCustomers.push(customer.id);
+      const session = ownerSession(owner);
+
+      const quote = await createQuote(session, {
+        customerId: customer.id,
+        title: "Tilbud hvis projekt slettes",
+        lineItems: [{ description: "Træ", quantity: 1, costPricePerUnit: 100, sellPricePerUnit: 150 }],
+      });
+      cleanupQuotes.push(quote.id);
+      await markQuoteSent(quote.id, "tok-accept-then-delete");
+      const { project } = await acceptQuoteByToken("tok-accept-then-delete", "Hans", "10.0.0.10");
+      cleanupProjects.push(project.id);
+
+      await deleteProject(session, project.id);
+
+      expect(await db.select().from(projects).where(eq(projects.id, project.id))).toHaveLength(0);
+      const [row] = await db.select().from(quotes).where(eq(quotes.id, quote.id));
+      expect(row.projectId).toBeNull();
+      expect(row.status).toBe("accepted");
     });
 
     it("acceptQuoteByToken falls back to a placeholder address when the quote has no customerAddressId", async () => {

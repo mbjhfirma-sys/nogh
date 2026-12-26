@@ -15,6 +15,7 @@ import {
   extraWorkCaseTags,
   customers,
   customerAddresses,
+  quotes,
 } from "@/db/schema";
 import { copenhagenDateString, copenhagenDateTimeToUTC, formatCopenhagenTime } from "@/lib/time";
 import { addWeeks, addDays } from "@/lib/calendar-week";
@@ -1280,6 +1281,13 @@ export async function deleteProject(session: AppSession, projectId: number) {
   await db
     .delete(extraWorkCaseTags)
     .where(and(eq(extraWorkCaseTags.projectId, projectId), eq(extraWorkCaseTags.organizationId, session.user.organizationId)));
+
+  // Unlinked, not deleted: the quote whose acceptance created this project is
+  // the record of what the customer agreed to, and outlives it.
+  await db
+    .update(quotes)
+    .set({ projectId: null })
+    .where(and(eq(quotes.projectId, projectId), eq(quotes.organizationId, session.user.organizationId)));
 
   const [deleted] = await db
     .delete(projects)
