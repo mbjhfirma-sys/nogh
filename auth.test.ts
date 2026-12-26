@@ -74,4 +74,64 @@ describe("authorize", () => {
     expect(result?.id).toBe(jonasB.id);
     expect(result?.organizationId).toBe(orgB.id);
   });
+
+  it("rejects valid credentials submitted on a different organization's subdomain", async () => {
+    // "other-co" is a *different* organization than the one the user below
+    // belongs to - the login attempt arrives on its subdomain, not the
+    // user's own, which is the mismatch under test.
+    const [otherOrg] = await db
+      .insert(organizations)
+      .values({ name: "Other Co (auth.test)", slug: "other-co" })
+      .returning();
+    cleanupOrgIds.push(otherOrg.id);
+    const [orgB] = await db.insert(organizations).values({ name: "Org B (auth.test)" }).returning();
+    cleanupOrgIds.push(orgB.id);
+
+    const passwordHash = await hashPassword("test-password-123");
+
+    const [jonasB] = await db
+      .insert(users)
+      .values({
+        organizationId: orgB.id,
+        name: "Jonas B",
+        username: "jonas",
+        email: "jonas.b@example.com",
+        passwordHash,
+        role: "carpenter",
+      })
+      .returning();
+    cleanupUserIds.push(jonasB.id);
+
+    const fakeRequest = new Request("https://other-co.simpledesk.dk/login", {
+      headers: { host: "other-co.simpledesk.dk" },
+    });
+    const result = await authorize(
+      { email: "jonas.b@example.com", password: "test-password-123" },
+      fakeRequest
+    );
+    expect(result).toBeNull();
+  });
+
+  it("accepts valid credentials with no request (existing callers unaffected)", async () => {
+    const [org] = await db.insert(organizations).values({ name: "Org C (auth.test)" }).returning();
+    cleanupOrgIds.push(org.id);
+
+    const passwordHash = await hashPassword("test-password-123");
+
+    const [jonas] = await db
+      .insert(users)
+      .values({
+        organizationId: org.id,
+        name: "Jonas C",
+        username: "jonas",
+        email: "jonas.c@example.com",
+        passwordHash,
+        role: "carpenter",
+      })
+      .returning();
+    cleanupUserIds.push(jonas.id);
+
+    const result = await authorize({ email: "jonas.c@example.com", password: "test-password-123" });
+    expect(result).not.toBeNull();
+  });
 });
