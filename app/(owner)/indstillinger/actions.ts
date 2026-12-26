@@ -2,7 +2,14 @@
 
 import { revalidatePath } from "next/cache";
 import { requireOwnerSession } from "@/lib/data/session";
-import { updateCompanySettings, updateWeeklyHoursTarget, updateBonusRatePerHour, updatePassword, updateOwnProfile } from "@/lib/data/settings";
+import {
+  updateCompanySettings,
+  updateWeeklyHoursTarget,
+  updateBonusRatePerHour,
+  updatePassword,
+  updateOwnProfile,
+  regeneratePublicFormKey,
+} from "@/lib/data/settings";
 import { createExternalContact, deleteExternalContact } from "@/lib/data/external-contacts";
 import { notifyChange } from "@/lib/realtime";
 import {
@@ -122,4 +129,17 @@ export async function deleteExternalContactAction(id: number): Promise<SettingsA
   revalidatePath("/mine-kontakter");
   notifyChange();
   return {};
+}
+
+export type RegeneratePublicFormKeyResult = { key?: string; error?: string };
+
+export async function regeneratePublicFormKeyAction(): Promise<RegeneratePublicFormKeyResult> {
+  const session = await requireOwnerSession();
+  try {
+    const key = await regeneratePublicFormKey(session);
+    revalidatePath("/indstillinger");
+    return { key };
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : "Kunne ikke generere ny nøgle" };
+  }
 }

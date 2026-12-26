@@ -11,6 +11,7 @@ vi.mock("@/app/(owner)/indstillinger/actions", () => ({
   updateBonusRateAction: vi.fn(),
   addExternalContactAction: vi.fn(),
   removeExternalContactAction: vi.fn(),
+  regeneratePublicFormKeyAction: vi.fn(),
 }));
 
 const baseProps = {
@@ -19,6 +20,8 @@ const baseProps = {
   bonusRatePerHour: 150,
   profile: { name: "Michael Hansen", username: "michael", email: null, phone: null },
   externalContacts: [],
+  publicFormKey: null,
+  appUrl: "https://app.example.dk",
 };
 
 describe("SettingsNavigator", () => {
