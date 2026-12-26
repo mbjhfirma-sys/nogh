@@ -34,7 +34,7 @@ export default async function OwnerLayout({ children }: { children: React.ReactN
 
   return (
     <ToastProvider>
-      <WelcomeDialog show={!welcome.hasSeenWelcome} />
+      <WelcomeDialog show={!welcome.hasSeenWelcome} orgName={branding.name} orgLogoUrl={branding.logoUrl} />
       <LiveUpdates />
       <OwnerShell
         userName={session.user.name ?? ""}
