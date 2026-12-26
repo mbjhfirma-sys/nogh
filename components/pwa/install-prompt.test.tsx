@@ -4,11 +4,11 @@ import { InstallPrompt } from "./install-prompt";
 
 const STORAGE_KEY = "pwa-install-prompt-status";
 
-function fireBeforeInstallPrompt() {
+function fireBeforeInstallPrompt(outcome: "accepted" | "dismissed" = "accepted") {
   const event = new Event("beforeinstallprompt", { cancelable: true });
   Object.assign(event, {
     prompt: () => Promise.resolve(),
-    userChoice: Promise.resolve({ outcome: "accepted", platform: "web" }),
+    userChoice: Promise.resolve({ outcome, platform: "web" }),
   });
   act(() => {
     window.dispatchEvent(event);
@@ -49,6 +49,19 @@ describe("InstallPrompt", () => {
     expect(screen.getByText(/installer appen/i)).toBeInTheDocument();
 
     fireEvent.click(screen.getByLabelText("Luk"));
+
+    expect(screen.queryByText(/installer appen/i)).not.toBeInTheDocument();
+    expect(localStorage.getItem(STORAGE_KEY)).toBe("dismissed");
+  });
+
+  it("persists the dismissed flag when the user declines via the native browser install chooser", async () => {
+    render(<InstallPrompt />);
+    fireBeforeInstallPrompt("dismissed");
+    expect(screen.getByText(/installer appen/i)).toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.click(screen.getByText("Installer"));
+    });
 
     expect(screen.queryByText(/installer appen/i)).not.toBeInTheDocument();
     expect(localStorage.getItem(STORAGE_KEY)).toBe("dismissed");

@@ -44,7 +44,14 @@ export function InstallPrompt() {
   async function handleInstall() {
     if (!deferredPrompt) return;
     await deferredPrompt.prompt();
-    await deferredPrompt.userChoice;
+    const { outcome } = await deferredPrompt.userChoice;
+    // "accepted" is persisted by the `appinstalled` listener above, which
+    // fires regardless of whether install was triggered from this banner or
+    // the browser's own UI - only the decline path needs handling here.
+    if (outcome === "dismissed") {
+      handleDismiss();
+      return;
+    }
     setDeferredPrompt(null);
   }
 
