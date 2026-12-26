@@ -21,6 +21,9 @@ function makeQuote(overrides: Partial<Quote> = {}): Quote {
     rejectionReason: null,
     followUpAt: null,
     projectId: null,
+    viewCount: 0,
+    lastViewedAt: null,
+    template: "standard",
     createdAt: new Date("2026-01-01T00:00:00"),
     updatedAt: new Date("2026-01-01T00:00:00"),
     ...overrides,
@@ -39,6 +42,8 @@ function makeLineItem(overrides: Partial<QuoteLineItem> = {}): QuoteLineItem {
     unit: null,
     costPricePerUnit: 500,
     sellPricePerUnit: 1000,
+    sectionName: null,
+    needsPricing: false,
     createdAt: new Date("2026-01-01T00:00:00"),
     ...overrides,
   };

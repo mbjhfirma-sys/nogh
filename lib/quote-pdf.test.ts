@@ -20,6 +20,8 @@ function lineItem(overrides: Partial<QuoteLineItem> = {}): QuoteLineItem {
     unit: "timer",
     costPricePerUnit: 300,
     sellPricePerUnit: 550,
+    sectionName: null,
+    needsPricing: false,
     createdAt: new Date(),
     ...overrides,
   };

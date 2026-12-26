@@ -15,6 +15,8 @@ function lineItem(overrides: Partial<QuoteLineItem> = {}): QuoteLineItem {
     unit: "stk",
     costPricePerUnit: 876,
     sellPricePerUnit: 543,
+    sectionName: null,
+    needsPricing: false,
     createdAt: new Date(),
     ...overrides,
   };
@@ -39,6 +41,9 @@ function baseQuote(overrides: Partial<Quote> = {}): Quote {
     rejectionReason: null,
     followUpAt: null,
     projectId: null,
+    viewCount: 0,
+    lastViewedAt: null,
+    template: "standard",
     createdAt: new Date(),
     updatedAt: new Date(),
     ...overrides,
