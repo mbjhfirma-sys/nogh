@@ -27,6 +27,8 @@ import {
   customerNotes,
   customerInquiries,
   customerCommunications,
+  quotes,
+  quoteLineItems,
 } from "@/db/schema";
 import { createTestUser, createTestProject, deleteTestUser, deleteTestProject, deleteAllAssignmentsForProject } from "@/db/test-helpers";
 import type { AppSession } from "./session";
@@ -45,6 +47,19 @@ import { listCustomers, getCustomerDetail, createCustomerContact, createCustomer
 import { createCustomerNote } from "./customer-notes";
 import { listInquiries } from "./customer-inquiries";
 import { POST as postResendWebhook } from "@/app/api/webhooks/resend/route";
+import {
+  listQuotes,
+  getQuoteDetail,
+  createQuote,
+  updateQuoteDraft,
+  sendQuote,
+  sendQuoteFollowUp,
+  createNewVersion,
+  duplicateQuote,
+  getQuoteByToken,
+  acceptQuoteByToken,
+  rejectQuoteByToken,
+} from "./quotes";
 
 function sessionFor(user: { id: number; organizationId: number }): AppSession {
   return { user: { id: user.id, role: "owner", organizationId: user.organizationId } };
@@ -149,6 +164,31 @@ async function seedOrg(label: "A" | "B") {
     })
     .returning();
 
+  const [quote] = await db
+    .insert(quotes)
+    .values({
+      organizationId: org.id,
+      customerId: customer.id,
+      quoteNumber: `Q-${label}-1`,
+      title: `Org ${label} Quote`,
+      status: "sent",
+      accessToken: `cross-tenant-token-${label}-${org.id}`,
+    })
+    .returning();
+
+  const [lineItem] = await db
+    .insert(quoteLineItems)
+    .values({
+      organizationId: org.id,
+      quoteId: quote.id,
+      position: 0,
+      description: `Org ${label} quote line item`,
+      quantity: 1,
+      costPricePerUnit: 100,
+      sellPricePerUnit: 150,
+    })
+    .returning();
+
   return {
     org,
     owner,
@@ -168,10 +208,14 @@ async function seedOrg(label: "A" | "B") {
     note,
     inquiry,
     communication,
+    quote,
+    lineItem,
   };
 }
 
 async function teardownOrg(fx: OrgFixtures) {
+  await db.delete(quoteLineItems).where(eq(quoteLineItems.id, fx.lineItem.id));
+  await db.delete(quotes).where(eq(quotes.id, fx.quote.id));
   await db.delete(customerCommunications).where(eq(customerCommunications.id, fx.communication.id));
   await db.delete(customerInquiries).where(eq(customerInquiries.id, fx.inquiry.id));
   await db.delete(customerNotes).where(eq(customerNotes.id, fx.note.id));
@@ -239,6 +283,9 @@ describe("cross-tenant isolation", () => {
 
     const inquiriesList = await listInquiries(sessionA());
     expect(inquiriesList.some((i) => i.id === orgB.inquiry.id)).toBe(false);
+
+    const quotesList = await listQuotes(sessionA());
+    expect(quotesList.some((q) => q.id === orgB.quote.id)).toBe(false);
   });
 
   it("no lib/data mutation can modify or move organization B's rows via an organization A session", async () => {
@@ -303,6 +350,34 @@ describe("cross-tenant isolation", () => {
     expect(projectAfter.customerAddressId).toBeNull();
   });
 
+  it("getQuoteDetail/updateQuoteDraft/sendQuote/sendQuoteFollowUp/createNewVersion/duplicateQuote all throw for a cross-organization quote id even for an owner of the other organization", async () => {
+    const sessionA = () => sessionFor(orgA.owner);
+
+    await expect(getQuoteDetail(sessionA(), orgB.quote.id)).rejects.toThrow("Quote not found");
+    await expect(updateQuoteDraft(sessionA(), orgB.quote.id, { title: "x", lineItems: [] })).rejects.toThrow("Quote not found");
+    await expect(sendQuote(sessionA(), orgB.quote.id)).rejects.toThrow("Quote not found");
+    await expect(sendQuoteFollowUp(sessionA(), orgB.quote.id)).rejects.toThrow("Quote not found");
+    await expect(createNewVersion(sessionA(), orgB.quote.id)).rejects.toThrow("Quote not found");
+    await expect(duplicateQuote(sessionA(), orgB.quote.id, orgA.customer.id)).rejects.toThrow("Quote not found");
+  });
+
+  it("createQuote/duplicateQuote reject a foreign customerId or customerAddressId and create no row", async () => {
+    const sessionA = () => sessionFor(orgA.owner);
+
+    const quotesBefore = await db.select().from(quotes).where(eq(quotes.organizationId, orgA.org.id));
+
+    await expect(createQuote(sessionA(), { customerId: orgB.customer.id, title: "x", lineItems: [] })).rejects.toThrow();
+    await expect(
+      createQuote(sessionA(), { customerId: orgA.customer.id, customerAddressId: orgB.address.id, title: "x", lineItems: [] })
+    ).rejects.toThrow();
+    await expect(duplicateQuote(sessionA(), orgA.quote.id, orgB.customer.id)).rejects.toThrow();
+    await expect(duplicateQuote(sessionA(), orgA.quote.id, orgA.customer.id, orgB.address.id)).rejects.toThrow();
+
+    // No new quote row was inserted by any of the four rejected calls above.
+    const quotesAfter = await db.select().from(quotes).where(eq(quotes.organizationId, orgA.org.id));
+    expect(quotesAfter).toHaveLength(quotesBefore.length);
+  });
+
   it("a webhook payload naming organization B's providerMessageId updates only that one row, with no organization check involved at all", async () => {
     // Already proven generically in Task 8's own tests (no session/org is even
     // available to an inbound webhook); this case confirms the two
@@ -326,5 +401,66 @@ describe("cross-tenant isolation", () => {
       .from(customerCommunications)
       .where(eq(customerCommunications.id, orgA.communication.id));
     expect(communicationAAfter.status).toBe("sent");
+  });
+
+  it("getQuoteByToken/acceptQuoteByToken/rejectQuoteByToken never resolve or mutate the other organization's quote - the one path in this plan with no session to check at all", async () => {
+    // Step 1 (seeding both orgs' "sent" quotes with distinct accessTokens)
+    // already happened in seedOrg/beforeAll.
+
+    // Step 2: each org's token resolves to that org's own quote - not just
+    // any row (which would hide a bug where the token is ignored entirely).
+    const quoteFromTokenA = await getQuoteByToken(orgA.quote.accessToken!);
+    expect(quoteFromTokenA?.id).toBe(orgA.quote.id);
+    expect(quoteFromTokenA?.customerName).toBe(orgA.customer.name);
+
+    const quoteFromTokenB = await getQuoteByToken(orgB.quote.accessToken!);
+    expect(quoteFromTokenB?.id).toBe(orgB.quote.id);
+    expect(quoteFromTokenB?.customerName).toBe(orgB.customer.name);
+
+    // Step 3: accept organization A's quote via its token. The synthetic
+    // session acceptQuoteByToken builds internally for createProject must
+    // derive its organizationId from the accepted row itself - confirm the
+    // created project really lands in organization A, not B, by
+    // re-selecting it directly rather than trusting the return value alone.
+    const { quote: acceptedQuote, project: createdProject } = await acceptQuoteByToken(
+      orgA.quote.accessToken!,
+      "Org A Visitor",
+      "1.2.3.4"
+    );
+    expect(acceptedQuote.id).toBe(orgA.quote.id);
+
+    const [createdProjectRow] = await db.select().from(projects).where(eq(projects.id, createdProject.id));
+    expect(createdProjectRow.organizationId).toBe(orgA.org.id);
+
+    // Step 4: organization B's quote must be completely untouched by the
+    // accept call above.
+    const [quoteBAfterAccept] = await db.select().from(quotes).where(eq(quotes.id, orgB.quote.id));
+    expect(quoteBAfterAccept.status).toBe("sent");
+    expect(quoteBAfterAccept.respondedAt).toBeNull();
+    expect(quoteBAfterAccept.respondedByName).toBeNull();
+    expect(quoteBAfterAccept.projectId).toBeNull();
+
+    // Step 5: reject organization B's quote via its own token.
+    const rejectedQuote = await rejectQuoteByToken(orgB.quote.accessToken!, "Org B Visitor", "5.6.7.8", "For dyrt");
+    expect(rejectedQuote.id).toBe(orgB.quote.id);
+    expect(rejectedQuote.status).toBe("rejected");
+
+    // Step 6: organization A's quote must be completely unaffected by the
+    // reject call on organization B's token - still exactly as step 3 left
+    // it, proving the guarded UPDATE's WHERE accessToken = ? is the real
+    // isolation mechanism, not an accident of call order.
+    const [quoteAAfterReject] = await db.select().from(quotes).where(eq(quotes.id, orgA.quote.id));
+    expect(quoteAAfterReject.status).toBe("accepted");
+    expect(quoteAAfterReject.respondedByName).toBe("Org A Visitor");
+    expect(quoteAAfterReject.projectId).toBe(createdProject.id);
+
+    // Clean up the project acceptQuoteByToken created as a side effect of
+    // this test - not one of seedOrg's own fixtures, so teardownOrg doesn't
+    // know about it. Null the quote's projectId first: projects.id is
+    // referenced by quotes.projectId with no ON DELETE action, so the
+    // project row can't be deleted while the quote still points to it.
+    await db.update(quotes).set({ projectId: null }).where(eq(quotes.id, orgA.quote.id));
+    await deleteAllAssignmentsForProject(createdProject.id);
+    await deleteTestProject(createdProject.id);
   });
 });
