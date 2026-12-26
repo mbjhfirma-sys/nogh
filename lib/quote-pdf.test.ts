@@ -20,6 +20,8 @@ function lineItem(overrides: Partial<QuoteLineItem> = {}): QuoteLineItem {
     unit: "timer",
     costPricePerUnit: 300,
     sellPricePerUnit: 550,
+    sectionName: null,
+    needsPricing: false,
     createdAt: new Date(),
     ...overrides,
   };
@@ -68,7 +70,7 @@ function extractPdfText(buffer: Buffer): string {
 describe("renderQuotePdf", () => {
   it("resolves to a non-empty Buffer whose first bytes are the PDF magic number", async () => {
     const data: QuotePdfData = {
-      quote: { quoteNumber: "2026-0001", version: 1, title: "Køkkenrenovering", discountPercent: null },
+      quote: { quoteNumber: "2026-0001", version: 1, title: "Køkkenrenovering", discountPercent: null, template: "standard" },
       organizationName: "Tømrerfirmaet Jensen",
       customerName: "Jens Jensen",
       customerAddress: "Testvej 1, 8000 Aarhus C",
@@ -83,7 +85,7 @@ describe("renderQuotePdf", () => {
 
   it("never renders the cost price or coverage data, only sell-side numbers", async () => {
     const data: QuotePdfData = {
-      quote: { quoteNumber: "2026-0002", version: 1, title: "Terrasse", discountPercent: 10 },
+      quote: { quoteNumber: "2026-0002", version: 1, title: "Terrasse", discountPercent: 10, template: "standard" },
       organizationName: "Tømrerfirmaet Jensen",
       customerName: "Mette Nielsen",
       customerAddress: "Skovvej 12, 2100 København Ø",
@@ -105,7 +107,7 @@ describe("renderQuotePdf", () => {
 
   it("is headed by the sending organization's own name, not the platform's", async () => {
     const buffer = await renderQuotePdf({
-      quote: { quoteNumber: "2026-0003", version: 1, title: "Terrasse", discountPercent: null },
+      quote: { quoteNumber: "2026-0003", version: 1, title: "Terrasse", discountPercent: null, template: "standard" },
       organizationName: "Hansens Snedkeri",
       customerName: "Mette Nielsen",
       customerAddress: null,
@@ -115,5 +117,85 @@ describe("renderQuotePdf", () => {
 
     expect(text).toContain("Hansens Snedkeri");
     expect(text).not.toContain("Simpledesk");
+  });
+
+  it("renders a section heading above items that share a sectionName", async () => {
+    const buffer = await renderQuotePdf({
+      quote: { quoteNumber: "2026-0004", version: 1, title: "Badeværelse", discountPercent: null, template: "standard" },
+      organizationName: "Tømrerfirmaet Jensen",
+      customerName: "Mette Nielsen",
+      customerAddress: null,
+      lineItems: [
+        lineItem({ description: "Fliser", sectionName: "Materialer" }),
+        lineItem({ description: "Arbejdsløn", sectionName: null }),
+      ],
+    });
+    const text = extractPdfText(buffer);
+    expect(text).toContain("Materialer");
+  });
+
+  it("renders no section heading when no line item has a sectionName (pre-existing quote)", async () => {
+    const buffer = await renderQuotePdf({
+      quote: { quoteNumber: "2026-0005", version: 1, title: "Carport", discountPercent: null, template: "standard" },
+      organizationName: "Tømrerfirmaet Jensen",
+      customerName: "Mette Nielsen",
+      customerAddress: null,
+      lineItems: [lineItem({ description: "Træ", sectionName: null }), lineItem({ description: "Søm", sectionName: null })],
+    });
+    const text = extractPdfText(buffer);
+    expect(text).not.toContain("Materialer");
+    expect(text).toContain("Træ");
+    expect(text).toContain("Søm");
+  });
+
+  it("standard template shows each line item's unit", async () => {
+    const buffer = await renderQuotePdf({
+      quote: { quoteNumber: "2026-0006", version: 1, title: "Terrasse", discountPercent: null, template: "standard" },
+      organizationName: "Tømrerfirmaet Jensen",
+      customerName: "Mette Nielsen",
+      customerAddress: null,
+      lineItems: [lineItem({ unit: "palle" })],
+    });
+    expect(extractPdfText(buffer)).toContain("palle");
+  });
+
+  it("minimal template omits each line item's unit, for a terser one-page look", async () => {
+    const buffer = await renderQuotePdf({
+      quote: { quoteNumber: "2026-0007", version: 1, title: "Terrasse", discountPercent: null, template: "minimal" },
+      organizationName: "Tømrerfirmaet Jensen",
+      customerName: "Mette Nielsen",
+      customerAddress: null,
+      lineItems: [lineItem({ unit: "palle" })],
+    });
+    expect(extractPdfText(buffer)).not.toContain("palle");
+  });
+
+  it("detailed template adds a subtotal row per section that standard does not", async () => {
+    const commonLineItems = [
+      lineItem({ description: "Fliser", sectionName: "Materialer", quantity: 1, sellPricePerUnit: 500 }),
+      lineItem({ description: "Lim", sectionName: "Materialer", quantity: 1, sellPricePerUnit: 100 }),
+    ];
+
+    const standard = await renderQuotePdf({
+      quote: { quoteNumber: "2026-0008", version: 1, title: "Bad", discountPercent: null, template: "standard" },
+      organizationName: "Tømrerfirmaet Jensen",
+      customerName: "Mette Nielsen",
+      customerAddress: null,
+      lineItems: commonLineItems,
+    });
+    const detailed = await renderQuotePdf({
+      quote: { quoteNumber: "2026-0009", version: 1, title: "Bad", discountPercent: null, template: "detailed" },
+      organizationName: "Tømrerfirmaet Jensen",
+      customerName: "Mette Nielsen",
+      customerAddress: null,
+      lineItems: commonLineItems,
+    });
+
+    // 600,00 kr. is the Materialer section's subtotal (500 + 100) - distinct
+    // from the document's own grand total, which is also 600 kr. here, so
+    // this alone wouldn't prove a *section* subtotal exists; the real proof
+    // is that "standard" never renders the section-subtotal label at all.
+    expect(extractPdfText(standard)).not.toContain("Subtotal (Materialer)");
+    expect(extractPdfText(detailed)).toContain("Subtotal (Materialer)");
   });
 });

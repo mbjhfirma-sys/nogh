@@ -89,10 +89,10 @@ export async function duplicateQuoteAction(
   }
 }
 
-export async function sendQuoteAction(quoteId: number): Promise<QuoteActionResult> {
+export async function sendQuoteAction(quoteId: number, template?: Quote["template"]): Promise<QuoteActionResult> {
   const session = await requireOwnerSession();
   try {
-    const quote = await sendQuote(session, quoteId);
+    const quote = template !== undefined ? await sendQuote(session, quoteId, template) : await sendQuote(session, quoteId);
     revalidatePath("/tilbud");
     revalidatePath(`/tilbud/${quoteId}`);
     notifyChange();

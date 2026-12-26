@@ -1,5 +1,6 @@
+import { Fragment } from "react";
 import type { Quote, QuoteLineItem } from "@/lib/data/quotes";
-import { computeQuoteTotals } from "@/lib/quote-calculations";
+import { computeQuoteTotals, groupLineItemsBySection } from "@/lib/quote-calculations";
 
 const CURRENCY_FORMAT = new Intl.NumberFormat("da-DK", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const QUANTITY_FORMAT = new Intl.NumberFormat("da-DK", { maximumFractionDigits: 2 });
@@ -24,14 +25,21 @@ export function PublicQuoteView({ quote }: { quote: PublicQuoteData }) {
   // deliberately never read here, so it can't reach the component tree.
   // Same discipline as lib/quote-pdf.tsx's own renderQuotePdf, applied
   // independently here since this is a separate rendering path.
-  const lineItems = quote.lineItems.map(({ id, description, quantity, unit, sellPricePerUnit }) => ({
-    id,
-    description,
-    quantity,
-    unit,
-    sellPricePerUnit,
-    lineSellTotal: quantity * sellPricePerUnit,
-  }));
+  const lineItems = quote.lineItems.map(
+    ({ id, description, quantity, unit, sellPricePerUnit, sectionName, position }) => ({
+      id,
+      description,
+      quantity,
+      unit,
+      sellPricePerUnit,
+      lineSellTotal: quantity * sellPricePerUnit,
+      sectionName,
+      position,
+    })
+  );
+  const groupedLineItems = groupLineItemsBySection(lineItems);
+  const showUnit = quote.template !== "minimal";
+  const showSectionSubtotals = quote.template === "detailed";
 
   return (
     <div className="space-y-6">
@@ -60,19 +68,40 @@ export function PublicQuoteView({ quote }: { quote: PublicQuoteData }) {
           </tr>
         </thead>
         <tbody>
-          {lineItems.map((item) => (
-            <tr key={item.id} className="border-b border-outline-variant">
-              <td className="py-2 font-body-md text-body-md text-on-surface">{item.description}</td>
-              <td className="py-2 font-body-md text-body-md text-on-surface text-right">
-                {QUANTITY_FORMAT.format(item.quantity)} {item.unit ?? ""}
-              </td>
-              <td className="py-2 font-body-md text-body-md text-on-surface text-right">
-                {formatKr(item.sellPricePerUnit)}
-              </td>
-              <td className="py-2 font-body-md text-body-md text-on-surface text-right">
-                {formatKr(item.lineSellTotal)}
-              </td>
-            </tr>
+          {groupedLineItems.map((group) => (
+            <Fragment key={group.sectionName ?? "__ungrouped__"}>
+              {group.sectionName !== null && (
+                <tr>
+                  <td colSpan={4} className="pt-4 pb-1 font-label-md text-label-md text-on-surface-variant">
+                    {group.sectionName}
+                  </td>
+                </tr>
+              )}
+              {group.items.map((item) => (
+                <tr key={item.id} className="border-b border-outline-variant">
+                  <td className="py-2 font-body-md text-body-md text-on-surface">{item.description}</td>
+                  <td className="py-2 font-body-md text-body-md text-on-surface text-right">
+                    {QUANTITY_FORMAT.format(item.quantity)} {showUnit ? item.unit ?? "" : ""}
+                  </td>
+                  <td className="py-2 font-body-md text-body-md text-on-surface text-right">
+                    {formatKr(item.sellPricePerUnit)}
+                  </td>
+                  <td className="py-2 font-body-md text-body-md text-on-surface text-right">
+                    {formatKr(item.lineSellTotal)}
+                  </td>
+                </tr>
+              ))}
+              {showSectionSubtotals && group.sectionName !== null && (
+                <tr className="border-b border-outline-variant">
+                  <td colSpan={3} className="py-2 font-label-md text-label-md text-on-surface-variant text-right">
+                    Subtotal ({group.sectionName})
+                  </td>
+                  <td className="py-2 font-label-md text-label-md text-on-surface-variant text-right">
+                    {formatKr(group.items.reduce((sum, item) => sum + item.lineSellTotal, 0))}
+                  </td>
+                </tr>
+              )}
+            </Fragment>
           ))}
         </tbody>
       </table>

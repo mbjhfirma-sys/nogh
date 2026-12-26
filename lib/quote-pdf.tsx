@@ -1,9 +1,9 @@
 import { Document, Page, StyleSheet, Text, View, renderToBuffer } from "@react-pdf/renderer";
 import type { Quote, QuoteLineItem } from "./data/quotes";
-import { computeQuoteTotals } from "./quote-calculations";
+import { computeQuoteTotals, groupLineItemsBySection } from "./quote-calculations";
 
 export type QuotePdfData = {
-  quote: Pick<Quote, "quoteNumber" | "version" | "title" | "discountPercent">;
+  quote: Pick<Quote, "quoteNumber" | "version" | "title" | "discountPercent" | "template">;
   /** The tenant the quote is from - what the customer sees as the sender. */
   organizationName: string;
   customerName: string;
@@ -37,6 +37,7 @@ const styles = StyleSheet.create({
   descriptionCell: { flex: 3 },
   unitCell: { flex: 1 },
   numberCell: { flex: 1, textAlign: "right" },
+  sectionHeading: { fontFamily: "Helvetica-Bold", marginTop: 8, marginBottom: 2 },
   totalsBlock: { marginTop: 16, alignItems: "flex-end" },
   totalsRow: { flexDirection: "row", width: 220, justifyContent: "space-between", paddingVertical: 2 },
   totalsRowBold: { fontFamily: "Helvetica-Bold", borderTopWidth: 1, borderTopColor: "#000000", paddingTop: 4, marginTop: 2 },
@@ -48,6 +49,8 @@ type PdfLineItem = {
   unit: string | null;
   sellPricePerUnit: number;
   lineSellTotal: number;
+  sectionName: string | null;
+  position: number;
 };
 
 function TotalsRow({ label, value, bold }: { label: string; value: string; bold?: boolean }) {
@@ -63,6 +66,7 @@ function QuotePdfDocument(props: {
   quoteNumber: string;
   version: number;
   title: string;
+  template: Quote["template"];
   organizationName: string;
   customerName: string;
   customerAddress: string | null;
@@ -74,6 +78,8 @@ function QuotePdfDocument(props: {
   totalInclVat: number;
 }) {
   const hasDiscount = props.discountPercent != null && props.discountPercent !== 0;
+  const showUnit = props.template !== "minimal";
+  const showSectionSubtotals = props.template === "detailed";
 
   return (
     <Document>
@@ -96,19 +102,38 @@ function QuotePdfDocument(props: {
           <View style={[styles.tableRow, styles.tableHeaderRow]}>
             <Text style={styles.descriptionCell}>Beskrivelse</Text>
             <Text style={styles.numberCell}>Antal</Text>
-            <Text style={styles.unitCell}>Enhed</Text>
+            {showUnit ? <Text style={styles.unitCell}>Enhed</Text> : null}
             <Text style={styles.numberCell}>Stk. pris</Text>
             <Text style={styles.numberCell}>I alt</Text>
           </View>
-          {props.lineItems.map((item, index) => (
-            <View style={styles.tableRow} key={index}>
-              <Text style={styles.descriptionCell}>{item.description}</Text>
-              <Text style={styles.numberCell}>{formatQuantity(item.quantity)}</Text>
-              <Text style={styles.unitCell}>{item.unit ?? ""}</Text>
-              <Text style={styles.numberCell}>{formatKr(item.sellPricePerUnit)}</Text>
-              <Text style={styles.numberCell}>{formatKr(item.lineSellTotal)}</Text>
-            </View>
-          ))}
+          {groupLineItemsBySection(props.lineItems).map((group) => {
+            const sectionSubtotal = group.items.reduce((sum, item) => sum + item.lineSellTotal, 0);
+            return (
+              <View key={group.sectionName ?? "__ungrouped__"}>
+                {group.sectionName !== null ? (
+                  <Text style={styles.sectionHeading}>{group.sectionName}</Text>
+                ) : null}
+                {group.items.map((item, index) => (
+                  <View style={styles.tableRow} key={index}>
+                    <Text style={styles.descriptionCell}>{item.description}</Text>
+                    <Text style={styles.numberCell}>{formatQuantity(item.quantity)}</Text>
+                    {showUnit ? <Text style={styles.unitCell}>{item.unit ?? ""}</Text> : null}
+                    <Text style={styles.numberCell}>{formatKr(item.sellPricePerUnit)}</Text>
+                    <Text style={styles.numberCell}>{formatKr(item.lineSellTotal)}</Text>
+                  </View>
+                ))}
+                {showSectionSubtotals && group.sectionName !== null ? (
+                  <View style={styles.tableRow}>
+                    <Text style={styles.descriptionCell}>{`Subtotal (${group.sectionName})`}</Text>
+                    <Text style={styles.numberCell} />
+                    {showUnit ? <Text style={styles.unitCell} /> : null}
+                    <Text style={styles.numberCell} />
+                    <Text style={styles.numberCell}>{formatKr(sectionSubtotal)}</Text>
+                  </View>
+                ) : null}
+              </View>
+            );
+          })}
         </View>
 
         <View style={styles.totalsBlock}>
@@ -134,19 +159,24 @@ export async function renderQuotePdf(data: QuotePdfData): Promise<Buffer> {
   // Destructure only the sell-side fields a customer is allowed to see - an
   // item's costPricePerUnit (and the cost/coverage fields on totals above)
   // is deliberately never read here, so it can't reach the component tree.
-  const lineItems: PdfLineItem[] = data.lineItems.map(({ description, quantity, unit, sellPricePerUnit }) => ({
-    description,
-    quantity,
-    unit,
-    sellPricePerUnit,
-    lineSellTotal: quantity * sellPricePerUnit,
-  }));
+  const lineItems: PdfLineItem[] = data.lineItems.map(
+    ({ description, quantity, unit, sellPricePerUnit, sectionName, position }) => ({
+      description,
+      quantity,
+      unit,
+      sellPricePerUnit,
+      lineSellTotal: quantity * sellPricePerUnit,
+      sectionName,
+      position,
+    })
+  );
 
   return renderToBuffer(
     <QuotePdfDocument
       quoteNumber={data.quote.quoteNumber}
       version={data.quote.version}
       title={data.quote.title}
+      template={data.quote.template}
       organizationName={data.organizationName}
       customerName={data.customerName}
       customerAddress={data.customerAddress}

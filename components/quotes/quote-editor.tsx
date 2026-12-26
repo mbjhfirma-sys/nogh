@@ -7,11 +7,13 @@ import { Input } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
 import { listCustomerAddressesAction } from "@/app/(owner)/projekter/actions";
 import { createQuoteAction, updateQuoteDraftAction } from "@/app/(owner)/tilbud/actions";
-import { computeQuoteTotals, type QuoteLineItemInput } from "@/lib/quote-calculations";
+import { draftQuoteLineItemsAction } from "@/app/(owner)/tilbud/ai-draft-actions";
+import { computeQuoteTotals, groupLineItemsBySection, type QuoteLineItemInput } from "@/lib/quote-calculations";
 import { QuoteTotalsCard } from "./quote-totals-card";
 import { useReportUnsavedQuoteChanges } from "./quote-unsaved-changes";
 import type { Customer, CustomerAddress } from "@/lib/data/customers";
 import type { Quote, QuoteLineItem } from "@/lib/data/quotes";
+import type { DraftedLineItem } from "@/lib/ai/quote-draft";
 
 type LineItemRow = {
   key: string;
@@ -21,6 +23,10 @@ type LineItemRow = {
   unit: string;
   costPricePerUnit: string;
   sellPricePerUnit: string;
+  sectionName: string;
+  // Set only when this row came from an AI draft with no grounded price
+  // (lib/ai/quote-draft.ts) - never set by any manual edit.
+  needsPricing: boolean;
 };
 
 function toNumber(value: string): number {
@@ -29,7 +35,17 @@ function toNumber(value: string): number {
 }
 
 function emptyRow(key: string): LineItemRow {
-  return { key, description: "", category: "", quantity: "1", unit: "", costPricePerUnit: "0", sellPricePerUnit: "0" };
+  return {
+    key,
+    description: "",
+    category: "",
+    quantity: "1",
+    unit: "",
+    costPricePerUnit: "0",
+    sellPricePerUnit: "0",
+    sectionName: "",
+    needsPricing: false,
+  };
 }
 
 function rowsFromQuote(quoteLineItems: QuoteLineItem[], makeKey: () => string): LineItemRow[] {
@@ -42,18 +58,39 @@ function rowsFromQuote(quoteLineItems: QuoteLineItem[], makeKey: () => string): 
     unit: item.unit ?? "",
     costPricePerUnit: String(item.costPricePerUnit),
     sellPricePerUnit: String(item.sellPricePerUnit),
+    sectionName: item.sectionName ?? "",
+    needsPricing: item.needsPricing ?? false,
   }));
+}
+
+function rowFromDraftedLineItem(line: DraftedLineItem, key: string): LineItemRow {
+  return {
+    key,
+    description: line.description,
+    category: line.category ?? "",
+    quantity: String(line.quantity),
+    unit: line.unit ?? "",
+    costPricePerUnit: String(line.costPricePerUnit),
+    sellPricePerUnit: String(line.sellPricePerUnit),
+    sectionName: line.sectionName ?? "",
+    needsPricing: line.needsPricing,
+  };
 }
 
 export function QuoteEditor({
   customers,
   quote,
+  aiDraftingConfigured = false,
 }: {
   customers: Customer[];
   /** Omitted for the create flow. Present (with its line items) for the edit
    * flow - editing is only ever allowed while status is "draft", matching
    * updateQuoteDraft's own server-side guard ("Kun kladder kan redigeres"). */
   quote?: Quote & { lineItems: QuoteLineItem[] };
+  /** isAiDraftingConfigured() (lib/ai/quote-draft.ts), read server-side by the
+   * owning page and passed down - this client component never reads
+   * process.env itself. */
+  aiDraftingConfigured?: boolean;
 }) {
   const router = useRouter();
   const { showToast } = useToast();
@@ -80,6 +117,10 @@ export function QuoteEditor({
   );
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [aiDialogOpen, setAiDialogOpen] = useState(false);
+  const [aiJobDescription, setAiJobDescription] = useState("");
+  const [aiPending, setAiPending] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
 
   const formSnapshot = JSON.stringify([
     customerId,
@@ -155,6 +196,8 @@ export function QuoteEditor({
     description: string;
     category: string;
     unit: string;
+    sectionName: string | null;
+    needsPricing: boolean;
   })[] = lineItems.map((row) => ({
     description: row.description,
     category: row.category,
@@ -162,6 +205,8 @@ export function QuoteEditor({
     unit: row.unit,
     costPricePerUnit: toNumber(row.costPricePerUnit),
     sellPricePerUnit: toNumber(row.sellPricePerUnit),
+    sectionName: row.sectionName || null,
+    needsPricing: row.needsPricing,
   }));
   const parsedDiscount = discountPercent === "" ? null : toNumber(discountPercent);
   const totals = computeQuoteTotals(parsedLineItems, parsedDiscount);
@@ -205,6 +250,22 @@ export function QuoteEditor({
     setSavedSnapshot(formSnapshot);
     showToast("Tilbud opdateret");
     router.refresh();
+  }
+
+  async function handleAiDraft() {
+    setAiPending(true);
+    setAiError(null);
+    const result = await draftQuoteLineItemsAction(aiJobDescription);
+    setAiPending(false);
+    if (!result.ok) {
+      setAiError(result.error);
+      showToast(result.error, "error");
+      return;
+    }
+    setLineItems((rows) => [...rows, ...result.lineItems.map((line) => rowFromDraftedLineItem(line, makeRowKey()))]);
+    setAiDialogOpen(false);
+    setAiJobDescription("");
+    showToast("Linjer tilføjet fra AI-udkast");
   }
 
   const disabled = readOnly || saving;
@@ -278,9 +339,16 @@ export function QuoteEditor({
       <div>
         <div className="flex items-center justify-between mb-2">
           <h3 className="font-label-md text-label-md text-on-surface-variant uppercase">Linjer</h3>
-          <Button type="button" variant="secondary" disabled={disabled} onClick={addRow}>
-            Tilføj linje
-          </Button>
+          <div className="flex gap-2">
+            {aiDraftingConfigured && (
+              <Button type="button" variant="secondary" disabled={disabled} onClick={() => setAiDialogOpen(true)}>
+                Generér med AI
+              </Button>
+            )}
+            <Button type="button" variant="secondary" disabled={disabled} onClick={addRow}>
+              Tilføj linje
+            </Button>
+          </div>
         </div>
         <div className="hidden sm:flex gap-2 px-0.5 mb-1">
           <span className="flex-[2] min-w-[160px] font-label-md text-[11px] text-on-surface-variant uppercase">
@@ -291,97 +359,124 @@ export function QuoteEditor({
           <span className="w-20 font-label-md text-[11px] text-on-surface-variant uppercase">Enhed</span>
           <span className="w-24 font-label-md text-[11px] text-on-surface-variant uppercase">Kostpris/enhed</span>
           <span className="w-24 font-label-md text-[11px] text-on-surface-variant uppercase">Salgspris/enhed</span>
+          <span className="w-32 font-label-md text-[11px] text-on-surface-variant uppercase">Sektion</span>
           <span className="w-[68px]" />
         </div>
-        <div className="space-y-2">
-          {lineItems.map((row, index) => (
-            <div key={row.key} className="flex flex-wrap items-center gap-2">
-              <div className="flex-[2] min-w-[160px]">
-                <Input
-                  aria-label="Beskrivelse"
-                  placeholder="Beskrivelse"
-                  value={row.description}
-                  disabled={disabled}
-                  onChange={(e) => updateRow(row.key, { description: e.target.value })}
-                />
-              </div>
-              <div className="w-28">
-                <Input
-                  aria-label="Kategori"
-                  placeholder="Kategori"
-                  value={row.category}
-                  disabled={disabled}
-                  onChange={(e) => updateRow(row.key, { category: e.target.value })}
-                />
-              </div>
-              <div className="w-20">
-                <Input
-                  aria-label="Antal"
-                  type="number"
-                  step="any"
-                  value={row.quantity}
-                  disabled={disabled}
-                  onChange={(e) => updateRow(row.key, { quantity: e.target.value })}
-                />
-              </div>
-              <div className="w-20">
-                <Input
-                  aria-label="Enhed"
-                  placeholder="Enhed"
-                  value={row.unit}
-                  disabled={disabled}
-                  onChange={(e) => updateRow(row.key, { unit: e.target.value })}
-                />
-              </div>
-              <div className="w-24">
-                <Input
-                  aria-label="Kostpris pr. enhed"
-                  type="number"
-                  step="any"
-                  value={row.costPricePerUnit}
-                  disabled={disabled}
-                  onChange={(e) => updateRow(row.key, { costPricePerUnit: e.target.value })}
-                />
-              </div>
-              <div className="w-24">
-                <Input
-                  aria-label="Salgspris pr. enhed"
-                  type="number"
-                  step="any"
-                  value={row.sellPricePerUnit}
-                  disabled={disabled}
-                  onChange={(e) => updateRow(row.key, { sellPricePerUnit: e.target.value })}
-                />
-              </div>
-              <div className="flex gap-1">
-                <button
-                  type="button"
-                  aria-label="Flyt op"
-                  disabled={disabled || index === 0}
-                  onClick={() => moveRow(row.key, -1)}
-                  className="disabled:opacity-30 text-on-surface-variant hover:text-primary"
-                >
-                  <span className="material-symbols-outlined text-[18px]">arrow_upward</span>
-                </button>
-                <button
-                  type="button"
-                  aria-label="Flyt ned"
-                  disabled={disabled || index === lineItems.length - 1}
-                  onClick={() => moveRow(row.key, 1)}
-                  className="disabled:opacity-30 text-on-surface-variant hover:text-primary"
-                >
-                  <span className="material-symbols-outlined text-[18px]">arrow_downward</span>
-                </button>
-                <button
-                  type="button"
-                  aria-label="Fjern linje"
-                  disabled={disabled}
-                  onClick={() => removeRow(row.key)}
-                  className="disabled:opacity-30 text-error hover:text-error/80"
-                >
-                  <span className="material-symbols-outlined text-[18px]">delete</span>
-                </button>
-              </div>
+        <div className="space-y-4">
+          {groupLineItemsBySection(
+            lineItems.map((row, position) => ({ ...row, position, sectionName: row.sectionName || null }))
+          ).map((group) => (
+            <div key={group.sectionName ?? "__ungrouped__"} className="space-y-2">
+              {group.sectionName !== null && (
+                <h4 className="font-label-md text-label-md text-on-surface-variant">{group.sectionName}</h4>
+              )}
+              {group.items.map((row) => {
+                const index = lineItems.findIndex((r) => r.key === row.key);
+                return (
+                  <div key={row.key} className="flex flex-wrap items-center gap-2">
+                    <div className="flex-[2] min-w-[160px]">
+                      <Input
+                        aria-label="Beskrivelse"
+                        placeholder="Beskrivelse"
+                        value={row.description}
+                        disabled={disabled}
+                        onChange={(e) => updateRow(row.key, { description: e.target.value })}
+                      />
+                    </div>
+                    <div className="w-28">
+                      <Input
+                        aria-label="Kategori"
+                        placeholder="Kategori"
+                        value={row.category}
+                        disabled={disabled}
+                        onChange={(e) => updateRow(row.key, { category: e.target.value })}
+                      />
+                    </div>
+                    <div className="w-20">
+                      <Input
+                        aria-label="Antal"
+                        type="number"
+                        step="any"
+                        value={row.quantity}
+                        disabled={disabled}
+                        onChange={(e) => updateRow(row.key, { quantity: e.target.value })}
+                      />
+                    </div>
+                    <div className="w-20">
+                      <Input
+                        aria-label="Enhed"
+                        placeholder="Enhed"
+                        value={row.unit}
+                        disabled={disabled}
+                        onChange={(e) => updateRow(row.key, { unit: e.target.value })}
+                      />
+                    </div>
+                    <div className="w-24">
+                      <Input
+                        aria-label="Kostpris pr. enhed"
+                        type="number"
+                        step="any"
+                        value={row.costPricePerUnit}
+                        disabled={disabled}
+                        onChange={(e) => updateRow(row.key, { costPricePerUnit: e.target.value })}
+                      />
+                    </div>
+                    <div className="w-24">
+                      <Input
+                        aria-label="Salgspris pr. enhed"
+                        type="number"
+                        step="any"
+                        value={row.sellPricePerUnit}
+                        disabled={disabled}
+                        onChange={(e) => updateRow(row.key, { sellPricePerUnit: e.target.value })}
+                      />
+                    </div>
+                    <div className="w-32">
+                      <Input
+                        aria-label="Sektion"
+                        placeholder="Sektion (valgfri)"
+                        value={row.sectionName ?? ""}
+                        disabled={disabled}
+                        onChange={(e) => updateRow(row.key, { sectionName: e.target.value })}
+                      />
+                    </div>
+                    {row.needsPricing && (
+                      <span className="px-2 py-0.5 rounded-full bg-error-container text-on-error-container font-label-md text-[11px] whitespace-nowrap">
+                        Pris mangler
+                      </span>
+                    )}
+                    <div className="flex gap-1">
+                      <button
+                        type="button"
+                        aria-label="Flyt op"
+                        disabled={disabled || index === 0}
+                        onClick={() => moveRow(row.key, -1)}
+                        className="disabled:opacity-30 text-on-surface-variant hover:text-primary"
+                      >
+                        <span className="material-symbols-outlined text-[18px]">arrow_upward</span>
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="Flyt ned"
+                        disabled={disabled || index === lineItems.length - 1}
+                        onClick={() => moveRow(row.key, 1)}
+                        className="disabled:opacity-30 text-on-surface-variant hover:text-primary"
+                      >
+                        <span className="material-symbols-outlined text-[18px]">arrow_downward</span>
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="Fjern linje"
+                        disabled={disabled}
+                        onClick={() => removeRow(row.key)}
+                        className="disabled:opacity-30 text-error hover:text-error/80"
+                      >
+                        <span className="material-symbols-outlined text-[18px]">delete</span>
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           ))}
         </div>
@@ -396,6 +491,44 @@ export function QuoteEditor({
           <Button type="submit" disabled={saving}>
             {isEdit ? "Gem" : "Opret tilbud"}
           </Button>
+        </div>
+      )}
+
+      {aiDialogOpen && (
+        <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4">
+          <div className="bg-surface-container-lowest rounded-xl p-container-padding w-full max-w-md space-y-4">
+            <h3 className="font-headline-md text-headline-md text-on-surface">Generér linjer med AI</h3>
+            <div>
+              <label className="block font-label-md text-label-md text-on-surface-variant mb-1">
+                Beskriv opgaven
+              </label>
+              <textarea
+                aria-label="Beskriv opgaven"
+                value={aiJobDescription}
+                disabled={aiPending}
+                onChange={(e) => setAiJobDescription(e.target.value)}
+                rows={4}
+                className="w-full bg-surface-container-lowest border border-outline-variant rounded-lg px-3 py-2 font-body-md text-body-md text-on-surface focus:outline-none focus:border-primary disabled:opacity-50"
+              />
+            </div>
+            {aiError && <p className="font-body-md text-body-md text-error">{aiError}</p>}
+            <div className="flex justify-end gap-2 pt-2">
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={aiPending}
+                onClick={() => {
+                  setAiDialogOpen(false);
+                  setAiError(null);
+                }}
+              >
+                Annuller
+              </Button>
+              <Button type="button" disabled={aiPending || !aiJobDescription.trim()} onClick={handleAiDraft}>
+                {aiPending ? "Genererer…" : "Generér"}
+              </Button>
+            </div>
+          </div>
         </div>
       )}
     </form>

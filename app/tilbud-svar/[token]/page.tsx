@@ -1,7 +1,7 @@
 import { cache } from "react";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { getQuoteByToken } from "@/lib/data/quotes";
+import { getQuoteByToken, recordQuoteView } from "@/lib/data/quotes";
 import { PublicQuoteView } from "@/components/quotes/public-quote-view";
 import { AcceptRejectForm } from "@/components/quotes/accept-reject-form";
 import { Badge } from "@/components/ui/badge";
@@ -31,6 +31,7 @@ export default async function PublicQuotePage({ params }: { params: Promise<{ to
   const { token } = await params;
   const quote = await loadQuote(token);
   if (!quote) notFound();
+  await recordQuoteView(token);
 
   return (
     <div className="min-h-screen bg-surface">

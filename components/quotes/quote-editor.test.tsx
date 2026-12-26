@@ -3,6 +3,7 @@ import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { QuoteEditor } from "./quote-editor";
 import { listCustomerAddressesAction } from "@/app/(owner)/projekter/actions";
 import { createQuoteAction, updateQuoteDraftAction } from "@/app/(owner)/tilbud/actions";
+import { draftQuoteLineItemsAction } from "@/app/(owner)/tilbud/ai-draft-actions";
 import type { Customer, CustomerAddress } from "@/lib/data/customers";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }) }));
@@ -11,6 +12,9 @@ vi.mock("@/app/(owner)/projekter/actions", () => ({ listCustomerAddressesAction:
 vi.mock("@/app/(owner)/tilbud/actions", () => ({
   createQuoteAction: vi.fn(),
   updateQuoteDraftAction: vi.fn(),
+}));
+vi.mock("@/app/(owner)/tilbud/ai-draft-actions", () => ({
+  draftQuoteLineItemsAction: vi.fn(),
 }));
 
 const customers: Customer[] = [
@@ -22,6 +26,7 @@ beforeEach(() => {
   vi.mocked(listCustomerAddressesAction).mockReset().mockResolvedValue({ data: [] });
   vi.mocked(createQuoteAction).mockReset();
   vi.mocked(updateQuoteDraftAction).mockReset();
+  vi.mocked(draftQuoteLineItemsAction).mockReset();
 });
 
 /** Reads a QuoteTotalsCard Stat's rendered value from its label, relying on
@@ -106,7 +111,7 @@ describe("QuoteEditor", () => {
       title: "Nyt tag",
       discountPercent: 10,
       lineItems: [
-        { description: "Tømrerarbejde", category: "", quantity: 2, unit: "", costPricePerUnit: 100, sellPricePerUnit: 200 },
+        { description: "Tømrerarbejde", category: "", quantity: 2, unit: "", costPricePerUnit: 100, sellPricePerUnit: 200, sectionName: null, needsPricing: false },
       ],
     });
   });
@@ -143,7 +148,7 @@ describe("QuoteEditor", () => {
       title: "Ny titel",
       discountPercent: 15,
       lineItems: [
-        { description: "Materialer", category: "", quantity: 5, unit: "stk", costPricePerUnit: 100, sellPricePerUnit: 150 },
+        { description: "Materialer", category: "", quantity: 5, unit: "stk", costPricePerUnit: 100, sellPricePerUnit: 150, sectionName: null, needsPricing: false },
       ],
     });
   });
@@ -163,5 +168,85 @@ describe("QuoteEditor", () => {
     expect(screen.getByText("Kun kladder kan redigeres.")).toBeInTheDocument();
     expect(inputs(container).title.disabled).toBe(true);
     expect(screen.queryByText("Gem")).not.toBeInTheDocument();
+  });
+
+  it("groups rows under a section heading once a section name is set, and keeps a blank section ungrouped at the top", () => {
+    render(<QuoteEditor customers={customers} />);
+
+    fireEvent.click(screen.getByText("Tilføj linje"));
+    const sections = () => screen.getAllByLabelText("Sektion");
+    expect(screen.queryByText("Materialer")).not.toBeInTheDocument();
+
+    fireEvent.change(sections()[1], { target: { value: "Materialer" } });
+
+    expect(screen.getByText("Materialer")).toBeInTheDocument();
+  });
+
+  it("includes each row's sectionName (or null when blank) in the submitted payload", async () => {
+    vi.mocked(createQuoteAction).mockResolvedValue({ data: { id: 1 } as never });
+    const { container } = render(<QuoteEditor customers={customers} />);
+    const { customer } = selects(container);
+    fireEvent.change(customer, { target: { value: "1" } });
+
+    fireEvent.change(screen.getAllByLabelText("Beskrivelse")[0], { target: { value: "Fliser" } });
+    fireEvent.change(screen.getAllByLabelText("Sektion")[0], { target: { value: "Materialer" } });
+
+    fireEvent.click(screen.getByText("Opret tilbud"));
+
+    await waitFor(() => expect(createQuoteAction).toHaveBeenCalledTimes(1));
+    const call = vi.mocked(createQuoteAction).mock.calls[0][0];
+    expect(call.lineItems[0].sectionName).toBe("Materialer");
+  });
+
+  it('shows the "Generér med AI" button only when AI drafting is configured', () => {
+    const { rerender } = render(<QuoteEditor customers={customers} aiDraftingConfigured={false} />);
+    expect(screen.queryByText("Generér med AI")).not.toBeInTheDocument();
+
+    rerender(<QuoteEditor customers={customers} aiDraftingConfigured={true} />);
+    expect(screen.getByText("Generér med AI")).toBeInTheDocument();
+  });
+
+  it("drafts line items with AI, grouping them by sectionName and flagging needsPricing lines as 'Pris mangler'", async () => {
+    vi.mocked(draftQuoteLineItemsAction).mockResolvedValue({
+      ok: true,
+      lineItems: [
+        {
+          description: "Nyt badeværelse - fliser",
+          category: null,
+          quantity: 10,
+          unit: "m2",
+          costPricePerUnit: 0,
+          sellPricePerUnit: 0,
+          sectionName: "Materialer",
+          needsPricing: true,
+        },
+      ],
+    });
+
+    render(<QuoteEditor customers={customers} aiDraftingConfigured={true} />);
+    fireEvent.click(screen.getByText("Generér med AI"));
+    fireEvent.change(screen.getByLabelText("Beskriv opgaven"), { target: { value: "Nyt badeværelse" } });
+    fireEvent.click(screen.getByText("Generér"));
+
+    await waitFor(() => expect(draftQuoteLineItemsAction).toHaveBeenCalledWith("Nyt badeværelse"));
+    expect(await screen.findByDisplayValue("Nyt badeværelse - fliser")).toBeInTheDocument();
+    expect(screen.getByText("Materialer")).toBeInTheDocument();
+    expect(screen.getByText("Pris mangler")).toBeInTheDocument();
+    // The dialog closes on success.
+    expect(screen.queryByLabelText("Beskriv opgaven")).not.toBeInTheDocument();
+  });
+
+  it("shows a Danish error and leaves existing line items unchanged when AI drafting fails", async () => {
+    vi.mocked(draftQuoteLineItemsAction).mockResolvedValue({ ok: false, error: "AI-udkast er ikke konfigureret endnu" });
+
+    render(<QuoteEditor customers={customers} aiDraftingConfigured={true} />);
+    fireEvent.change(screen.getAllByLabelText("Beskrivelse")[0], { target: { value: "Eksisterende linje" } });
+    fireEvent.click(screen.getByText("Generér med AI"));
+    fireEvent.change(screen.getByLabelText("Beskriv opgaven"), { target: { value: "Nyt badeværelse" } });
+    fireEvent.click(screen.getByText("Generér"));
+
+    await waitFor(() => expect(screen.getByText("AI-udkast er ikke konfigureret endnu")).toBeInTheDocument());
+    expect(screen.getAllByLabelText("Beskrivelse")).toHaveLength(1);
+    expect(screen.getByDisplayValue("Eksisterende linje")).toBeInTheDocument();
   });
 });

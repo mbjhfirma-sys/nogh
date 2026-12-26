@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   computeLineTotals,
   computeQuoteTotals,
+  groupLineItemsBySection,
   type QuoteLineItemInput,
 } from "./quote-calculations";
 
@@ -71,5 +72,31 @@ describe("computeQuoteTotals", () => {
     expect(totals.coveragePercent).toBeCloseTo(-25, 10);
     expect(totals.vatAmount).toBe(400);
     expect(totals.totalInclVat).toBe(2000);
+  });
+});
+
+describe("groupLineItemsBySection", () => {
+  it("groups items by sectionName, preserving position order within and across groups", () => {
+    const items = [
+      { position: 0, sectionName: "Materialer" as string | null },
+      { position: 1, sectionName: null },
+      { position: 2, sectionName: "Materialer" },
+    ];
+    expect(groupLineItemsBySection(items)).toEqual([
+      { sectionName: "Materialer", items: [items[0], items[2]] },
+      { sectionName: null, items: [items[1]] },
+    ]);
+  });
+
+  it("a quote with no sectionName on any line produces one ungrouped group", () => {
+    const items = [
+      { position: 0, sectionName: null as string | null },
+      { position: 1, sectionName: null },
+    ];
+    expect(groupLineItemsBySection(items)).toEqual([{ sectionName: null, items }]);
+  });
+
+  it("returns an empty array for no items", () => {
+    expect(groupLineItemsBySection([])).toEqual([]);
   });
 });

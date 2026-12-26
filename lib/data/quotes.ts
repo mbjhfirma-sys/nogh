@@ -82,6 +82,8 @@ export type CreateQuoteInput = {
     unit?: string | null;
     costPricePerUnit: number;
     sellPricePerUnit: number;
+    sectionName?: string | null;
+    needsPricing?: boolean;
   }[];
 };
 
@@ -102,6 +104,8 @@ function lineItemValues(organizationId: number, quoteId: number, lineItems: Crea
     unit: item.unit ?? undefined,
     costPricePerUnit: item.costPricePerUnit,
     sellPricePerUnit: item.sellPricePerUnit,
+    sectionName: item.sectionName ?? undefined,
+    needsPricing: item.needsPricing ?? false,
   }));
 }
 
@@ -189,6 +193,8 @@ function copyLineItemValues(organizationId: number, newQuoteId: number, sourceIt
       unit: item.unit,
       costPricePerUnit: item.costPricePerUnit,
       sellPricePerUnit: item.sellPricePerUnit,
+      sectionName: item.sectionName,
+      needsPricing: item.needsPricing,
     }))
   );
 }
@@ -558,7 +564,11 @@ export async function getQuotePdfData(session: AppSession, quoteId: number): Pro
  * the one just sent can be accepted: createNewVersion can't cover this alone,
  * since two drafts may be branched before either is sent.
  */
-export async function sendQuote(session: AppSession, quoteId: number): Promise<Quote> {
+export async function sendQuote(
+  session: AppSession,
+  quoteId: number,
+  template?: Quote["template"]
+): Promise<Quote> {
   requireOwner(session);
   const organizationId = session.user.organizationId;
 
@@ -628,7 +638,14 @@ export async function sendQuote(session: AppSession, quoteId: number): Promise<Q
   const [updatedRows] = await db.batch([
     db
       .update(quotes)
-      .set({ status: "sent", accessToken, sentAt: now, followUpAt, updatedAt: now })
+      .set({
+        status: "sent",
+        accessToken,
+        sentAt: now,
+        followUpAt,
+        updatedAt: now,
+        ...(template !== undefined ? { template } : {}),
+      })
       .where(unchangedSinceRead(quote))
       .returning(),
     // The new token is only stored if the update above matched, so a send that
@@ -800,6 +817,23 @@ export async function getQuoteByToken(
   const organizationName = await resolveOrganizationName(quote.organizationId);
 
   return { ...quote, lineItems, organizationName, customerName: customer.name, customerAddress };
+}
+
+/**
+ * Tracked send: called once per render of the public token-based page
+ * (app/tilbud-svar/[token]/page.tsx), after it has already resolved a real
+ * quote via getQuoteByToken - never on the owner's own quote-detail view,
+ * which goes through getQuoteDetail instead and never calls this. Takes no
+ * AppSession, matching getQuoteByToken's own session-less signature: the
+ * token is the only thing this needs. An unknown/superseded token matches
+ * zero rows and this resolves normally rather than throwing, so a customer
+ * re-opening a dead link never surfaces an error from this side-effect.
+ */
+export async function recordQuoteView(token: string): Promise<void> {
+  await db
+    .update(quotes)
+    .set({ viewCount: sql`${quotes.viewCount} + 1`, lastViewedAt: new Date() })
+    .where(eq(quotes.accessToken, token));
 }
 
 /**

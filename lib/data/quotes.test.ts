@@ -25,6 +25,7 @@ import {
   duplicateQuote,
   sendQuote,
   getQuoteByToken,
+  recordQuoteView,
   acceptQuoteByToken,
   rejectQuoteByToken,
   getOverdueQuoteFollowUps,
@@ -170,6 +171,40 @@ describe("quotes data layer", () => {
     const detail = await getQuoteDetail(session, quote.id);
     expect(detail.lineItems).toHaveLength(2);
     expect(detail.lineItems.map((l) => l.description).sort()).toEqual(["Arbejdsløn", "Materialer"]);
+  });
+
+  it("creates a quote with a sectioned, unpriced line item, defaulting template and viewCount", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const customer = await createTestCustomer({ organizationId: owner.organizationId });
+    cleanupCustomers.push(customer.id);
+    const session = ownerSession(owner);
+
+    const quote = await createQuote(session, {
+      customerId: customer.id,
+      title: "Tilbud med sektion",
+      lineItems: [
+        {
+          description: "Gulvbrædder",
+          category: null,
+          quantity: 10,
+          unit: "m2",
+          costPricePerUnit: 0,
+          sellPricePerUnit: 0,
+          sectionName: "Materialer",
+          needsPricing: true,
+        },
+      ],
+    });
+    cleanupQuotes.push(quote.id);
+
+    expect(quote.template).toBe("standard");
+    expect(quote.viewCount).toBe(0);
+    expect(quote.lastViewedAt).toBeNull();
+
+    const detail = await getQuoteDetail(session, quote.id);
+    expect(detail.lineItems[0].sectionName).toBe("Materialer");
+    expect(detail.lineItems[0].needsPricing).toBe(true);
   });
 
   it("rejects a customerId belonging to a different organization, and inserts no row", async () => {
@@ -433,6 +468,31 @@ describe("quotes data layer", () => {
     expect(originalDetail.lineItems[0].description).toBe("Tagsten");
   });
 
+  it("createNewVersion carries sectionName and needsPricing forward", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const customer = await createTestCustomer({ organizationId: owner.organizationId });
+    cleanupCustomers.push(customer.id);
+    const session = ownerSession(owner);
+
+    const original = await createQuote(session, {
+      customerId: customer.id,
+      title: "Tilbud med sektion til ny version",
+      lineItems: [
+        { description: "Materialer", quantity: 1, costPricePerUnit: 100, sellPricePerUnit: 150, sectionName: "Materialer", needsPricing: false },
+      ],
+    });
+    cleanupQuotes.push(original.id);
+    await db.update(quotes).set({ status: "sent" }).where(eq(quotes.id, original.id));
+
+    const v2 = await createNewVersion(session, original.id);
+    cleanupQuotes.push(v2.id);
+
+    const v2Detail = await getQuoteDetail(session, v2.id);
+    expect(v2Detail.lineItems[0].sectionName).toBe("Materialer");
+    expect(v2Detail.lineItems[0].needsPricing).toBe(false);
+  });
+
   it("createNewVersion on a sent quote revokes the source's access token and follow-up", async () => {
     const owner = await createTestUser({ role: "owner" });
     cleanupUsers.push(owner.id);
@@ -640,6 +700,37 @@ describe("quotes data layer", () => {
 
     const rows = await db.select().from(quotes).where(eq(quotes.customerId, customerB.id));
     expect(rows).toHaveLength(0);
+  });
+
+  it("duplicateQuote carries sectionName and needsPricing forward", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const session = ownerSession(owner);
+    const customer = await createTestCustomer({ organizationId: owner.organizationId });
+    cleanupCustomers.push(customer.id);
+
+    const source = await createQuote(session, {
+      customerId: customer.id,
+      title: "Tilbud med sektion til kopi",
+      lineItems: [
+        {
+          description: "Arbejdsløn",
+          quantity: 5,
+          costPricePerUnit: 0,
+          sellPricePerUnit: 0,
+          sectionName: "Arbejdsløn",
+          needsPricing: true,
+        },
+      ],
+    });
+    cleanupQuotes.push(source.id);
+
+    const copy = await duplicateQuote(session, source.id, customer.id);
+    cleanupQuotes.push(copy.id);
+
+    const detail = await getQuoteDetail(session, copy.id);
+    expect(detail.lineItems[0].sectionName).toBe("Arbejdsløn");
+    expect(detail.lineItems[0].needsPricing).toBe(true);
   });
 
   describe("sendQuote", () => {
@@ -1015,6 +1106,52 @@ describe("quotes data layer", () => {
 
       expect((await getQuoteByToken(sentV2.accessToken as string))?.id).toBe(v2.id);
     });
+
+    it("persists the chosen template", async () => {
+      const { sendQuote: sendQuoteMocked, createQuote: createQuoteMocked } = await importMockedSendQuote({
+        ok: true,
+        providerMessageId: "msg-template",
+      });
+
+      const owner = await createTestUser({ role: "owner" });
+      cleanupUsers.push(owner.id);
+      const customer = await createTestCustomer({ organizationId: owner.organizationId });
+      cleanupCustomers.push(customer.id);
+      await db.update(customers).set({ email: "kunde-template@example.com" }).where(eq(customers.id, customer.id));
+      const session = ownerSession(owner);
+      const quote = await createQuoteMocked(session, {
+        customerId: customer.id,
+        title: "Tilbud med skabelon",
+        lineItems: [{ description: "Træ", quantity: 1, costPricePerUnit: 100, sellPricePerUnit: 150 }],
+      });
+      cleanupQuotes.push(quote.id);
+
+      const sent = await sendQuoteMocked(session, quote.id, "minimal");
+      expect(sent.template).toBe("minimal");
+    });
+
+    it("keeps the quote's existing default template when no template argument is given", async () => {
+      const { sendQuote: sendQuoteMocked, createQuote: createQuoteMocked } = await importMockedSendQuote({
+        ok: true,
+        providerMessageId: "msg-template-default",
+      });
+
+      const owner = await createTestUser({ role: "owner" });
+      cleanupUsers.push(owner.id);
+      const customer = await createTestCustomer({ organizationId: owner.organizationId });
+      cleanupCustomers.push(customer.id);
+      await db.update(customers).set({ email: "kunde-template-default@example.com" }).where(eq(customers.id, customer.id));
+      const session = ownerSession(owner);
+      const quote = await createQuoteMocked(session, {
+        customerId: customer.id,
+        title: "Tilbud uden valgt skabelon",
+        lineItems: [{ description: "Træ", quantity: 1, costPricePerUnit: 100, sellPricePerUnit: 150 }],
+      });
+      cleanupQuotes.push(quote.id);
+
+      const sent = await sendQuoteMocked(session, quote.id);
+      expect(sent.template).toBe("standard");
+    });
   });
 
   describe("getOverdueQuoteFollowUps", () => {
@@ -1254,6 +1391,54 @@ describe("quotes data layer", () => {
       expect(resolved?.customerAddress).toBe("Testvej 1");
 
       expect(await getQuoteByToken("does-not-exist")).toBeNull();
+    });
+
+    it("recordQuoteView increments viewCount and sets lastViewedAt", async () => {
+      const owner = await createTestUser({ role: "owner" });
+      cleanupUsers.push(owner.id);
+      const customer = await createTestCustomer({ organizationId: owner.organizationId });
+      cleanupCustomers.push(customer.id);
+      const session = ownerSession(owner);
+
+      const quote = await createQuote(session, {
+        customerId: customer.id,
+        title: "Tilbud med visninger",
+        lineItems: [{ description: "Materialer", quantity: 1, costPricePerUnit: 10, sellPricePerUnit: 15 }],
+      });
+      cleanupQuotes.push(quote.id);
+      await markQuoteSent(quote.id, "tok-view-count");
+
+      await recordQuoteView("tok-view-count");
+      await recordQuoteView("tok-view-count");
+
+      const detail = await getQuoteDetail(session, quote.id);
+      expect(detail.viewCount).toBe(2);
+      expect(detail.lastViewedAt).not.toBeNull();
+    });
+
+    it("recordQuoteView on an unknown token is a no-op, not a throw", async () => {
+      await expect(recordQuoteView("not-a-real-token")).resolves.toBeUndefined();
+    });
+
+    it("getQuoteDetail (the owner page's own data call) never increments viewCount", async () => {
+      const owner = await createTestUser({ role: "owner" });
+      cleanupUsers.push(owner.id);
+      const customer = await createTestCustomer({ organizationId: owner.organizationId });
+      cleanupCustomers.push(customer.id);
+      const session = ownerSession(owner);
+
+      const quote = await createQuote(session, {
+        customerId: customer.id,
+        title: "Tilbud uden visninger",
+        lineItems: [{ description: "Materialer", quantity: 1, costPricePerUnit: 10, sellPricePerUnit: 15 }],
+      });
+      cleanupQuotes.push(quote.id);
+      await markQuoteSent(quote.id, "tok-no-owner-view");
+
+      await getQuoteDetail(session, quote.id);
+      await getQuoteDetail(session, quote.id);
+      const detail = await getQuoteDetail(session, quote.id);
+      expect(detail.viewCount).toBe(0);
     });
 
     it("Review Focus 2: is scoped strictly to the exact accessToken row, even when two organizations' quotes share a quoteNumber", async () => {
