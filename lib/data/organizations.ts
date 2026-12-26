@@ -2,6 +2,7 @@ import { eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { organizations, users } from "@/db/schema";
 import { hashPassword } from "@/lib/password";
+import { slugify } from "@/lib/slug";
 import { normalizeEmail } from "@/lib/username";
 
 export type CreateOrganizationInput = {
@@ -92,6 +93,14 @@ export async function createOrganizationWithOwner(input: CreateOrganizationInput
     .filter((part) => part && part.length > 0)
     .join(", ");
 
+  const baseSlug = slugify(input.companyName.trim());
+  let slug = baseSlug;
+  for (let suffix = 2; ; suffix++) {
+    const [existingSlug] = await db.select({ id: organizations.id }).from(organizations).where(eq(organizations.slug, slug)).limit(1);
+    if (!existingSlug) break;
+    slug = `${baseSlug}-${suffix}`;
+  }
+
   const username = deriveUsername(input.ownerName);
   const passwordHash = await hashPassword(input.ownerPassword);
 
@@ -105,6 +114,7 @@ export async function createOrganizationWithOwner(input: CreateOrganizationInput
         .values({
           id: organizationId,
           name: input.companyName.trim(),
+          slug,
           cvr: input.cvr || null,
           address: addressLine || null,
         })

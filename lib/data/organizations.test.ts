@@ -16,6 +16,13 @@ function uniqueEmail(label: string): string {
   return `${label}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}@example.com`;
 }
 
+const validInput = {
+  companyName: "Test Firma ApS",
+  ownerName: "Test Owner",
+  ownerEmail: uniqueEmail("slug-default"),
+  ownerPassword: "super-secret-1",
+};
+
 describe("createOrganizationWithOwner", () => {
   it("creates one organization row and one owner user row", async () => {
     const email = uniqueEmail("happy");
@@ -121,5 +128,31 @@ describe("createOrganizationWithOwner", () => {
 
     const orphan = await db.select().from(organizations).where(eq(organizations.name, "CVR Andet ApS"));
     expect(orphan).toHaveLength(0);
+  });
+
+  it("derives a slug from the company name", async () => {
+    const { organization } = await createOrganizationWithOwner({ ...validInput, companyName: "Hansen Tømrer ApS" });
+    cleanupOrgs.push(organization.id);
+
+    expect(organization.slug).toBe("hansen-toemrer-aps");
+  });
+
+  it("appends a numeric suffix when the derived slug is already taken", async () => {
+    const first = await createOrganizationWithOwner({ ...validInput, companyName: "Byg A/S", ownerEmail: uniqueEmail("slug-collision-1") });
+    cleanupOrgs.push(first.organization.id);
+
+    const { organization } = await createOrganizationWithOwner({
+      ...validInput,
+      companyName: "Byg A/S",
+      ownerEmail: uniqueEmail("slug-collision-2"),
+    });
+    cleanupOrgs.push(organization.id);
+
+    // slugify (lib/slug.ts, Task 1) collapses "/" the same as any other
+    // non-alphanumeric run - a single separator char between two letters
+    // becomes one hyphen, same as the space before it - so "Byg A/S" slugs
+    // to "byg-a-s", not "byg-as". Confirmed against lib/slug.test.ts's own
+    // "collapses runs of punctuation to one hyphen" case.
+    expect(organization.slug).toBe("byg-a-s-2");
   });
 });
