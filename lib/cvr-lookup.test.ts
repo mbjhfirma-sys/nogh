@@ -57,7 +57,7 @@ describe("lookupCvr", () => {
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ name: "Test A/S", address: "Testvej 1" }) });
     vi.stubGlobal("fetch", fetchMock);
     await lookupCvr("12345678");
-    expect(fetchMock.mock.calls[0][1]?.headers?.["User-Agent"]).toMatch(/Nogh/);
+    expect(fetchMock.mock.calls[0][1]?.headers?.["User-Agent"]).toMatch(/Simpledesk/);
   });
 
   it("throws a Danish error when the API is unavailable", async () => {

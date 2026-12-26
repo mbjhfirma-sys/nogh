@@ -27,7 +27,7 @@ const STEPS = [
 const FAQ_ITEMS = [
   {
     question: "Skal tømrerne installere noget?",
-    answer: "Nej. Nogh åbner i browseren, både på kontorets computer og på telefonen ude på pladsen.",
+    answer: "Nej. Simpledesk åbner i browseren, både på kontorets computer og på telefonen ude på pladsen.",
   },
   {
     question: "Kan tømrerne se det samme som kontoret?",
@@ -42,8 +42,8 @@ const FAQ_ITEMS = [
     answer: "I opretter det som en selvstændig sag på projektet med egne timer. Det tæller ikke med i det oprindelige timemål, og det står klart, når der skal afregnes.",
   },
   {
-    question: "Passer Nogh til andre håndværksfag?",
-    answer: "Nogh er lavet til tømrerfirmaer. Etaper, blokke, ekstraarbejde og fotodokumentation følger den måde, et tømrerhold arbejder på.",
+    question: "Passer Simpledesk til andre håndværksfag?",
+    answer: "Simpledesk er lavet til tømrerfirmaer. Etaper, blokke, ekstraarbejde og fotodokumentation følger den måde, et tømrerhold arbejder på.",
   },
 ];
 
@@ -63,7 +63,7 @@ export default async function Home() {
             Få styr på ugen, timerne og byggesagerne
           </h1>
           <p className="mx-auto mt-6 max-w-[56ch] text-mk-lead text-mk-body">
-            Nogh samler ugeplan, timeregistrering og projekter for tømrerfirmaet, så kontoret og pladsen
+            Simpledesk samler ugeplan, timeregistrering og projekter for tømrerfirmaet, så kontoret og pladsen
             arbejder ud fra det samme.
           </p>
           <SignupButtons className="mt-9 justify-center" />
@@ -85,7 +85,7 @@ export default async function Home() {
           <h2 className="max-w-[14ch] text-balance font-serif text-mk-h2">Bygget på en rigtig arbejdsdag</h2>
           <div className="max-w-[58ch] text-mk-lead text-mk-body">
             <p>
-              Nogh er udviklet ud fra et værktøj, som et dansk tømrerfirma bruger i driften hver dag. Det er
+              Simpledesk er udviklet ud fra et værktøj, som et dansk tømrerfirma bruger i driften hver dag. Det er
               derfor, der findes etaper og blokke, og det er derfor, ekstraarbejde har sin egen plads.
             </p>
             <p className="mt-5">
@@ -129,7 +129,7 @@ export default async function Home() {
           <div>
             <h2 className="max-w-[14ch] text-balance font-serif text-mk-h2">Se bonussen, mens der stadig er noget at gøre ved den</h2>
             <p className="mt-6 max-w-[48ch] text-mk-lead text-white/90">
-              Sæt et timemål på projektet. Hver gang holdet registrerer timer, regner Nogh ud, hvor mange der
+              Sæt et timemål på projektet. Hver gang holdet registrerer timer, regner Simpledesk ud, hvor mange der
               er tilbage, og hvad de er værd i bonus.
             </p>
             <p className="mt-5 max-w-[48ch] text-mk-lead text-white/90">
@@ -170,7 +170,7 @@ export default async function Home() {
       </section>
 
       <section id="spoergsmaal" className={`${container} grid scroll-mt-16 gap-10 py-24 md:py-32 lg:grid-cols-[1fr_1.7fr] lg:gap-16`}>
-        <h2 className="max-w-[12ch] text-balance font-serif text-mk-h2">Spørgsmål om Nogh</h2>
+        <h2 className="max-w-[12ch] text-balance font-serif text-mk-h2">Spørgsmål om Simpledesk</h2>
         <FaqList items={FAQ_ITEMS} />
       </section>
 

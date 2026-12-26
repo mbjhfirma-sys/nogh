@@ -10,7 +10,7 @@ import { PRICING_TIERS, formatKr } from "@/components/marketing/pricing";
 export const metadata: Metadata = {
   title: "Priser",
   description:
-    "Priser for Nogh – projekt- og arbejdsstyring til tømrervirksomheder. Betal pr. aktiv tømrer, uden binding.",
+    "Priser for Simpledesk – projekt- og arbejdsstyring til tømrervirksomheder. Betal pr. aktiv tømrer, uden binding.",
 };
 
 const INCLUDED_IN_ALL_PLANS = ["Dansk support", "Ingen binding", "Data driftet i EU", "Kom i gang på under en dag"];

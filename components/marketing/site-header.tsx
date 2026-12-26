@@ -53,7 +53,7 @@ export function SiteHeader() {
   return (
     <header ref={headerRef} className="sticky top-0 z-40 border-b border-mk-line bg-white">
       <div className="mx-auto flex h-[72px] max-w-[1240px] items-center px-5 md:px-8">
-        <Link href="/" aria-label="Nogh, forside" className="mr-6 rounded-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-mk-rust lg:mr-10">
+        <Link href="/" aria-label="Simpledesk, forside" className="mr-6 rounded-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-mk-rust lg:mr-10">
           <Logo />
         </Link>
 

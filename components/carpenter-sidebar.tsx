@@ -45,7 +45,7 @@ export function CarpenterSidebar({
       >
         <div className="px-4 py-6 mb-4 flex items-center justify-between gap-2">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/logo.svg" alt="Normann & Hansen" className="h-10 lg:h-14 w-auto min-w-0" />
+          <img src="/logo.svg" alt="Simpledesk" className="h-10 lg:h-14 w-auto min-w-0" />
           <button
             type="button"
             onClick={onClose}

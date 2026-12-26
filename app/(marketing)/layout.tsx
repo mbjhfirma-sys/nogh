@@ -29,9 +29,9 @@ const FOOTER_COLUMNS = [
     ],
   },
   {
-    title: "Nogh",
+    title: "Simpledesk",
     links: [
-      { href: "/#om", label: "Hvad er Nogh?" },
+      { href: "/#om", label: "Hvad er Simpledesk?" },
       { href: "/#kom-i-gang", label: "Kom i gang" },
       { href: "/opret-konto", label: "Opret konto" },
       { href: "/login", label: "Log ind" },
@@ -61,7 +61,7 @@ export default function MarketingLayout({ children }: { children: React.ReactNod
         <div className="mx-auto max-w-[1240px] px-5 py-16 md:px-8 md:py-20">
           <div className="grid gap-12 lg:grid-cols-[1.3fr_3fr]">
             <div>
-              <Link href="/" aria-label="Nogh, forside" className="inline-block">
+              <Link href="/" aria-label="Simpledesk, forside" className="inline-block">
                 <Logo inverted />
               </Link>
               <p className="mt-5 max-w-[26ch] text-[15px] leading-6 text-white/75">
@@ -84,7 +84,7 @@ export default function MarketingLayout({ children }: { children: React.ReactNod
             </nav>
           </div>
           <div className="mt-16 flex flex-wrap justify-between gap-x-8 gap-y-2 border-t border-white/15 pt-6 text-[14px] text-white/65">
-            <p>&copy; {new Date().getFullYear()} Nogh</p>
+            <p>&copy; {new Date().getFullYear()} Simpledesk</p>
             <p>Data driftet i EU. Ingen binding.</p>
           </div>
         </div>

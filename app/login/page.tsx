@@ -231,26 +231,19 @@ export default function LoginPage() {
           style={{ animation: "nh-login-rise-in .6s cubic-bezier(.16,1,.3,1) both", animationDelay: ".05s" }}
         >
           <div className="w-10 h-10 rounded-[10px] bg-white/70 backdrop-blur flex items-center justify-center ring-1 ring-black/5 p-1.5 shadow-sm">
-            <svg width="22" height="22" viewBox="0 0 120 120" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <svg width="22" height="22" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
               <path
-                fill="#ED0913"
-                d="M4 5 L111 11 C104 15 99 20 91 26 C83 32 74 42 67 49 C60 56 52 66 45 74 C38 82 29 96 23 106 C18 114 10 98 10 98 Z"
-              />
-              <path
-                fill="#F6A309"
-                d="M25 111 C32 99 37 89 43 79 C49 69 60 59 67 51 C75 43 84 35 92 28 C100 21 105 20 112 15 L103 109 Z"
-              />
-              <path
-                fill="none"
-                stroke="#FFFFFF"
-                strokeWidth={8}
+                d="M23 6 L11 6 Q7 6 7 10 Q7 14 11 14 L21 14 Q25 14 25 18 Q25 22 21 22 L9 22"
+                stroke="#221813"
+                strokeWidth={5}
                 strokeLinecap="round"
                 strokeLinejoin="round"
-                d="M18 108 C25 97 32 86 39 76 C47 66 58 55 67 46 C76 38 87 30 96 24 C102 20 108 16 113 13"
               />
+              <circle cx="11" cy="14" r="2" fill="#b23a0e" />
+              <circle cx="21" cy="22" r="2" fill="#b23a0e" />
             </svg>
           </div>
-          <span className="font-semibold text-[17px] tracking-tight text-[#3A2A1E]">Normann &amp; Hansen</span>
+          <span className="font-semibold text-[17px] tracking-tight text-[#3A2A1E]">Simpledesk</span>
         </div>
 
         {/* middle copy + floating cards */}
@@ -311,7 +304,7 @@ export default function LoginPage() {
           className="relative z-10 text-[13px] text-[#8A7A6C]"
           style={{ animation: "nh-login-fade-in .5s ease both", animationDelay: ".3s" }}
         >
-          © 2026 Normann &amp; Hansen ApS
+          © 2026 Simpledesk
         </p>
       </div>
 
@@ -326,26 +319,19 @@ export default function LoginPage() {
             style={{ animation: "nh-login-rise-in .6s cubic-bezier(.16,1,.3,1) both" }}
           >
             <div className="w-9 h-9 rounded-[10px] bg-surface-container-low border border-outline-variant flex items-center justify-center p-1.5">
-              <svg width="20" height="20" viewBox="0 0 120 120" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <svg width="20" height="20" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
                 <path
-                  fill="#ED0913"
-                  d="M4 5 L111 11 C104 15 99 20 91 26 C83 32 74 42 67 49 C60 56 52 66 45 74 C38 82 29 96 23 106 C18 114 10 98 10 98 Z"
-                />
-                <path
-                  fill="#F6A309"
-                  d="M25 111 C32 99 37 89 43 79 C49 69 60 59 67 51 C75 43 84 35 92 28 C100 21 105 20 112 15 L103 109 Z"
-                />
-                <path
-                  fill="none"
+                  d="M23 6 L11 6 Q7 6 7 10 Q7 14 11 14 L21 14 Q25 14 25 18 Q25 22 21 22 L9 22"
                   stroke="#434654"
-                  strokeWidth={8}
+                  strokeWidth={5}
                   strokeLinecap="round"
                   strokeLinejoin="round"
-                  d="M18 108 C25 97 32 86 39 76 C47 66 58 55 67 46 C76 38 87 30 96 24 C102 20 108 16 113 13"
                 />
+                <circle cx="11" cy="14" r="2" fill="#b23a0e" />
+                <circle cx="21" cy="22" r="2" fill="#b23a0e" />
               </svg>
             </div>
-            <span className="font-semibold text-[16px] tracking-tight">Normann &amp; Hansen</span>
+            <span className="font-semibold text-[16px] tracking-tight">Simpledesk</span>
           </div>
 
           <div style={{ animation: "nh-login-rise-in .6s cubic-bezier(.16,1,.3,1) both", animationDelay: ".08s" }}>

@@ -32,7 +32,7 @@ export async function sendSms(
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        sender: "Nogh",
+        sender: "Simpledesk",
         message,
         recipients: [{ msisdn: Number(to) }],
       }),

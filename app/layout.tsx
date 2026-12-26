@@ -5,8 +5,8 @@ import "./globals.css";
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
 
 export const metadata: Metadata = {
-  title: { default: "Nogh", template: "%s | Nogh" },
-  description: "Nogh er arbejdsstyring og projektstyring bygget til tømrervirksomheder.",
+  title: { default: "Simpledesk", template: "%s | Simpledesk" },
+  description: "Simpledesk er arbejdsstyring og projektstyring bygget til tømrervirksomheder.",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

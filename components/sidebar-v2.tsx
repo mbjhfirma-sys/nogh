@@ -113,7 +113,7 @@ export function SidebarV2({
           >
             <div className={`overflow-hidden transition-all duration-300 ${collapsed ? "lg:w-7" : ""}`}>
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src="/logo.svg" alt="Normann & Hansen" className="h-7 w-auto max-w-none" />
+              <img src="/logo.svg" alt="Simpledesk" className="h-7 w-auto max-w-none" />
             </div>
           </Link>
           <button

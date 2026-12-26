@@ -43,7 +43,7 @@ describe("sendSms", () => {
       "Content-Type": "application/json",
     });
     expect(JSON.parse(init.body)).toEqual({
-      sender: "Nogh",
+      sender: "Simpledesk",
       message: "Hej",
       recipients: [{ msisdn: 4512345678 }],
     });

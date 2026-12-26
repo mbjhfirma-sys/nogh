@@ -4,7 +4,7 @@ const UNAVAILABLE_MESSAGE = "CVR-opslag er ikke tilgængeligt lige nu";
 
 // cvrapi.dk rejects default User-Agent strings (INVALID_UA) and asks callers to
 // name the company and project behind the lookup.
-const USER_AGENT = "Nogh - CVR-opslag i kundekartotek";
+const USER_AGENT = "Simpledesk - CVR-opslag i kundekartotek";
 
 /**
  * Looks up a Danish company by CVR number via cvrapi.dk.
