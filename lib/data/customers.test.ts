@@ -197,6 +197,47 @@ describe("customers data layer", () => {
     expect(list.map((a) => a.id)).toContain(address.id);
   });
 
+  it("saves latitude/longitude on a new address when provided", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const customer = await createTestCustomer({ organizationId: owner.organizationId });
+    cleanupCustomers.push(customer.id);
+
+    const address = await createCustomerAddress(ownerSession(owner), customer.id, {
+      address: "Koordinatvej 1",
+      latitude: 55.6761,
+      longitude: 12.5683,
+    });
+    expect(address.latitude).toBe(55.6761);
+    expect(address.longitude).toBe(12.5683);
+  });
+
+  it("leaves latitude/longitude null when not provided", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const customer = await createTestCustomer({ organizationId: owner.organizationId });
+    cleanupCustomers.push(customer.id);
+
+    const address = await createCustomerAddress(ownerSession(owner), customer.id, { address: "Ukendtvej 1" });
+    expect(address.latitude).toBeNull();
+    expect(address.longitude).toBeNull();
+  });
+
+  it("updates an existing address's coordinates", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const customer = await createTestCustomer({ organizationId: owner.organizationId });
+    cleanupCustomers.push(customer.id);
+    const address = await createCustomerAddress(ownerSession(owner), customer.id, { address: "Opdateringsvej 1" });
+
+    const updated = await updateCustomerAddress(ownerSession(owner), address.id, {
+      latitude: 56.1629,
+      longitude: 10.2039,
+    });
+    expect(updated.latitude).toBe(56.1629);
+    expect(updated.longitude).toBe(10.2039);
+  });
+
   it("getCustomerDetail returns the customer with its contacts, addresses, and projects", async () => {
     const owner = await createTestUser({ role: "owner" });
     cleanupUsers.push(owner.id);

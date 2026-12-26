@@ -14,6 +14,8 @@ export interface AddressListItem {
   address: string;
   isBilling: boolean;
   ean: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
 }
 
 export function AddressList({
@@ -110,6 +112,29 @@ export function AddressList({
                 <label className="block font-label-md text-label-md text-on-surface-variant mb-1">EAN</label>
                 <Input name="ean" defaultValue={editing?.ean ?? ""} />
               </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-label-md text-label-md text-on-surface-variant mb-1">Breddegrad</label>
+                  <Input
+                    name="latitude"
+                    type="number"
+                    step="any"
+                    defaultValue={editing?.latitude ?? ""}
+                  />
+                </div>
+                <div>
+                  <label className="block font-label-md text-label-md text-on-surface-variant mb-1">Længdegrad</label>
+                  <Input
+                    name="longitude"
+                    type="number"
+                    step="any"
+                    defaultValue={editing?.longitude ?? ""}
+                  />
+                </div>
+              </div>
+              <p className="font-body-md text-[12px] text-on-surface-variant">
+                Indsæt koordinater fra f.eks. Google Maps for at aktivere GPS-tjek-ind
+              </p>
               <label className="flex items-center gap-2 font-body-md text-body-md text-on-surface">
                 <input type="checkbox" name="isBilling" defaultChecked={editing?.isBilling ?? false} />
                 Faktureringsadresse

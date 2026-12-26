@@ -159,6 +159,11 @@ export const customerAddresses = pgTable(
     isBilling: boolean("is_billing").notNull().default(false),
     // Danish EAN (GLN) location number, when the customer has one.
     ean: text("ean"),
+    // Owner-entered coordinates (e.g. pasted from Google Maps), used by the
+    // GPS check-in feature to match a carpenter's location to this address.
+    // Null until the owner fills them in.
+    latitude: real("latitude"),
+    longitude: real("longitude"),
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
   (t) => ({
