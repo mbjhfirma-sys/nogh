@@ -65,3 +65,27 @@ export function computeQuoteTotals(
     totalInclVat,
   };
 }
+
+/**
+ * Groups line items by sectionName, each group's items kept in their
+ * existing position order, groups ordered by the position of their first
+ * item. A quote with no sectionName on any line (every quote created before
+ * this concept existed) produces exactly one group with sectionName: null -
+ * identical, in iteration terms, to today's flat list.
+ */
+export function groupLineItemsBySection<T extends { sectionName: string | null; position: number }>(
+  items: T[],
+): { sectionName: string | null; items: T[] }[] {
+  const order: (string | null)[] = [];
+  const groups = new Map<string | null, T[]>();
+
+  for (const item of items) {
+    if (!groups.has(item.sectionName)) {
+      order.push(item.sectionName);
+      groups.set(item.sectionName, []);
+    }
+    groups.get(item.sectionName)!.push(item);
+  }
+
+  return order.map((sectionName) => ({ sectionName, items: groups.get(sectionName)! }));
+}
