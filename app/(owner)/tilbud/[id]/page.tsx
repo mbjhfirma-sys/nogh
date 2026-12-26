@@ -4,6 +4,7 @@ import { requireOwnerSession } from "@/lib/data/session";
 import { getQuoteDetail } from "@/lib/data/quotes";
 import { listCustomers } from "@/lib/data/customers";
 import { computeQuoteTotals } from "@/lib/quote-calculations";
+import { isAiDraftingConfigured } from "@/lib/ai/quote-draft";
 import { QuoteEditor } from "@/components/quotes/quote-editor";
 import { QuoteStatusBadge } from "@/components/quotes/quote-status-badge";
 import { QuoteViewCountBadge } from "@/components/quotes/quote-view-count-badge";
@@ -76,7 +77,7 @@ export default async function QuoteDetailPage({ params }: { params: Promise<{ id
 
         <QuoteResponsePanel quote={quote} />
 
-        <QuoteEditor customers={customers} quote={quote} />
+        <QuoteEditor customers={customers} quote={quote} aiDraftingConfigured={isAiDraftingConfigured()} />
 
         <QuoteVersionHistory quoteNumber={quote.quoteNumber} currentQuoteId={quote.id} />
       </div>

@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { requireOwnerSession } from "@/lib/data/session";
 import { listCustomers } from "@/lib/data/customers";
+import { isAiDraftingConfigured } from "@/lib/ai/quote-draft";
 import { QuoteEditor } from "@/components/quotes/quote-editor";
 
 export default async function NewQuotePage() {
@@ -20,7 +21,7 @@ export default async function NewQuotePage() {
         <h2 className="font-headline-lg text-headline-lg text-on-surface">Nyt tilbud</h2>
       </div>
 
-      <QuoteEditor customers={customers} />
+      <QuoteEditor customers={customers} aiDraftingConfigured={isAiDraftingConfigured()} />
     </div>
   );
 }
