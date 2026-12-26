@@ -15,6 +15,8 @@ import {
   customerAddresses,
   roles,
   userCostRates,
+  qaChecklists,
+  qaChecklistItems,
 } from "./schema";
 import { hashPassword } from "@/lib/password";
 
@@ -185,4 +187,15 @@ export async function deleteAllAssignmentsForProject(projectId: number) {
 
 export async function deleteAllMaterialRequestsForProject(projectId: number) {
   await db.delete(materialRequests).where(eq(materialRequests.projectId, projectId));
+}
+
+// Items first: qaChecklistItems.checklistId has no onDelete cascade (unlike
+// projectPhotos.checklistItemId, which is "set null"), so deleting a
+// checklist while its items still reference it would fail the FK.
+export async function deleteAllQaChecklistsForProject(projectId: number) {
+  const rows = await db.select({ id: qaChecklists.id }).from(qaChecklists).where(eq(qaChecklists.projectId, projectId));
+  for (const { id } of rows) {
+    await db.delete(qaChecklistItems).where(eq(qaChecklistItems.checklistId, id));
+  }
+  await db.delete(qaChecklists).where(eq(qaChecklists.projectId, projectId));
 }

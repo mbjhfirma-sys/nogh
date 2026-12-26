@@ -1,11 +1,14 @@
 import { and, desc, eq, gte, lt } from "drizzle-orm";
 import { db } from "@/db";
-import { projectPhotos, users, tasks, extraWorkCases } from "@/db/schema";
+import { projectPhotos, users, tasks, extraWorkCases, qaChecklists, qaChecklistItems } from "@/db/schema";
 import type { AppSession } from "./session";
 import { getProjectDetail } from "./projects";
 import { listExtraWorkCasesForProject } from "./extra-work";
 import { copenhagenDateTimeToUTC } from "@/lib/time";
 import { addDays } from "@/lib/calendar-week";
+import { QA_CHECKLIST_NOT_DRAFT } from "./qa-checklists";
+
+export type ProjectPhoto = typeof projectPhotos.$inferSelect;
 
 export type PhotoFilter = {
   taskId?: number;
@@ -37,6 +40,9 @@ export async function listProjectPhotos(session: AppSession, projectId: number, 
       taskTitle: tasks.title,
       extraWorkCaseId: projectPhotos.extraWorkCaseId,
       extraWorkCaseTitle: extraWorkCases.title,
+      qaStatus: projectPhotos.qaStatus,
+      checklistItemId: projectPhotos.checklistItemId,
+      pairedPhotoId: projectPhotos.pairedPhotoId,
     })
     .from(projectPhotos)
     .innerJoin(users, eq(projectPhotos.userId, users.id))
@@ -97,4 +103,79 @@ export async function createProjectPhoto(
     })
     .returning();
   return photo;
+}
+
+// Checking the item's owning checklist status, not the photo's own - a photo
+// carries only checklistItemId, never a direct checklistId. Also requires
+// the checklist to belong to the photo's own project: scoping by
+// organizationId alone would let a photo on one project be tagged to a
+// sibling project's checklist item, which would silently and confusingly
+// count toward that other project's missing-photo check.
+async function requireDraftChecklistForItem(checklistItemId: number, organizationId: number, projectId: number): Promise<void> {
+  const [row] = await db
+    .select({ status: qaChecklists.status })
+    .from(qaChecklistItems)
+    .innerJoin(qaChecklists, eq(qaChecklistItems.checklistId, qaChecklists.id))
+    .where(
+      and(
+        eq(qaChecklistItems.id, checklistItemId),
+        eq(qaChecklistItems.organizationId, organizationId),
+        eq(qaChecklists.projectId, projectId)
+      )
+    )
+    .limit(1);
+  if (!row) throw new Error("QA-punkt findes ikke på dette projekt");
+  if (row.status !== "draft") throw new Error(QA_CHECKLIST_NOT_DRAFT);
+}
+
+// pairedPhotoId has no status to lock, only a project boundary to enforce -
+// same reasoning as requireDraftChecklistForItem above, for the same reason
+// (a picker is expected to only ever offer same-project photos, but the
+// data layer doesn't trust that blindly).
+async function requirePhotoOnProject(photoId: number, organizationId: number, projectId: number): Promise<void> {
+  const [row] = await db
+    .select({ id: projectPhotos.id })
+    .from(projectPhotos)
+    .where(and(eq(projectPhotos.id, photoId), eq(projectPhotos.organizationId, organizationId), eq(projectPhotos.projectId, projectId)))
+    .limit(1);
+  if (!row) throw new Error("Billede findes ikke på dette projekt");
+}
+
+export async function updatePhotoTag(
+  session: AppSession,
+  photoId: number,
+  data: { qaStatus?: "ok" | "deviation" | "not_relevant" | null; checklistItemId?: number | null; pairedPhotoId?: number | null }
+): Promise<ProjectPhoto> {
+  const organizationId = session.user.organizationId;
+
+  const [existing] = await db
+    .select()
+    .from(projectPhotos)
+    .where(and(eq(projectPhotos.id, photoId), eq(projectPhotos.organizationId, organizationId)))
+    .limit(1);
+  if (!existing) throw new Error("Photo not found");
+  await getProjectDetail(session, existing.projectId);
+
+  // Whichever checklist item ends up attached after this write - the new
+  // one being set, or the photo's existing one when only qaStatus/
+  // pairedPhotoId are changing - must belong to a still-draft checklist on
+  // this same project.
+  const targetChecklistItemId = data.checklistItemId !== undefined ? data.checklistItemId : existing.checklistItemId;
+  if (targetChecklistItemId != null) {
+    await requireDraftChecklistForItem(targetChecklistItemId, organizationId, existing.projectId);
+  }
+  if (data.pairedPhotoId != null) {
+    await requirePhotoOnProject(data.pairedPhotoId, organizationId, existing.projectId);
+  }
+
+  const [updated] = await db
+    .update(projectPhotos)
+    .set({
+      qaStatus: data.qaStatus,
+      checklistItemId: data.checklistItemId,
+      pairedPhotoId: data.pairedPhotoId,
+    })
+    .where(eq(projectPhotos.id, photoId))
+    .returning();
+  return updated;
 }

@@ -8,13 +8,15 @@ import {
   deleteAllPhotosForProject,
   deleteAllTasksForProject,
   deleteAllAssignmentsForProject,
+  deleteAllQaChecklistsForProject,
 } from "@/db/test-helpers";
-import { projectPhotos, projectAssignments, extraWorkCases, organizations } from "@/db/schema";
+import { projectPhotos, projectAssignments, extraWorkCases, organizations, qaChecklists } from "@/db/schema";
 import { db } from "@/db";
-import { listProjectPhotos, createProjectPhoto } from "./photos";
+import { listProjectPhotos, createProjectPhoto, updatePhotoTag } from "./photos";
 import { createProject } from "./projects";
 import { createTask } from "./tasks";
 import { createExtraWorkCase } from "./extra-work";
+import { createQaChecklist, addChecklistItem, QA_CHECKLIST_NOT_DRAFT } from "./qa-checklists";
 import type { AppSession } from "./session";
 
 const cleanupUsers: number[] = [];
@@ -22,6 +24,7 @@ const cleanupProjects: number[] = [];
 
 afterEach(async () => {
   const projectIds = cleanupProjects.splice(0);
+  await Promise.all(projectIds.map(deleteAllQaChecklistsForProject));
   await Promise.all(projectIds.map(deleteAllPhotosForProject));
   await Promise.all(projectIds.map(deleteAllTasksForProject));
   await Promise.all(projectIds.map(deleteAllAssignmentsForProject));
@@ -180,6 +183,76 @@ describe("listProjectPhotos filters", () => {
     } finally {
       await db.delete(extraWorkCases).where(eq(extraWorkCases.id, workCase.id));
     }
+  });
+});
+
+describe("updatePhotoTag", () => {
+  it("lets an assigned carpenter tag their own photo's qaStatus", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const carpenter = await createTestUser({ role: "carpenter" });
+    cleanupUsers.push(carpenter.id);
+    const project = await createTestProject();
+    cleanupProjects.push(project.id);
+    await db.insert(projectAssignments).values({ projectId: project.id, userId: carpenter.id, organizationId: project.organizationId });
+
+    const checklist = await createQaChecklist(sessionFor(owner), project.id);
+    const item = await addChecklistItem(sessionFor(owner), checklist.id, "Tjek fundament");
+    const photo = await createProjectPhoto(sessionFor(carpenter), project.id, { blobUrl: "https://example/a.jpg" });
+
+    const tagged = await updatePhotoTag(sessionFor(carpenter), photo.id, { qaStatus: "ok", checklistItemId: item.id });
+    expect(tagged.qaStatus).toBe("ok");
+    expect(tagged.checklistItemId).toBe(item.id);
+  });
+
+  it("throws QA_CHECKLIST_NOT_DRAFT when the target checklist item's checklist is locked", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const carpenter = await createTestUser({ role: "carpenter" });
+    cleanupUsers.push(carpenter.id);
+    const project = await createTestProject();
+    cleanupProjects.push(project.id);
+    await db.insert(projectAssignments).values({ projectId: project.id, userId: carpenter.id, organizationId: project.organizationId });
+
+    const checklist = await createQaChecklist(sessionFor(owner), project.id);
+    const item = await addChecklistItem(sessionFor(owner), checklist.id, "Tjek fundament");
+    await db.update(qaChecklists).set({ status: "sent" }).where(eq(qaChecklists.id, checklist.id));
+    const photo = await createProjectPhoto(sessionFor(carpenter), project.id, { blobUrl: "https://example/a.jpg" });
+
+    await expect(updatePhotoTag(sessionFor(carpenter), photo.id, { checklistItemId: item.id })).rejects.toThrow(QA_CHECKLIST_NOT_DRAFT);
+  });
+
+  it("rejects a checklistItemId belonging to a different project's checklist", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const projectA = await createTestProject({ name: "Project A" });
+    cleanupProjects.push(projectA.id);
+    const projectB = await createTestProject({ name: "Project B" });
+    cleanupProjects.push(projectB.id);
+
+    const checklistB = await createQaChecklist(sessionFor(owner), projectB.id);
+    const itemOnB = await addChecklistItem(sessionFor(owner), checklistB.id, "Tjek fundament på B");
+    const photoOnA = await createProjectPhoto(sessionFor(owner), projectA.id, { blobUrl: "https://example/a.jpg" });
+
+    await expect(updatePhotoTag(sessionFor(owner), photoOnA.id, { checklistItemId: itemOnB.id })).rejects.toThrow(
+      "QA-punkt findes ikke på dette projekt"
+    );
+  });
+
+  it("rejects a pairedPhotoId belonging to a different project", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const projectA = await createTestProject({ name: "Project A" });
+    cleanupProjects.push(projectA.id);
+    const projectB = await createTestProject({ name: "Project B" });
+    cleanupProjects.push(projectB.id);
+
+    const photoOnA = await createProjectPhoto(sessionFor(owner), projectA.id, { blobUrl: "https://example/a.jpg" });
+    const photoOnB = await createProjectPhoto(sessionFor(owner), projectB.id, { blobUrl: "https://example/b.jpg" });
+
+    await expect(updatePhotoTag(sessionFor(owner), photoOnA.id, { pairedPhotoId: photoOnB.id })).rejects.toThrow(
+      "Billede findes ikke på dette projekt"
+    );
   });
 });
 

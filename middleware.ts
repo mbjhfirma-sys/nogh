@@ -87,6 +87,10 @@ export default auth(async (req) => {
     // "/login" special case right above: an early return that takes
     // priority over the redirect-to-login below.
     if (pathname.startsWith("/tilbud-svar/")) return NextResponse.next({ request: { headers: requestHeaders } });
+    // Same genuinely public carve-out, for the QA report e-signature page
+    // (Task 3 of the qa-upgrade plan) - a different top-level prefix, same
+    // token-is-the-only-auth shape as /tilbud-svar/ above.
+    if (pathname.startsWith("/qa-underskrift/")) return NextResponse.next({ request: { headers: requestHeaders } });
     // A resolved tenant subdomain must never serve /opret-konto: signUpAction
     // calls signIn() with no explicit request override, so NextAuth forwards
     // the ambient Host header, and auth.ts's authorize() then compares the

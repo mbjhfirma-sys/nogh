@@ -144,6 +144,20 @@ describe("ProjectsListClient", () => {
     expect(within(row).getByText("⚠ Forsinket")).toBeInTheDocument();
   });
 
+  it("shows a QA mangler badge only on a project whose id is in staleProjectIds", () => {
+    render(<ProjectsListClient projects={projects} staleProjectIds={[1]} />);
+    const staleRow = screen.getByText("Nyt tag").closest("tr")!;
+    expect(within(staleRow).getByText("QA mangler")).toBeInTheDocument();
+
+    const otherRow = screen.getByText("Ny terrasse").closest("tr")!;
+    expect(within(otherRow).queryByText("QA mangler")).not.toBeInTheDocument();
+  });
+
+  it("shows no QA mangler badge anywhere when staleProjectIds is omitted", () => {
+    render(<ProjectsListClient projects={projects} />);
+    expect(screen.queryByText("QA mangler")).not.toBeInTheDocument();
+  });
+
   it("reverses sort order when the Projekt header is clicked", () => {
     render(<ProjectsListClient projects={projects} />);
     const namesInOrder = () => screen.getAllByRole("row").slice(1).map((r) => within(r).queryByText(/Nyt tag|Ny terrasse|Service/)?.textContent);
