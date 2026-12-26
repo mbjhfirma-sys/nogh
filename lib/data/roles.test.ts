@@ -5,6 +5,7 @@ import { organizations, users } from "@/db/schema";
 import { createTestUser, deleteTestUser } from "@/db/test-helpers";
 import { roles } from "@/db/schema";
 import { createRole, listRoles, updateRole, deleteRole, assignRoleToUser, seedDefaultRoles } from "./roles";
+import { createOrganizationWithOwner } from "./organizations";
 import type { AppSession } from "./session";
 
 const cleanupUsers: number[] = [];
@@ -126,5 +127,20 @@ describe("role CRUD", () => {
     const roleList = await listRoles(ownerSession(owner));
     expect(roleList.map((r) => r.name).sort()).toEqual(["Bogholder", "Lærling", "Projektleder"]);
     expect(roleList.every((r) => r.organizationId === org.id)).toBe(true);
+  });
+
+  it("a new organization created via signup gets the three preset roles", async () => {
+    const suffix = Math.random().toString(36).slice(2, 10);
+    const { organization, user } = await createOrganizationWithOwner({
+      companyName: `Roles Signup Test ${suffix}`,
+      ownerName: "Signup Owner",
+      ownerEmail: `roles-signup-${suffix}@example.com`,
+      ownerPassword: "test-password",
+    });
+    cleanupUsers.push(user.id);
+    cleanupOrgs.push(organization.id);
+
+    const roleList = await listRoles(ownerSession({ id: user.id, organizationId: organization.id }));
+    expect(roleList.map((r) => r.name).sort()).toEqual(["Bogholder", "Lærling", "Projektleder"]);
   });
 });

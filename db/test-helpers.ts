@@ -13,6 +13,8 @@ import {
   customers,
   customerContacts,
   customerAddresses,
+  roles,
+  userCostRates,
 } from "./schema";
 import { hashPassword } from "@/lib/password";
 
@@ -139,7 +141,19 @@ export async function deleteTestProject(id: number) {
 }
 
 export async function deleteTestOrganization(id: number) {
+  // createOrganizationWithOwner (and db/seed.ts) now also seed roles for
+  // every organization (see lib/data/roles.ts's seedDefaultRoles). Neither
+  // user_cost_rates.user_id nor users.custom_role_id cascades on delete
+  // (see db/schema.ts): user_cost_rates before users (users is the
+  // referenced side there), but users before roles (users is the
+  // *referencing* side of custom_role_id - deleting a role still assigned
+  // to a user would violate that FK the other way round).
+  const orgUsers = await db.select({ id: users.id }).from(users).where(eq(users.organizationId, id));
+  for (const user of orgUsers) {
+    await db.delete(userCostRates).where(eq(userCostRates.userId, user.id));
+  }
   await db.delete(users).where(eq(users.organizationId, id));
+  await db.delete(roles).where(eq(roles.organizationId, id));
   await db.delete(organizations).where(eq(organizations.id, id));
 }
 

@@ -2,6 +2,7 @@ import { notFound } from "next/navigation";
 import Link from "next/link";
 import { requireSession } from "@/lib/data/session";
 import { getProjectDetail } from "@/lib/data/projects";
+import { hasPermission } from "@/lib/data/permissions";
 import { Badge } from "@/components/ui/badge";
 import { CarpenterProjectTabs } from "@/components/carpenter/project-tabs";
 
@@ -31,6 +32,7 @@ export default async function CarpenterProjectDetailLayout({
   } catch {
     notFound();
   }
+  const showTimer = hasPermission(session, "economy.view");
 
   return (
     <div className="space-y-section-gap">
@@ -50,7 +52,7 @@ export default async function CarpenterProjectDetailLayout({
           {STATUS_LABELS[project.status]}
         </Badge>
       </div>
-      <CarpenterProjectTabs projectId={projectId} />
+      <CarpenterProjectTabs projectId={projectId} showTimer={showTimer} />
       {children}
     </div>
   );
