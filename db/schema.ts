@@ -31,6 +31,8 @@ export const customerInquiryStatusEnum = pgEnum("customer_inquiry_status", ["new
 export const communicationChannelEnum = pgEnum("communication_channel", ["email", "sms", "manual"]);
 export const communicationStatusEnum = pgEnum("communication_status", ["sent", "delivered", "bounced", "failed", "logged"]);
 export const quoteStatusEnum = pgEnum("quote_status", ["draft", "sent", "accepted", "rejected"]);
+export const qaChecklistStatusEnum = pgEnum("qa_checklist_status", ["draft", "sent", "signed"]);
+export const photoQaStatusEnum = pgEnum("photo_qa_status", ["ok", "deviation", "not_relevant"]);
 
 // The tenant root - one row per firm using the platform. Every tenant-owned
 // table below carries its own organizationId (denormalized, not derived via
@@ -373,6 +375,34 @@ export const tasks = pgTable("tasks", {
   assignedTo: integer("assigned_to").references(() => users.id),
 });
 
+// A versioned, sendable QA report for a project - same shape as quotes'
+// own versioning + token-based customer response (accessToken/sentAt/
+// signedAt+signedByName+signedByIp mirror quotes' respondedAt/
+// respondedByName/respondedByIp), since a QA report is the same kind of
+// document sent to a customer who responds via an opaque link.
+export const qaChecklists = pgTable("qa_checklists", {
+  id: serial("id").primaryKey(),
+  organizationId: integer("organization_id").notNull().references(() => organizations.id),
+  projectId: integer("project_id").notNull().references(() => projects.id),
+  version: integer("version").notNull().default(1),
+  status: qaChecklistStatusEnum("status").notNull().default("draft"),
+  accessToken: text("access_token").unique(),
+  sentAt: timestamp("sent_at"),
+  signedAt: timestamp("signed_at"),
+  signedByName: text("signed_by_name"),
+  signedByIp: text("signed_by_ip"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
+export const qaChecklistItems = pgTable("qa_checklist_items", {
+  id: serial("id").primaryKey(),
+  organizationId: integer("organization_id").notNull().references(() => organizations.id),
+  checklistId: integer("checklist_id").notNull().references(() => qaChecklists.id),
+  description: text("description").notNull(),
+  position: integer("position").notNull().default(0),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
 export const projectPhotos = pgTable("project_photos", {
   id: serial("id").primaryKey(),
   organizationId: integer("organization_id").notNull().references(() => organizations.id),
@@ -390,6 +420,18 @@ export const projectPhotos = pgTable("project_photos", {
   // task or case it was tagged to was removed.
   taskId: integer("task_id").references(() => tasks.id, { onDelete: "set null" }),
   extraWorkCaseId: integer("extra_work_case_id").references(() => extraWorkCases.id, { onDelete: "set null" }),
+  // QA review fields, independent of taskId/extraWorkCaseId above (those
+  // answer "what does this photo document"; these answer "what did QA
+  // review find") - a photo can carry both a task tag and a QA tag at
+  // once, so these are deliberately left out of that pair's CHECK
+  // constraint. All three default to null/untagged for every photo
+  // uploaded before this phase.
+  qaStatus: photoQaStatusEnum("qa_status"),
+  checklistItemId: integer("checklist_item_id").references((): AnyPgColumn => qaChecklistItems.id, { onDelete: "set null" }),
+  // Set only on the later "after" (repair) photo, pointing back at the
+  // "before" (deviation) photo it resolves - one-directional by
+  // convention, so "is this deviation fixed" is a simple reverse lookup.
+  pairedPhotoId: integer("paired_photo_id").references((): AnyPgColumn => projectPhotos.id, { onDelete: "set null" }),
 });
 
 export const projectDocuments = pgTable("project_documents", {
