@@ -25,6 +25,7 @@ import {
   duplicateQuote,
   sendQuote,
   getQuoteByToken,
+  recordQuoteView,
   acceptQuoteByToken,
   rejectQuoteByToken,
   getOverdueQuoteFollowUps,
@@ -1344,6 +1345,54 @@ describe("quotes data layer", () => {
       expect(resolved?.customerAddress).toBe("Testvej 1");
 
       expect(await getQuoteByToken("does-not-exist")).toBeNull();
+    });
+
+    it("recordQuoteView increments viewCount and sets lastViewedAt", async () => {
+      const owner = await createTestUser({ role: "owner" });
+      cleanupUsers.push(owner.id);
+      const customer = await createTestCustomer({ organizationId: owner.organizationId });
+      cleanupCustomers.push(customer.id);
+      const session = ownerSession(owner);
+
+      const quote = await createQuote(session, {
+        customerId: customer.id,
+        title: "Tilbud med visninger",
+        lineItems: [{ description: "Materialer", quantity: 1, costPricePerUnit: 10, sellPricePerUnit: 15 }],
+      });
+      cleanupQuotes.push(quote.id);
+      await markQuoteSent(quote.id, "tok-view-count");
+
+      await recordQuoteView("tok-view-count");
+      await recordQuoteView("tok-view-count");
+
+      const detail = await getQuoteDetail(session, quote.id);
+      expect(detail.viewCount).toBe(2);
+      expect(detail.lastViewedAt).not.toBeNull();
+    });
+
+    it("recordQuoteView on an unknown token is a no-op, not a throw", async () => {
+      await expect(recordQuoteView("not-a-real-token")).resolves.toBeUndefined();
+    });
+
+    it("getQuoteDetail (the owner page's own data call) never increments viewCount", async () => {
+      const owner = await createTestUser({ role: "owner" });
+      cleanupUsers.push(owner.id);
+      const customer = await createTestCustomer({ organizationId: owner.organizationId });
+      cleanupCustomers.push(customer.id);
+      const session = ownerSession(owner);
+
+      const quote = await createQuote(session, {
+        customerId: customer.id,
+        title: "Tilbud uden visninger",
+        lineItems: [{ description: "Materialer", quantity: 1, costPricePerUnit: 10, sellPricePerUnit: 15 }],
+      });
+      cleanupQuotes.push(quote.id);
+      await markQuoteSent(quote.id, "tok-no-owner-view");
+
+      await getQuoteDetail(session, quote.id);
+      await getQuoteDetail(session, quote.id);
+      const detail = await getQuoteDetail(session, quote.id);
+      expect(detail.viewCount).toBe(0);
     });
 
     it("Review Focus 2: is scoped strictly to the exact accessToken row, even when two organizations' quotes share a quoteNumber", async () => {

@@ -6,6 +6,7 @@ import { listCustomers } from "@/lib/data/customers";
 import { computeQuoteTotals } from "@/lib/quote-calculations";
 import { QuoteEditor } from "@/components/quotes/quote-editor";
 import { QuoteStatusBadge } from "@/components/quotes/quote-status-badge";
+import { QuoteViewCountBadge } from "@/components/quotes/quote-view-count-badge";
 import { SendQuoteDialog } from "@/components/quotes/send-quote-dialog";
 import { DuplicateQuoteDialog } from "@/components/quotes/duplicate-quote-dialog";
 import { QuoteVersionHistory } from "@/components/quotes/quote-version-history";
@@ -46,6 +47,7 @@ export default async function QuoteDetailPage({ params }: { params: Promise<{ id
                 {quote.quoteNumber} · v{quote.version}
               </h2>
               <QuoteStatusBadge status={quote.status} />
+              <QuoteViewCountBadge viewCount={quote.viewCount} lastViewedAt={quote.lastViewedAt} />
             </div>
             <div className="flex flex-wrap items-start gap-2">
               <a

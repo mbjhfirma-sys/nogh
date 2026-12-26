@@ -809,6 +809,23 @@ export async function getQuoteByToken(
 }
 
 /**
+ * Tracked send: called once per render of the public token-based page
+ * (app/tilbud-svar/[token]/page.tsx), after it has already resolved a real
+ * quote via getQuoteByToken - never on the owner's own quote-detail view,
+ * which goes through getQuoteDetail instead and never calls this. Takes no
+ * AppSession, matching getQuoteByToken's own session-less signature: the
+ * token is the only thing this needs. An unknown/superseded token matches
+ * zero rows and this resolves normally rather than throwing, so a customer
+ * re-opening a dead link never surfaces an error from this side-effect.
+ */
+export async function recordQuoteView(token: string): Promise<void> {
+  await db
+    .update(quotes)
+    .set({ viewCount: sql`${quotes.viewCount} + 1`, lastViewedAt: new Date() })
+    .where(eq(quotes.accessToken, token));
+}
+
+/**
  * Exactly-once acceptance, enforced at the SQL level rather than inside an
  * application-level transaction: this driver's neon-http db has no
  * db.transaction, and db.batch can't mix a plain update with a call into
