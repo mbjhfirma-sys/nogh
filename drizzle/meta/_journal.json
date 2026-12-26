@@ -281,6 +281,13 @@
       "when": 1798313477451,
       "tag": "0039_workable_multiple_man",
       "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1798324744135,
+      "tag": "0040_serious_bromley",
+      "breakpoints": true
     }
   ]
 }

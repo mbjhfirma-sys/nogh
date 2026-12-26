@@ -784,3 +784,17 @@ export const supplierInvoiceLineItems = pgTable("supplier_invoice_line_items", {
   unitPrice: real("unit_price").notNull(),
   lineTotal: real("line_total").notNull(),
 });
+
+// A revocable, owner-generated credential for the public REST API (Phase K).
+// The raw key is shown to the owner once at creation and never stored -
+// only its bcrypt hash (same convention as users.passwordHash) plus an
+// 8-char plaintext prefix for display/identification (see lib/data/api-keys.ts).
+export const apiKeys = pgTable("api_keys", {
+  id: serial("id").primaryKey(),
+  organizationId: integer("organization_id").notNull().references(() => organizations.id),
+  name: text("name").notNull(),
+  keyHash: text("key_hash").notNull(),
+  keyPrefix: text("key_prefix").notNull(),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  revokedAt: timestamp("revoked_at"),
+});

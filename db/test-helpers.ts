@@ -23,6 +23,7 @@ import {
   purchaseOrderLineItems,
   supplierInvoices,
   supplierInvoiceLineItems,
+  apiKeys,
 } from "./schema";
 import { hashPassword } from "@/lib/password";
 
@@ -179,6 +180,9 @@ export async function deleteTestOrganization(id: number) {
   for (const user of orgUsers) {
     await db.delete(userCostRates).where(eq(userCostRates.userId, user.id));
   }
+  // apiKeys.organizationId has no onDelete cascade (see db/schema.ts), so a
+  // leftover key for this org would otherwise block the organizations delete below.
+  await db.delete(apiKeys).where(eq(apiKeys.organizationId, id));
   await db.delete(users).where(eq(users.organizationId, id));
   await db.delete(roles).where(eq(roles.organizationId, id));
   // Supplier invoice line items, then invoices (clearing self-referencing
@@ -203,6 +207,10 @@ export async function deleteTestOrganization(id: number) {
   await db.delete(supplierCatalogItems).where(eq(supplierCatalogItems.organizationId, id));
   await db.delete(suppliers).where(eq(suppliers.organizationId, id));
   await db.delete(organizations).where(eq(organizations.id, id));
+}
+
+export async function deleteTestApiKey(id: number) {
+  await db.delete(apiKeys).where(eq(apiKeys.id, id));
 }
 
 export async function deleteTestCustomer(id: number) {
