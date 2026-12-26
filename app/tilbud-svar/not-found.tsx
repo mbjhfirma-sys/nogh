@@ -1,3 +1,9 @@
+import type { Metadata } from "next";
+
+// A 404 doesn't use the page's own generateMetadata, so without this the tab
+// would show the root layout's title, which names one specific tenant.
+export const metadata: Metadata = { title: "Tilbud", description: "Tilbud" };
+
 // Shown for any token that matches no quote - most often an old link whose
 // quote has since been replaced by a new version.
 export default function QuoteNotFound() {

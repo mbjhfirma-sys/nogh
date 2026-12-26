@@ -6,7 +6,7 @@ vi.mock("@/components/quotes/accept-reject-form", () => ({ AcceptRejectForm: () 
 
 import { getQuoteByToken } from "@/lib/data/quotes";
 import { generateMetadata } from "./page";
-import QuoteNotFound from "../not-found";
+import QuoteNotFound, { metadata as notFoundMetadata } from "../not-found";
 
 const props = (token: string) => ({ params: Promise.resolve({ token }) });
 
@@ -43,5 +43,6 @@ describe("public quote not-found page", () => {
     render(<QuoteNotFound />);
     expect(screen.getByRole("heading", { name: "Tilbuddet findes ikke" })).toBeInTheDocument();
     expect(screen.getByText(/nyere version/)).toBeInTheDocument();
+    expect(notFoundMetadata.title).toBe("Tilbud");
   });
 });
