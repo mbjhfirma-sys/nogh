@@ -378,6 +378,7 @@ export function WeekGrid({
           carpenters={carpenters}
           projects={projects}
           removedAssignments={removedAssignments}
+          entries={entries}
           onClose={() => setDialogState(null)}
           onSaved={(updated) => {
             setEntries((prev) => (prev.some((e) => e.id === updated.id) ? prev.map((e) => (e.id === updated.id ? updated : e)) : [...prev, updated]));

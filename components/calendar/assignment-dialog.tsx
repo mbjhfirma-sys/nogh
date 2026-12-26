@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { createScheduleEntryAction, moveScheduleEntryAction, deleteScheduleEntryAction } from "@/app/(owner)/kalender/actions";
+import { hasOverlappingEntry } from "@/lib/calendar-capacity";
 
 interface Carpenter {
   id: number;
@@ -38,6 +39,7 @@ export function AssignmentDialog({
   carpenters,
   projects,
   removedAssignments = [],
+  entries = [],
   onClose,
   onSaved,
   onDeleted,
@@ -46,6 +48,7 @@ export function AssignmentDialog({
   carpenters: Carpenter[];
   projects: Project[];
   removedAssignments?: { projectId: number; userId: number }[];
+  entries?: ScheduleEntry[];
   onClose: () => void;
   onSaved: (entry: ScheduleEntry) => void;
   onDeleted: (entryId: number) => void;
@@ -63,6 +66,15 @@ export function AssignmentDialog({
   // log time against it (ensureProjectAssignment never resurrects a
   // soft-removed row). Use Projekter's team panel to re-add them first.
   const isRemovedPair = removedAssignments.some((r) => r.projectId === projectId && r.userId === userId);
+
+  // Retrospective conflict detection already exists in the week grid's own
+  // "Konflikter" filter (lib/calendar-capacity.ts's findConflictingEntryIds) -
+  // this is the proactive counterpart, checked against the candidate shift's
+  // live field values as the owner edits them, before they ever save it.
+  const hasConflict = hasOverlappingEntry(
+    { id: isEdit ? state.entry.id : 0, userId, date, startTime, endTime },
+    entries
+  );
 
   async function handleSave() {
     try {
@@ -137,6 +149,11 @@ export function AssignmentDialog({
             <Input type="time" value={endTime} onChange={(e) => setEndTime(e.target.value)} />
           </div>
         </div>
+        {hasConflict && (
+          <p className="font-body-md text-body-md text-error">
+            Denne vagt overlapper en anden vagt for samme medarbejder. Den kan stadig gemmes, men tjek om det er med vilje.
+          </p>
+        )}
         {isRemovedPair && (
           <p className="font-body-md text-body-md text-error">
             Denne medarbejder er fjernet fra projektets team. Vagten kan oprettes, men medarbejderen får ikke adgang til at
