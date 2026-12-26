@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { and, desc, eq, like, lt, sql } from "drizzle-orm";
+import { and, desc, eq, like, lt, max, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { quotes, quoteLineItems, customers, customerAddresses, customerContacts, customerCommunications } from "@/db/schema";
 import { sendEmail } from "@/lib/email";
@@ -208,6 +208,18 @@ async function insertQuoteWithCopiedLineItems(
   return created;
 }
 
+/**
+ * Creates the next version of a quote and, in the same db.batch, revokes the
+ * customer link of every version still out for an answer: a "sent" row with a
+ * null accessToken means "superseded". That covers the source and also any
+ * newer sent version when branching from an older one - otherwise the customer
+ * could accept two versions of the same quote and create two projects.
+ *
+ * "sent" is checked in the update's own WHERE rather than on the row read
+ * above it, so a version the customer answers in the meantime keeps its token.
+ * Answered versions need no revoking (accept/reject already require "sent"),
+ * and keeping their token lets the old link still show the recorded answer.
+ */
 export async function createNewVersion(session: AppSession, quoteId: number): Promise<Quote> {
   requireOwner(session);
   const organizationId = session.user.organizationId;
@@ -226,19 +238,49 @@ export async function createNewVersion(session: AppSession, quoteId: number): Pr
     .where(and(eq(quoteLineItems.quoteId, quoteId), eq(quoteLineItems.organizationId, organizationId)))
     .orderBy(quoteLineItems.position);
 
-  return insertQuoteWithCopiedLineItems(
-    organizationId,
-    {
+  // Not source.version + 1: the source may be an older version with a newer
+  // one already branched from it.
+  const [{ maxVersion }] = await db
+    .select({ maxVersion: max(quotes.version) })
+    .from(quotes)
+    .where(and(eq(quotes.quoteNumber, source.quoteNumber), eq(quotes.organizationId, organizationId)));
+
+  const reserved = await db.execute<{ nextval: string }>(sql`select nextval('quotes_id_seq') as nextval`);
+  const id = Number(reserved.rows[0].nextval);
+
+  const insertStatement = db
+    .insert(quotes)
+    .values({
+      id,
       organizationId,
       customerId: source.customerId,
       customerAddressId: source.customerAddressId ?? undefined,
       quoteNumber: source.quoteNumber,
-      version: source.version + 1,
+      version: (maxVersion ?? source.version) + 1,
       title: source.title,
       discountPercent: source.discountPercent ?? undefined,
-    },
-    sourceItems
-  );
+    })
+    .returning();
+  const revokeStatement = db
+    .update(quotes)
+    .set({ accessToken: null, followUpAt: null, updatedAt: new Date() })
+    .where(
+      and(
+        eq(quotes.quoteNumber, source.quoteNumber),
+        eq(quotes.organizationId, organizationId),
+        eq(quotes.status, "sent")
+      )
+    );
+
+  const [[created]] =
+    sourceItems.length > 0
+      ? await db.batch([
+          insertStatement,
+          revokeStatement,
+          db.insert(quoteLineItems).values(copyLineItemValues(organizationId, id, sourceItems)),
+        ])
+      : await db.batch([insertStatement, revokeStatement]);
+  return created;
 }
 
 export async function getQuoteDetail(

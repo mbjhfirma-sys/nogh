@@ -372,6 +372,96 @@ describe("quotes data layer", () => {
     expect(originalDetail.lineItems[0].description).toBe("Tagsten");
   });
 
+  it("createNewVersion on a sent quote revokes the source's access token and follow-up", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const customer = await createTestCustomer({ organizationId: owner.organizationId });
+    cleanupCustomers.push(customer.id);
+    const session = ownerSession(owner);
+
+    const original = await createQuote(session, {
+      customerId: customer.id,
+      title: "Tilbud der afløses",
+      lineItems: [{ description: "Træ", quantity: 1, costPricePerUnit: 100, sellPricePerUnit: 150 }],
+    });
+    cleanupQuotes.push(original.id);
+    await markQuoteSent(original.id, "tok-superseded-by-version");
+    await db.update(quotes).set({ followUpAt: new Date() }).where(eq(quotes.id, original.id));
+
+    const v2 = await createNewVersion(session, original.id);
+    cleanupQuotes.push(v2.id);
+
+    const [source] = await db.select().from(quotes).where(eq(quotes.id, original.id));
+    expect(source.status).toBe("sent");
+    expect(source.accessToken).toBeNull();
+    expect(source.followUpAt).toBeNull();
+    await expect(acceptQuoteByToken("tok-superseded-by-version", "Kunde", "10.0.0.9")).rejects.toThrow();
+  });
+
+  it("createNewVersion revokes the source's token even when it has no line items to copy", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const customer = await createTestCustomer({ organizationId: owner.organizationId });
+    cleanupCustomers.push(customer.id);
+    const session = ownerSession(owner);
+
+    const original = await createQuote(session, { customerId: customer.id, title: "Uden linjer", lineItems: [] });
+    cleanupQuotes.push(original.id);
+    await markQuoteSent(original.id, "tok-superseded-no-lines");
+
+    const v2 = await createNewVersion(session, original.id);
+    cleanupQuotes.push(v2.id);
+
+    expect(v2.version).toBe(2);
+    const [source] = await db.select().from(quotes).where(eq(quotes.id, original.id));
+    expect(source.accessToken).toBeNull();
+  });
+
+  it("createNewVersion from an older version continues after the newest one, and revokes a newer version still out with the customer", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const customer = await createTestCustomer({ organizationId: owner.organizationId });
+    cleanupCustomers.push(customer.id);
+    const session = ownerSession(owner);
+
+    const v1 = await createQuote(session, { customerId: customer.id, title: "Forgrenet", lineItems: [] });
+    cleanupQuotes.push(v1.id);
+    await markQuoteSent(v1.id, "tok-branch-v1");
+    const v2 = await createNewVersion(session, v1.id);
+    cleanupQuotes.push(v2.id);
+    await markQuoteSent(v2.id, "tok-branch-v2");
+
+    const v3 = await createNewVersion(session, v1.id);
+    cleanupQuotes.push(v3.id);
+
+    expect(v3.version).toBe(3);
+    // Otherwise v2 and v3 could both be accepted, creating two projects.
+    expect(await getQuoteByToken("tok-branch-v2")).toBeNull();
+  });
+
+  it.each(["accepted", "rejected"] as const)(
+    "createNewVersion leaves an already-%s source's access token untouched",
+    async (status) => {
+      const owner = await createTestUser({ role: "owner" });
+      cleanupUsers.push(owner.id);
+      const customer = await createTestCustomer({ organizationId: owner.organizationId });
+      cleanupCustomers.push(customer.id);
+      const session = ownerSession(owner);
+
+      const original = await createQuote(session, { customerId: customer.id, title: "Besvaret", lineItems: [] });
+      cleanupQuotes.push(original.id);
+      await markQuoteSent(original.id, `tok-version-of-${status}`);
+      await db.update(quotes).set({ status }).where(eq(quotes.id, original.id));
+
+      const v2 = await createNewVersion(session, original.id);
+      cleanupQuotes.push(v2.id);
+
+      const [source] = await db.select().from(quotes).where(eq(quotes.id, original.id));
+      expect(source.status).toBe(status);
+      expect(source.accessToken).toBe(`tok-version-of-${status}`);
+    }
+  );
+
   it("refuses to create a new version of a draft quote", async () => {
     const owner = await createTestUser({ role: "owner" });
     cleanupUsers.push(owner.id);
