@@ -6,7 +6,7 @@ import { createTestUser, deleteTestUser } from "@/db/test-helpers";
 import { regeneratePublicFormKey } from "@/lib/data/settings";
 import { listInquiries } from "@/lib/data/customer-inquiries";
 import type { AppSession } from "@/lib/data/session";
-import { POST } from "./route";
+import { POST, OPTIONS } from "./route";
 
 const cleanupUsers: number[] = [];
 const cleanupOrgs: number[] = [];
@@ -76,5 +76,21 @@ describe("POST /api/public/inquiries/[formKey]", () => {
 
     const inquiries = await listInquiries(session);
     expect(inquiries.some((i) => i.subject === "Sjette")).toBe(false);
+  });
+
+  // The widget is embedded on the carpentry firm's own website - a different
+  // origin than this app - so without CORS headers the browser blocks the
+  // fetch entirely before this route's own anti-enumeration behavior even
+  // matters.
+  it("responds to a CORS preflight and allows cross-origin POSTs", async () => {
+    const preflight = await OPTIONS();
+    expect(preflight.headers.get("Access-Control-Allow-Origin")).toBe("*");
+    expect(preflight.headers.get("Access-Control-Allow-Methods")).toContain("POST");
+
+    const { key } = await setUpOrgWithKey();
+    const res = await POST(postRequest(key, { subject: "Nyt tag" }, "203.0.113.9"), {
+      params: Promise.resolve({ formKey: key }),
+    });
+    expect(res.headers.get("Access-Control-Allow-Origin")).toBe("*");
   });
 });

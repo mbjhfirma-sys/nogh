@@ -3,7 +3,22 @@ import { db } from "@/db";
 import { organizations, customerInquiries } from "@/db/schema";
 import { isRateLimited, registerSubmission } from "@/lib/public-inquiry-rate-limit";
 
-const OK_RESPONSE = Response.json({ ok: true }, { status: 200 });
+// The widget (public/inquiry-widget.js) runs on the carpentry firm's own
+// website - a different origin than this app - so without these headers the
+// browser blocks the fetch before this route's own anti-enumeration
+// behavior even matters. "*" is safe here: the endpoint takes no cookies and
+// is keyed solely by the opaque formKey in the URL, not by browser credentials.
+const CORS_HEADERS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type",
+};
+
+export async function OPTIONS(): Promise<Response> {
+  return new Response(null, { status: 204, headers: CORS_HEADERS });
+}
+
+const OK_RESPONSE = Response.json({ ok: true }, { status: 200, headers: CORS_HEADERS });
 
 /**
  * Public, session-less embeddable contact-form endpoint. No AppSession exists
