@@ -741,3 +741,45 @@ export const purchaseOrderLineItems = pgTable("purchase_order_line_items", {
   unitPrice: real("unit_price").notNull(),
   lineTotal: real("line_total").notNull(),
 });
+
+export const supplierInvoiceStatusEnum = pgEnum("supplier_invoice_status", ["pending_review", "approved", "rejected"]);
+
+// An uploaded supplier invoice PDF (Phase G), extracted by AI, matched to a
+// project/purchase order, and reviewed before becoming a permanent record.
+// supplierId/projectId/purchaseOrderId are all nullable - extraction/matching
+// can leave any of them unresolved (see lib/data/supplier-invoices.ts's
+// processUploadedInvoice), and that must never block creating the row or
+// reviewing it. rejectSupplierInvoice is a status change only (see Global
+// Constraints in the design doc) - never a delete, so blobUrl/filename and
+// every extracted field stay intact on a rejected row.
+export const supplierInvoices = pgTable("supplier_invoices", {
+  id: serial("id").primaryKey(),
+  organizationId: integer("organization_id").notNull().references(() => organizations.id),
+  supplierId: integer("supplier_id").references(() => suppliers.id),
+  projectId: integer("project_id").references(() => projects.id, { onDelete: "set null" }),
+  purchaseOrderId: integer("purchase_order_id").references(() => purchaseOrders.id, { onDelete: "set null" }),
+  blobUrl: text("blob_url").notNull(),
+  filename: text("filename").notNull(),
+  invoiceNumber: text("invoice_number"),
+  invoiceDate: date("invoice_date"),
+  extractedTotal: real("extracted_total"),
+  status: supplierInvoiceStatusEnum("status").notNull().default("pending_review"),
+  mismatchFlag: boolean("mismatch_flag").notNull().default(false),
+  duplicateOfId: integer("duplicate_of_id").references((): AnyPgColumn => supplierInvoices.id),
+  extractionFailed: boolean("extraction_failed").notNull().default(false),
+  reviewedBy: integer("reviewed_by").references(() => users.id, { onDelete: "set null" }),
+  reviewedAt: timestamp("reviewed_at"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
+// unitPrice/lineTotal here are extracted-or-manually-corrected values, never
+// snapshotted from a catalog item - a supplier invoice line has no catalog
+// link at all, unlike purchaseOrderLineItems.
+export const supplierInvoiceLineItems = pgTable("supplier_invoice_line_items", {
+  id: serial("id").primaryKey(),
+  supplierInvoiceId: integer("supplier_invoice_id").notNull().references(() => supplierInvoices.id, { onDelete: "cascade" }),
+  description: text("description").notNull(),
+  quantity: real("quantity").notNull(),
+  unitPrice: real("unit_price").notNull(),
+  lineTotal: real("line_total").notNull(),
+});

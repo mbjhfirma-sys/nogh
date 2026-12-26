@@ -21,6 +21,8 @@ import {
   supplierCatalogItems,
   purchaseOrders,
   purchaseOrderLineItems,
+  supplierInvoices,
+  supplierInvoiceLineItems,
 } from "./schema";
 import { hashPassword } from "@/lib/password";
 
@@ -155,6 +157,16 @@ export async function deleteTestPurchaseOrder(id: number) {
   await db.delete(purchaseOrders).where(eq(purchaseOrders.id, id));
 }
 
+// Line items first: supplierInvoiceLineItems.supplierInvoiceId cascades, but
+// a test may want to delete a supplier invoice directly regardless of its
+// duplicateOfId self-reference, so clear that first too (it has no onDelete,
+// i.e. restrict).
+export async function deleteTestSupplierInvoice(id: number) {
+  await db.delete(supplierInvoiceLineItems).where(eq(supplierInvoiceLineItems.supplierInvoiceId, id));
+  await db.update(supplierInvoices).set({ duplicateOfId: null }).where(eq(supplierInvoices.duplicateOfId, id));
+  await db.delete(supplierInvoices).where(eq(supplierInvoices.id, id));
+}
+
 export async function deleteTestOrganization(id: number) {
   // createOrganizationWithOwner (and db/seed.ts) now also seed roles for
   // every organization (see lib/data/roles.ts's seedDefaultRoles). Neither
@@ -169,6 +181,16 @@ export async function deleteTestOrganization(id: number) {
   }
   await db.delete(users).where(eq(users.organizationId, id));
   await db.delete(roles).where(eq(roles.organizationId, id));
+  // Supplier invoice line items, then invoices (clearing self-referencing
+  // duplicateOfId first), before purchase orders/suppliers - supplierInvoices
+  // references both with no onDelete (restrict), same reasoning as
+  // purchaseOrders.supplierId below.
+  const orgInvoices = await db.select({ id: supplierInvoices.id }).from(supplierInvoices).where(eq(supplierInvoices.organizationId, id));
+  for (const invoice of orgInvoices) {
+    await db.delete(supplierInvoiceLineItems).where(eq(supplierInvoiceLineItems.supplierInvoiceId, invoice.id));
+  }
+  await db.update(supplierInvoices).set({ duplicateOfId: null }).where(eq(supplierInvoices.organizationId, id));
+  await db.delete(supplierInvoices).where(eq(supplierInvoices.organizationId, id));
   // Purchase order line items, then purchase orders, before suppliers -
   // purchaseOrders.supplierId has no onDelete (restrict), so a lingering
   // order would block deleting its supplier below.
