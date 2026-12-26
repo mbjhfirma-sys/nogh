@@ -727,6 +727,7 @@ export const purchaseOrders = pgTable("purchase_orders", {
 // alter an already-placed order.
 export const purchaseOrderLineItems = pgTable("purchase_order_line_items", {
   id: serial("id").primaryKey(),
+  organizationId: integer("organization_id").notNull().references(() => organizations.id),
   purchaseOrderId: integer("purchase_order_id").notNull().references(() => purchaseOrders.id, { onDelete: "cascade" }),
   catalogItemId: integer("catalog_item_id").references(() => supplierCatalogItems.id, { onDelete: "set null" }),
   description: text("description").notNull(),

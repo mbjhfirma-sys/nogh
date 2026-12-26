@@ -10,7 +10,12 @@ import {
   updateMaterialRequest,
 } from "@/lib/data/materials";
 import { createSupplier, updateSupplier, deleteSupplier } from "@/lib/data/suppliers";
-import { createCatalogItem, deleteCatalogItem, listCatalogItemsForSupplier } from "@/lib/data/catalog";
+import {
+  createCatalogItem,
+  deleteCatalogItem,
+  listCatalogItemsForSupplier,
+  findBestPriceAcrossSuppliers,
+} from "@/lib/data/catalog";
 import { parseCatalogCsv, bulkImportCatalogItems } from "@/lib/data/catalog-import";
 import { autoDraftPurchaseOrders, advancePurchaseOrderStatus, getPurchaseOrder } from "@/lib/data/purchase-orders";
 import { notifyChange } from "@/lib/realtime";
@@ -100,6 +105,21 @@ export async function deleteCatalogItemAction(id: number): Promise<MaterialerAct
   revalidatePath("/materialer");
   notifyChange();
   return {};
+}
+
+export type SearchCatalogBestPriceResult = {
+  matches?: Awaited<ReturnType<typeof findBestPriceAcrossSuppliers>>;
+  error?: string;
+};
+
+export async function searchCatalogBestPriceAction(query: string): Promise<SearchCatalogBestPriceResult> {
+  const session = await requireOwnerSession();
+  try {
+    const matches = await findBestPriceAcrossSuppliers(session, query);
+    return { matches };
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : "Kunne ikke søge i kataloget" };
+  }
 }
 
 export type ListCatalogItemsResult = { items?: Awaited<ReturnType<typeof listCatalogItemsForSupplier>>; error?: string };

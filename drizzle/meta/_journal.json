@@ -253,6 +253,13 @@
       "when": 1798306387155,
       "tag": "0035_tiny_sleepwalker",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1798308718089,
+      "tag": "0036_fast_energizer",
+      "breakpoints": true
     }
   ]
 }

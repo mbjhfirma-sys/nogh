@@ -21,6 +21,7 @@ vi.mock("@/lib/data/catalog", () => ({
   createCatalogItem: vi.fn(),
   deleteCatalogItem: vi.fn(),
   listCatalogItemsForSupplier: vi.fn(),
+  findBestPriceAcrossSuppliers: vi.fn(),
 }));
 vi.mock("@/lib/data/catalog-import", () => ({
   parseCatalogCsv: vi.fn(),
@@ -43,9 +44,15 @@ import {
   autoDraftPurchaseOrdersAction,
   advancePurchaseOrderStatusAction,
   getPurchaseOrderAction,
+  searchCatalogBestPriceAction,
 } from "./actions";
 import { createSupplier, updateSupplier, deleteSupplier } from "@/lib/data/suppliers";
-import { createCatalogItem, deleteCatalogItem, listCatalogItemsForSupplier } from "@/lib/data/catalog";
+import {
+  createCatalogItem,
+  deleteCatalogItem,
+  listCatalogItemsForSupplier,
+  findBestPriceAcrossSuppliers,
+} from "@/lib/data/catalog";
 import { parseCatalogCsv, bulkImportCatalogItems } from "@/lib/data/catalog-import";
 import { autoDraftPurchaseOrders, advancePurchaseOrderStatus, getPurchaseOrder } from "@/lib/data/purchase-orders";
 
@@ -143,6 +150,22 @@ describe("listCatalogItemsForSupplierAction", () => {
     vi.mocked(listCatalogItemsForSupplier).mockResolvedValue([{ id: 1 }] as never);
     const result = await listCatalogItemsForSupplierAction(1);
     expect(result.items).toEqual([{ id: 1 }]);
+  });
+});
+
+describe("searchCatalogBestPriceAction", () => {
+  it("returns matches from findBestPriceAcrossSuppliers", async () => {
+    vi.mocked(findBestPriceAcrossSuppliers).mockResolvedValue([
+      { supplierId: 1, supplierName: "Stark Trælast", catalogItemId: 5, itemName: "Skrue 4x40", rawPrice: 1, effectivePrice: 1 },
+    ]);
+    const result = await searchCatalogBestPriceAction("Skrue 4x40");
+    expect(result.matches).toHaveLength(1);
+  });
+
+  it("returns an error when the data layer rejects", async () => {
+    vi.mocked(findBestPriceAcrossSuppliers).mockRejectedValue(new Error("Not authorized"));
+    const result = await searchCatalogBestPriceAction("X");
+    expect(result.error).toBe("Not authorized");
   });
 });
 

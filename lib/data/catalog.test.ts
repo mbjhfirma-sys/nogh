@@ -1,8 +1,8 @@
 import { describe, it, expect, afterEach } from "vitest";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
-import { organizations } from "@/db/schema";
-import { createTestUser, deleteTestUser } from "@/db/test-helpers";
+import { organizations, quoteLineItems, quotes } from "@/db/schema";
+import { createTestUser, deleteTestUser, createTestCustomer, deleteTestCustomer } from "@/db/test-helpers";
 import { createSupplier, deleteSupplier } from "./suppliers";
 import {
   createCatalogItem,
@@ -11,6 +11,7 @@ import {
   effectivePrice,
   findBestPriceAcrossSuppliers,
 } from "./catalog";
+import { createQuote } from "./quotes";
 import type { AppSession } from "./session";
 
 const cleanupUsers: number[] = [];
@@ -97,18 +98,62 @@ describe("createCatalogItem / listCatalogItemsForSupplier", () => {
   });
 });
 
+describe("deleteCatalogItem (link integrity)", () => {
+  it("sets a quote line item's catalogItemId to null, without touching the rest of the line, when the catalog item is deleted", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const supplier = await createSupplier(ownerSession(owner), { name: "Supplier" });
+    const item = await createCatalogItem(ownerSession(owner), { supplierId: supplier.id, name: "Skrue 4x40", unitPrice: 1 });
+    const customer = await createTestCustomer({ organizationId: owner.organizationId });
+
+    const quote = await createQuote(ownerSession(owner), {
+      customerId: customer.id,
+      title: "Test",
+      lineItems: [
+        {
+          description: "Skrue 4x40",
+          quantity: 10,
+          costPricePerUnit: 0.9,
+          sellPricePerUnit: 1.5,
+          catalogItemId: item.id,
+        },
+      ],
+    });
+
+    try {
+      await deleteCatalogItem(ownerSession(owner), item.id);
+
+      const [lineItem] = await db.select().from(quoteLineItems).where(eq(quoteLineItems.quoteId, quote.id));
+      expect(lineItem.catalogItemId).toBeNull();
+      expect(lineItem.description).toBe("Skrue 4x40");
+      expect(lineItem.costPricePerUnit).toBe(0.9);
+    } finally {
+      await db.delete(quoteLineItems).where(eq(quoteLineItems.quoteId, quote.id));
+      await db.delete(quotes).where(eq(quotes.id, quote.id));
+      await deleteTestCustomer(customer.id);
+      await deleteSupplier(ownerSession(owner), supplier.id);
+    }
+  });
+});
+
 describe("findBestPriceAcrossSuppliers", () => {
   it("surfaces the lowest effective price across suppliers for a matching name, normalized by whitespace/case", async () => {
     const owner = await createTestUser({ role: "owner" });
     cleanupUsers.push(owner.id);
     const supplierA = await createSupplier(ownerSession(owner), { name: "Supplier A" });
     const supplierB = await createSupplier(ownerSession(owner), { name: "Supplier B", discountPercent: 20 });
+    // A name unique to this test run (not the literal "Spunset 95mm" other
+    // test files' fixtures also use in this same default org) - a shared
+    // literal name collided across concurrently-running test files under
+    // full-suite load, since this exact-length assertion is sensitive to
+    // any extra matching row from another file.
+    const itemName = `Spunset 95mm (${Math.random().toString(36).slice(2, 10)})`;
 
     try {
-      await createCatalogItem(ownerSession(owner), { supplierId: supplierA.id, name: "Spunset 95mm", unitPrice: 100 });
-      await createCatalogItem(ownerSession(owner), { supplierId: supplierB.id, name: " spunset 95mm ", unitPrice: 120 });
+      await createCatalogItem(ownerSession(owner), { supplierId: supplierA.id, name: itemName, unitPrice: 100 });
+      await createCatalogItem(ownerSession(owner), { supplierId: supplierB.id, name: ` ${itemName.toLowerCase()} `, unitPrice: 120 });
 
-      const results = await findBestPriceAcrossSuppliers(ownerSession(owner), "Spunset 95mm");
+      const results = await findBestPriceAcrossSuppliers(ownerSession(owner), itemName);
       expect(results).toHaveLength(2);
       expect(results[0].supplierName).toBe("Supplier B");
       expect(results[0].effectivePrice).toBe(96);
@@ -127,7 +172,7 @@ describe("findBestPriceAcrossSuppliers", () => {
 
     try {
       await createCatalogItem(ownerSession(owner), { supplierId: supplier.id, name: "Spunset 95mm", unitPrice: 100 });
-      const results = await findBestPriceAcrossSuppliers(ownerSession(owner), "Spunset 120mm");
+      const results = await findBestPriceAcrossSuppliers(ownerSession(owner), `Query that matches nothing (${Math.random()})`);
       expect(results).toHaveLength(0);
     } finally {
       await deleteSupplier(ownerSession(owner), supplier.id);
@@ -144,9 +189,15 @@ describe("findBestPriceAcrossSuppliers", () => {
     cleanupUsers.push(ownerB.id);
     const supplierB = await createSupplier(ownerSession(ownerB), { name: "Supplier B" });
 
+    // A name unique to this test (not "Spunset 95mm", which other test files
+    // in the default org also use) - a shared literal name briefly collided
+    // across concurrently-running test files under full-suite load, since
+    // ownerA here sits in the same default org those other fixtures use.
+    const uniqueName = `Org-boundary-test-item-${Math.random().toString(36).slice(2, 10)}`;
+
     try {
-      await createCatalogItem(ownerSession(ownerB), { supplierId: supplierB.id, name: "Spunset 95mm", unitPrice: 50 });
-      const results = await findBestPriceAcrossSuppliers(ownerSession(ownerA), "Spunset 95mm");
+      await createCatalogItem(ownerSession(ownerB), { supplierId: supplierB.id, name: uniqueName, unitPrice: 50 });
+      const results = await findBestPriceAcrossSuppliers(ownerSession(ownerA), uniqueName);
       expect(results).toHaveLength(0);
     } finally {
       await deleteSupplier(ownerSession(ownerB), supplierB.id);

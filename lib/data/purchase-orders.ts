@@ -63,6 +63,7 @@ export async function createPurchaseOrder(
   if (data.lineItems.length > 0) {
     await db.insert(purchaseOrderLineItems).values(
       data.lineItems.map((item) => ({
+        organizationId: session.user.organizationId,
         purchaseOrderId: po.id,
         catalogItemId: item.catalogItemId ?? null,
         description: item.description,

@@ -131,12 +131,20 @@ describe("autoDraftPurchaseOrders", () => {
     const project = await createTestProject({ organizationId: owner.organizationId });
     cleanupProjects.push(project.id);
 
-    await createCatalogItem(ownerSession(owner), { supplierId: supplier.id, name: "Spunset 95mm", unitPrice: 100 });
-    await createCatalogItem(ownerSession(owner), { supplierId: supplierB.id, name: "Søm 3x80", unitPrice: 50 });
+    // Names unique to this test run - a literal shared name (e.g. "Spunset
+    // 95mm") collided with other test files' own fixtures in this same
+    // default org under full-suite concurrency, breaking this test's exact
+    // length/supplier assertions.
+    const suffix = Math.random().toString(36).slice(2, 10);
+    const itemNameA = `Spunset 95mm (${suffix})`;
+    const itemNameB = `Søm 3x80 (${suffix})`;
 
-    const requestA = await requestMaterial(ownerSession(owner), project.id, { item: "Spunset 95mm", quantity: "10 stk" });
+    await createCatalogItem(ownerSession(owner), { supplierId: supplier.id, name: itemNameA, unitPrice: 100 });
+    await createCatalogItem(ownerSession(owner), { supplierId: supplierB.id, name: itemNameB, unitPrice: 50 });
+
+    const requestA = await requestMaterial(ownerSession(owner), project.id, { item: itemNameA, quantity: "10 stk" });
     await decideMaterialRequest(ownerSession(owner), requestA.id, "approved");
-    const requestB = await requestMaterial(ownerSession(owner), project.id, { item: "Søm 3x80", quantity: "4 kg" });
+    const requestB = await requestMaterial(ownerSession(owner), project.id, { item: itemNameB, quantity: "4 kg" });
     await decideMaterialRequest(ownerSession(owner), requestB.id, "approved");
 
     let createdOrderIds: number[] = [];
@@ -178,10 +186,11 @@ describe("autoDraftPurchaseOrders", () => {
     const project = await createTestProject({ organizationId: owner.organizationId });
     cleanupProjects.push(project.id);
 
-    await createCatalogItem(ownerSession(owner), { supplierId: supplier.id, name: "Spunset 95mm", unitPrice: 100 });
+    const itemName = `Spunset 95mm (${Math.random().toString(36).slice(2, 10)})`;
+    await createCatalogItem(ownerSession(owner), { supplierId: supplier.id, name: itemName, unitPrice: 100 });
 
-    const pending = await requestMaterial(ownerSession(owner), project.id, { item: "Spunset 95mm", quantity: "1" });
-    const rejectedRequest = await requestMaterial(ownerSession(owner), project.id, { item: "Spunset 95mm", quantity: "1" });
+    const pending = await requestMaterial(ownerSession(owner), project.id, { item: itemName, quantity: "1" });
+    const rejectedRequest = await requestMaterial(ownerSession(owner), project.id, { item: itemName, quantity: "1" });
     await decideMaterialRequest(ownerSession(owner), rejectedRequest.id, "rejected");
     void pending;
 

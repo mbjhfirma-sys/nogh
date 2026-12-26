@@ -172,13 +172,7 @@ export async function deleteTestOrganization(id: number) {
   // Purchase order line items, then purchase orders, before suppliers -
   // purchaseOrders.supplierId has no onDelete (restrict), so a lingering
   // order would block deleting its supplier below.
-  const orgPurchaseOrders = await db
-    .select({ id: purchaseOrders.id })
-    .from(purchaseOrders)
-    .where(eq(purchaseOrders.organizationId, id));
-  for (const po of orgPurchaseOrders) {
-    await db.delete(purchaseOrderLineItems).where(eq(purchaseOrderLineItems.purchaseOrderId, po.id));
-  }
+  await db.delete(purchaseOrderLineItems).where(eq(purchaseOrderLineItems.organizationId, id));
   await db.delete(purchaseOrders).where(eq(purchaseOrders.organizationId, id));
   // Catalog items before suppliers (supplierId has no onDelete cascade from
   // this direction when deleted by organizationId rather than by

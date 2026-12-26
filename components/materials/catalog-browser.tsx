@@ -9,8 +9,18 @@ import {
   createCatalogItemAction,
   deleteCatalogItemAction,
   listCatalogItemsForSupplierAction,
+  searchCatalogBestPriceAction,
 } from "@/app/(owner)/materialer/actions";
 import { CatalogImportDialog } from "./catalog-import-dialog";
+
+interface BestPriceMatch {
+  supplierId: number;
+  supplierName: string;
+  catalogItemId: number;
+  itemName: string;
+  rawPrice: number;
+  effectivePrice: number;
+}
 
 interface Supplier {
   id: number;
@@ -38,6 +48,24 @@ export function CatalogBrowser({ suppliers }: { suppliers: Supplier[] }) {
   const formRef = useRef<HTMLFormElement>(null);
   const router = useRouter();
   const { showToast } = useToast();
+
+  const [bestPriceQuery, setBestPriceQuery] = useState("");
+  const [bestPriceResults, setBestPriceResults] = useState<BestPriceMatch[] | null>(null);
+  const [bestPricePending, setBestPricePending] = useState(false);
+
+  async function handleBestPriceSearch() {
+    setBestPricePending(true);
+    try {
+      const result = await searchCatalogBestPriceAction(bestPriceQuery);
+      if (result.error) {
+        showToast(result.error, "error");
+        return;
+      }
+      setBestPriceResults(result.matches ?? []);
+    } finally {
+      setBestPricePending(false);
+    }
+  }
 
   async function loadItems(id: number) {
     setLoading(true);
@@ -74,7 +102,39 @@ export function CatalogBrowser({ suppliers }: { suppliers: Supplier[] }) {
   }
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
+      <div className="bg-surface-container-lowest border border-surface-variant rounded-xl p-4 space-y-3">
+        <h3 className="font-label-md text-label-md text-on-surface-variant uppercase">Søg bedste pris på tværs af leverandører</h3>
+        <div className="flex flex-wrap gap-2">
+          <Input
+            aria-label="Søg bedste pris"
+            placeholder="Varenavn"
+            value={bestPriceQuery}
+            onChange={(e) => setBestPriceQuery(e.target.value)}
+            className="flex-1 min-w-[180px]"
+          />
+          <Button type="button" onClick={handleBestPriceSearch} disabled={bestPricePending || !bestPriceQuery.trim()}>
+            {bestPricePending ? "Søger…" : "Søg"}
+          </Button>
+        </div>
+        {bestPriceResults && bestPriceResults.length === 0 && (
+          <p className="font-body-md text-body-md text-on-surface-variant">Ingen varer fundet med det navn.</p>
+        )}
+        {bestPriceResults && bestPriceResults.length > 0 && (
+          <div className="rounded-lg border border-surface-variant divide-y divide-surface-variant">
+            {bestPriceResults.map((match) => (
+              <div key={match.catalogItemId} className="flex items-center justify-between gap-3 p-3">
+                <div>
+                  <p className="font-body-md text-body-md text-on-surface">{match.itemName}</p>
+                  <p className="font-label-md text-label-md text-on-surface-variant">{match.supplierName}</p>
+                </div>
+                <p className="font-body-md text-body-md text-on-surface font-medium whitespace-nowrap">{formatPrice(match.effectivePrice)} kr.</p>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
       <div className="flex flex-wrap items-center gap-3 justify-between">
         <select
           value={supplierId ?? ""}
