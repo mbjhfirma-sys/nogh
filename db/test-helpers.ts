@@ -23,6 +23,8 @@ import {
   purchaseOrderLineItems,
   supplierInvoices,
   supplierInvoiceLineItems,
+  invoices,
+  invoiceLineItems,
 } from "./schema";
 import { hashPassword } from "@/lib/password";
 
@@ -167,6 +169,14 @@ export async function deleteTestSupplierInvoice(id: number) {
   await db.delete(supplierInvoices).where(eq(supplierInvoices.id, id));
 }
 
+// Line items first: invoiceLineItems.invoiceId cascades, but a test may
+// want to delete an invoice directly regardless of status, mirroring
+// deleteTestPurchaseOrder/deleteTestSupplierInvoice's own convention.
+export async function deleteTestInvoice(id: number) {
+  await db.delete(invoiceLineItems).where(eq(invoiceLineItems.invoiceId, id));
+  await db.delete(invoices).where(eq(invoices.id, id));
+}
+
 export async function deleteTestOrganization(id: number) {
   // createOrganizationWithOwner (and db/seed.ts) now also seed roles for
   // every organization (see lib/data/roles.ts's seedDefaultRoles). Neither
@@ -181,6 +191,10 @@ export async function deleteTestOrganization(id: number) {
   }
   await db.delete(users).where(eq(users.organizationId, id));
   await db.delete(roles).where(eq(roles.organizationId, id));
+  // Customer-facing invoice line items, then invoices - organization-scoped
+  // cleanup, same convention as every other table below.
+  await db.delete(invoiceLineItems).where(eq(invoiceLineItems.organizationId, id));
+  await db.delete(invoices).where(eq(invoices.organizationId, id));
   // Supplier invoice line items, then invoices (clearing self-referencing
   // duplicateOfId first), before purchase orders/suppliers - supplierInvoices
   // references both with no onDelete (restrict), same reasoning as

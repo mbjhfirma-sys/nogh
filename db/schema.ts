@@ -64,6 +64,14 @@ export const organizations = pgTable("organizations", {
   // same shape as quotes.accessToken: null until the owner first opens the
   // embed-code panel, regenerable to invalidate a previously embedded copy.
   publicFormKey: text("public_form_key").unique(),
+  // Customer-facing billing rates for generateInvoiceFromProject (Phase H) -
+  // null until the owner sets both in Indstillinger; generating an invoice
+  // from a project (rather than from an already-priced quote) is refused
+  // until then rather than inventing a rate. Distinct from userCostRates,
+  // which is the firm's internal pay-the-carpenter cost, never shown to a
+  // customer. See lib/data/invoices.ts.
+  defaultHourlyBillingRate: real("default_hourly_billing_rate"),
+  defaultMaterialMarkupPercent: real("default_material_markup_percent"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
@@ -784,3 +792,64 @@ export const supplierInvoiceLineItems = pgTable("supplier_invoice_line_items", {
   unitPrice: real("unit_price").notNull(),
   lineTotal: real("line_total").notNull(),
 });
+
+export const invoiceStatusEnum = pgEnum("invoice_status", ["draft", "sent", "paid", "overdue", "void"]);
+
+// A customer-facing invoice (Phase H), generated from an accepted quote
+// (quoteId set) or directly from a project's logged hours/materials
+// (quoteId null) - see lib/data/invoices.ts's generateInvoiceFromQuote/
+// generateInvoiceFromProject. accessToken/sentAt-equivalent fields mirror
+// quotes' own token-based customer-facing link pattern exactly.
+// externalAccountingId is an unused placeholder today, reserved for a
+// future real QuickBooks/Xero sync job to record "this is QBO/Xero invoice
+// X" without a schema change (see the design doc's scope correction) - no
+// write path in this phase ever sets it.
+export const invoices = pgTable(
+  "invoices",
+  {
+    id: serial("id").primaryKey(),
+    organizationId: integer("organization_id").notNull().references(() => organizations.id),
+    customerId: integer("customer_id").notNull().references(() => customers.id),
+    projectId: integer("project_id").references(() => projects.id, { onDelete: "set null" }),
+    quoteId: integer("quote_id").references(() => quotes.id, { onDelete: "set null" }),
+    invoiceNumber: text("invoice_number").notNull(),
+    status: invoiceStatusEnum("status").notNull().default("draft"),
+    issuedAt: date("issued_at"),
+    dueAt: date("due_at"),
+    paidAt: timestamp("paid_at"),
+    accessToken: text("access_token").unique(),
+    lastReminderAt: timestamp("last_reminder_at"),
+    reminderCount: integer("reminder_count").notNull().default(0),
+    externalAccountingId: text("external_accounting_id"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => ({
+    organizationIdIdx: index("invoices_organization_id_idx").on(t.organizationId),
+  })
+);
+
+// sourceHoursEntryId/sourceMaterialId are only ever set by
+// generateInvoiceFromProject, to mark which timeEntries/materialRequests
+// row a line was generated from - this is the entire "since last invoice"
+// guard (see the design doc): a later generation call excludes anything
+// already referenced here. Both null for a line copied from a quote
+// (generateInvoiceFromQuote) or typed manually.
+export const invoiceLineItems = pgTable(
+  "invoice_line_items",
+  {
+    id: serial("id").primaryKey(),
+    organizationId: integer("organization_id").notNull().references(() => organizations.id),
+    invoiceId: integer("invoice_id").notNull().references(() => invoices.id, { onDelete: "cascade" }),
+    position: integer("position").notNull(),
+    description: text("description").notNull(),
+    quantity: real("quantity").notNull(),
+    costPricePerUnit: real("cost_price_per_unit").notNull(),
+    sellPricePerUnit: real("sell_price_per_unit").notNull(),
+    sourceHoursEntryId: integer("source_hours_entry_id").references(() => timeEntries.id, { onDelete: "set null" }),
+    sourceMaterialId: integer("source_material_id").references(() => materialRequests.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => ({
+    invoiceIdIdx: index("invoice_line_items_invoice_id_idx").on(t.invoiceId),
+  })
+);
