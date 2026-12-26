@@ -1,5 +1,9 @@
 import { auth } from "@/auth";
+import { db } from "@/db";
+import { organizations } from "@/db/schema";
+import { eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
+import { resolveSlugFromHost } from "@/lib/tenant-host";
 
 const OWNER_PREFIXES = [
   "/dashboard",
@@ -47,21 +51,37 @@ function matchesPrefix(pathname: string, prefixes: string[]): boolean {
   return prefixes.some((p) => pathname === p || pathname.startsWith(`${p}/`));
 }
 
-export default auth((req) => {
+export default auth(async (req) => {
+  // Subdomain-to-organization resolution. A null slug means a no-tenant host
+  // (bare domain, www, localhost) - fall through to the existing pathname
+  // logic completely unchanged, using the request's original headers as-is.
+  // A non-null slug must match a real organization or the request 404s
+  // before any of the pathname/auth logic below ever runs.
+  const slug = resolveSlugFromHost(req.headers.get("host"));
+  let requestHeaders = req.headers;
+  if (slug !== null) {
+    const [org] = await db.select({ slug: organizations.slug }).from(organizations).where(eq(organizations.slug, slug)).limit(1);
+    if (!org) {
+      return new NextResponse(null, { status: 404 });
+    }
+    requestHeaders = new Headers(req.headers);
+    requestHeaders.set("x-org-slug", org.slug);
+  }
+
   const { pathname } = req.nextUrl;
   const isOwnerRoute = matchesPrefix(pathname, OWNER_PREFIXES);
   const isCarpenterRoute = matchesPrefix(pathname, CARPENTER_PREFIXES);
   const isPublicRoute = PUBLIC_PATHS.includes(pathname) || matchesPrefix(pathname, PUBLIC_PREFIXES);
 
   if (!req.auth) {
-    if (pathname === "/login") return NextResponse.next();
+    if (pathname === "/login") return NextResponse.next({ request: { headers: requestHeaders } });
     // Genuinely public, unauthenticated customer-facing accept/reject page
     // (Task 13) and its /pdf sub-route - both live under this one prefix,
     // so a single startsWith check covers both. Structurally mirrors the
     // "/login" special case right above: an early return that takes
     // priority over the redirect-to-login below.
-    if (pathname.startsWith("/tilbud-svar/")) return NextResponse.next();
-    if (isPublicRoute) return NextResponse.next();
+    if (pathname.startsWith("/tilbud-svar/")) return NextResponse.next({ request: { headers: requestHeaders } });
+    if (isPublicRoute) return NextResponse.next({ request: { headers: requestHeaders } });
     return NextResponse.redirect(new URL("/login", req.url));
   }
 
@@ -73,9 +93,9 @@ export default auth((req) => {
     return NextResponse.redirect(new URL("/dashboard", req.url));
   }
 
-  return NextResponse.next();
+  return NextResponse.next({ request: { headers: requestHeaders } });
 });
 
 export const config = {
-  matcher: ["/((?!api|_next/static|_next/image|favicon.ico|icon.svg|logo.svg|login).*)"],
+  matcher: ["/((?!api|_next/static|_next/image|favicon.ico|icon.svg|logo.svg).*)"],
 };
