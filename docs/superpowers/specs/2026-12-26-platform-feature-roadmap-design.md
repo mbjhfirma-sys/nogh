@@ -153,12 +153,22 @@ role see economy data" — building those first and retrofitting
 permissions later would mean touching every one of them twice.
 
 ### Phase B — Quote upgrades: AI drafting + tracked send
-Building on tilbud-foundation's existing versioning/accept-link/PDF work:
-AI-assisted line drafting from a price catalog or free-text job
-description (Claude API, read-only against the org's own price list —
-mirroring Mester AI's stated read-only trust boundary), open/view tracking
-on the accept link, multiple visual templates, margin-hidden-from-customer
-line display, and grouped line-item sections. Highest revenue leverage —
+Building on tilbud-foundation's existing versioning/accept-link/PDF work
+(confirmed by reading `db/schema.ts`: `quoteLineItems` already has
+separate `costPricePerUnit`/`sellPricePerUnit` per line, so
+margin-hidden-from-customer display is mostly a read-side UI decision,
+not a schema change — but there is no `accessToken`-view-tracking column
+and no grouping/section concept on line items yet, so those two are real
+schema gaps). **Sequencing correction, found reading the live schema**:
+there is no price-catalog/materials table yet (that's Phase F) — AI
+drafting in this phase should draft from a free-text job description
+using the organization's own *past quote line items* (queried by
+similar description/category) as its price reference, not a formal
+catalog. This makes Phase B genuinely independent of Phase F rather than
+secretly depending on it; re-evaluate drafting-from-catalog as a Phase B
+follow-up once Phase F ships, not as a blocking prerequisite now. Open/view
+tracking on the accept link, multiple visual templates, and grouped
+line-item sections remain as before. Highest revenue leverage —
 quotes are the top-of-funnel moment — and the smallest true gap of any
 major area since the base module already ships.
 
