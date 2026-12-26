@@ -1,6 +1,13 @@
 import { describe, it, expect, afterEach } from "vitest";
 import { eq } from "drizzle-orm";
-import { createTestUser, createTestProject, deleteTestUser, deleteTestProject, deleteAllQaChecklistsForProject } from "@/db/test-helpers";
+import {
+  createTestUser,
+  createTestProject,
+  deleteTestUser,
+  deleteTestProject,
+  deleteAllQaChecklistsForProject,
+  deleteAllPhotosForProject,
+} from "@/db/test-helpers";
 import { qaChecklists } from "@/db/schema";
 import { db } from "@/db";
 import {
@@ -9,8 +16,12 @@ import {
   getChecklistDetail,
   listChecklistsForProject,
   createNewChecklistVersion,
+  sendQaChecklist,
+  getQaChecklistByToken,
+  signQaChecklistByToken,
   QA_CHECKLIST_NOT_DRAFT,
 } from "./qa-checklists";
+import { createProjectPhoto, updatePhotoTag } from "./photos";
 import type { AppSession } from "./session";
 
 const cleanupUsers: number[] = [];
@@ -19,6 +30,7 @@ const cleanupProjects: number[] = [];
 afterEach(async () => {
   const projectIds = cleanupProjects.splice(0);
   await Promise.all(projectIds.map(deleteAllQaChecklistsForProject));
+  await Promise.all(projectIds.map(deleteAllPhotosForProject));
   await Promise.all(projectIds.map(deleteTestProject));
   await Promise.all(cleanupUsers.splice(0).map(deleteTestUser));
 });
@@ -153,6 +165,87 @@ describe("createNewChecklistVersion", () => {
     await db.update(qaChecklists).set({ status: "sent" }).where(eq(qaChecklists.id, checklist.id));
 
     await expect(createNewChecklistVersion(sessionFor(carpenter), checklist.id)).rejects.toThrow("Not authorized");
+  });
+});
+
+describe("sendQaChecklist", () => {
+  it("refuses to send with an unphotographed item, naming it", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const project = await createTestProject();
+    cleanupProjects.push(project.id);
+
+    const checklist = await createQaChecklist(sessionFor(owner), project.id);
+    await addChecklistItem(sessionFor(owner), checklist.id, "Tjek fundament");
+    await expect(sendQaChecklist(sessionFor(owner), checklist.id)).rejects.toThrow(/Tjek fundament/);
+  });
+
+  it("succeeds once every item has at least one tagged photo", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const project = await createTestProject();
+    cleanupProjects.push(project.id);
+
+    const checklist = await createQaChecklist(sessionFor(owner), project.id);
+    const item = await addChecklistItem(sessionFor(owner), checklist.id, "Tjek fundament");
+    const photo = await createProjectPhoto(sessionFor(owner), project.id, { blobUrl: "https://example/a.jpg" });
+    await updatePhotoTag(sessionFor(owner), photo.id, { qaStatus: "ok", checklistItemId: item.id });
+
+    const sent = await sendQaChecklist(sessionFor(owner), checklist.id);
+    expect(sent.status).toBe("sent");
+    expect(sent.accessToken).not.toBeNull();
+  });
+
+  it("is owner-only", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const carpenter = await createTestUser({ role: "carpenter" });
+    cleanupUsers.push(carpenter.id);
+    const project = await createTestProject();
+    cleanupProjects.push(project.id);
+    const checklist = await createQaChecklist(sessionFor(owner), project.id);
+
+    await expect(sendQaChecklist(sessionFor(carpenter), checklist.id)).rejects.toThrow("Not authorized");
+  });
+});
+
+describe("getQaChecklistByToken / signQaChecklistByToken", () => {
+  it("getQaChecklistByToken returns null for an unknown token", async () => {
+    expect(await getQaChecklistByToken("not-a-real-token")).toBeNull();
+  });
+
+  it("getQaChecklistByToken returns the checklist with items and their tagged photos", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const project = await createTestProject();
+    cleanupProjects.push(project.id);
+
+    const checklist = await createQaChecklist(sessionFor(owner), project.id);
+    const item = await addChecklistItem(sessionFor(owner), checklist.id, "Tjek fundament");
+    const photo = await createProjectPhoto(sessionFor(owner), project.id, { blobUrl: "https://example/a.jpg" });
+    await updatePhotoTag(sessionFor(owner), photo.id, { qaStatus: "ok", checklistItemId: item.id });
+    const sent = await sendQaChecklist(sessionFor(owner), checklist.id);
+
+    const byToken = await getQaChecklistByToken(sent.accessToken!);
+    expect(byToken?.projectName).toBe(project.name);
+    expect(byToken?.items).toHaveLength(1);
+    expect(byToken?.items[0].photos.map((p) => p.id)).toEqual([photo.id]);
+  });
+
+  it("signQaChecklistByToken is exactly-once", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const project = await createTestProject();
+    cleanupProjects.push(project.id);
+
+    const checklist = await createQaChecklist(sessionFor(owner), project.id);
+    const item = await addChecklistItem(sessionFor(owner), checklist.id, "Tjek fundament");
+    const photo = await createProjectPhoto(sessionFor(owner), project.id, { blobUrl: "https://example/a.jpg" });
+    await updatePhotoTag(sessionFor(owner), photo.id, { qaStatus: "ok", checklistItemId: item.id });
+    const sent = await sendQaChecklist(sessionFor(owner), checklist.id);
+
+    await signQaChecklistByToken(sent.accessToken!, "Kunde Navn", "1.2.3.4");
+    await expect(signQaChecklistByToken(sent.accessToken!, "Kunde Navn", "1.2.3.4")).rejects.toThrow();
   });
 });
 

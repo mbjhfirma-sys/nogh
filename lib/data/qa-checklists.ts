@@ -1,8 +1,10 @@
+import { randomBytes } from "node:crypto";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
-import { qaChecklists, qaChecklistItems } from "@/db/schema";
+import { qaChecklists, qaChecklistItems, projectPhotos, projects, organizations } from "@/db/schema";
 import type { AppSession } from "./session";
 import { getProjectDetail } from "./projects";
+import type { ProjectPhoto } from "./photos";
 
 function requireOwner(session: AppSession) {
   if (session.user.role !== "owner") {
@@ -10,7 +12,16 @@ function requireOwner(session: AppSession) {
   }
 }
 
+/** The name a QA report is shown under - mirrors lib/data/quotes.ts's own resolveOrganizationName, duplicated per its own file-local convention. */
+async function resolveOrganizationName(organizationId: number): Promise<string> {
+  const [organization] = await db.select({ name: organizations.name }).from(organizations).where(eq(organizations.id, organizationId)).limit(1);
+  return organization.name;
+}
+
 export const QA_CHECKLIST_NOT_DRAFT = "Kun kladder kan redigeres";
+
+/** Written for the customer to read - the public sign action shows this one message as-is. */
+export const QA_CHECKLIST_RESPONSE_INVALID = "Rapporten kan ikke findes, eller er allerede underskrevet";
 
 export type QaChecklist = typeof qaChecklists.$inferSelect;
 export type QaChecklistItem = typeof qaChecklistItems.$inferSelect;
@@ -107,6 +118,115 @@ export async function createNewChecklistVersion(session: AppSession, checklistId
   }
 
   return created;
+}
+
+export async function sendQaChecklist(session: AppSession, checklistId: number): Promise<QaChecklist> {
+  requireOwner(session);
+  const organizationId = session.user.organizationId;
+  await requireDraftChecklist(checklistId, organizationId);
+
+  const items = await db
+    .select()
+    .from(qaChecklistItems)
+    .where(and(eq(qaChecklistItems.checklistId, checklistId), eq(qaChecklistItems.organizationId, organizationId)))
+    .orderBy(qaChecklistItems.position);
+
+  if (items.length > 0) {
+    const taggedPhotos = await db
+      .select({ checklistItemId: projectPhotos.checklistItemId })
+      .from(projectPhotos)
+      .where(
+        and(
+          eq(projectPhotos.organizationId, organizationId),
+          inArray(
+            projectPhotos.checklistItemId,
+            items.map((item) => item.id)
+          )
+        )
+      );
+    const taggedItemIds = new Set(taggedPhotos.map((p) => p.checklistItemId));
+    const missing = items.filter((item) => !taggedItemIds.has(item.id));
+    if (missing.length > 0) {
+      throw new Error(`Følgende punkter mangler billeder: ${missing.map((item) => item.description).join(", ")}`);
+    }
+  }
+
+  const accessToken = randomBytes(32).toString("base64url");
+  const [sent] = await db
+    .update(qaChecklists)
+    .set({ status: "sent", accessToken, sentAt: new Date() })
+    .where(eq(qaChecklists.id, checklistId))
+    .returning();
+  return sent;
+}
+
+/**
+ * Public, token-only lookup for the customer-facing e-signature page
+ * (Task 3) - deliberately takes no AppSession, mirroring getQuoteByToken's
+ * own doc comment in lib/data/quotes.ts: the opaque accessToken is the sole
+ * authorization boundary. Resolves (read-only) for an already-signed
+ * checklist too, so a re-clicked link shows "already signed" rather than a
+ * dead link.
+ */
+export async function getQaChecklistByToken(
+  token: string
+): Promise<
+  | (QaChecklist & {
+      items: (QaChecklistItem & { photos: ProjectPhoto[] })[];
+      projectName: string;
+      organizationName: string;
+    })
+  | null
+> {
+  const [checklist] = await db.select().from(qaChecklists).where(eq(qaChecklists.accessToken, token)).limit(1);
+  if (!checklist) return null;
+
+  const items = await db
+    .select()
+    .from(qaChecklistItems)
+    .where(and(eq(qaChecklistItems.checklistId, checklist.id), eq(qaChecklistItems.organizationId, checklist.organizationId)))
+    .orderBy(qaChecklistItems.position);
+
+  const photos =
+    items.length > 0
+      ? await db
+          .select()
+          .from(projectPhotos)
+          .where(
+            and(
+              eq(projectPhotos.organizationId, checklist.organizationId),
+              inArray(
+                projectPhotos.checklistItemId,
+                items.map((item) => item.id)
+              )
+            )
+          )
+      : [];
+
+  const itemsWithPhotos = items.map((item) => ({
+    ...item,
+    photos: photos.filter((photo) => photo.checklistItemId === item.id),
+  }));
+
+  const [project] = await db.select({ name: projects.name }).from(projects).where(eq(projects.id, checklist.projectId)).limit(1);
+  const organizationName = await resolveOrganizationName(checklist.organizationId);
+
+  return { ...checklist, items: itemsWithPhotos, projectName: project?.name ?? "", organizationName };
+}
+
+/**
+ * Same guarded-update, exactly-once pattern as acceptQuoteByToken in
+ * lib/data/quotes.ts (`WHERE accessToken = ? AND status = 'sent'`), minus
+ * the createProject step - signing never creates anything.
+ */
+export async function signQaChecklistByToken(token: string, signedByName: string, signedByIp: string): Promise<QaChecklist> {
+  const [signed] = await db
+    .update(qaChecklists)
+    .set({ status: "signed", signedAt: new Date(), signedByName, signedByIp })
+    .where(and(eq(qaChecklists.accessToken, token), eq(qaChecklists.status, "sent")))
+    .returning();
+  if (!signed) throw new Error(QA_CHECKLIST_RESPONSE_INVALID);
+  return signed;
 }
 
 export async function getChecklistDetail(

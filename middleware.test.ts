@@ -71,6 +71,12 @@ describe("middleware", () => {
       expect(res.headers.get("location")).toBeNull();
     });
 
+    it("is let through to /qa-underskrift/[token] without a redirect", async () => {
+      const res = await callMiddleware("/qa-underskrift/abc123", null);
+      expect(res.status).toBe(200);
+      expect(res.headers.get("location")).toBeNull();
+    });
+
     it("is redirected to /login for the owner quote list /tilbud", async () => {
       const res = await callMiddleware("/tilbud", null);
       expect(res.headers.get("location")).toBe("http://localhost:3000/login");
