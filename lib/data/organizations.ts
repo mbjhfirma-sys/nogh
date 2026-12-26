@@ -2,7 +2,7 @@ import { eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { organizations, users } from "@/db/schema";
 import { hashPassword } from "@/lib/password";
-import { slugify } from "@/lib/slug";
+import { RESERVED_SLUGS, slugify } from "@/lib/slug";
 import { normalizeEmail } from "@/lib/username";
 
 export type CreateOrganizationInput = {
@@ -104,11 +104,14 @@ export async function createOrganizationWithOwner(input: CreateOrganizationInput
     .filter((part) => part && part.length > 0)
     .join(", ");
 
-  const baseSlug = slugify(input.companyName.trim());
+  // Truncated to 55 chars: leaves headroom for a "-NNN" collision suffix
+  // while staying well under the 63-character DNS label limit, so the
+  // resulting subdomain is always a valid label.
+  const baseSlug = slugify(input.companyName.trim()).slice(0, 55);
   let slug = baseSlug;
   for (let suffix = 2; ; suffix++) {
     const [existingSlug] = await db.select({ id: organizations.id }).from(organizations).where(eq(organizations.slug, slug)).limit(1);
-    if (!existingSlug) break;
+    if (!existingSlug && !RESERVED_SLUGS.has(slug)) break;
     slug = `${baseSlug}-${suffix}`;
   }
 

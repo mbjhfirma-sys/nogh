@@ -19,3 +19,28 @@ export function slugify(input: string): string {
     .replace(/^-+|-+$/g, "");
   return slug || "org";
 }
+
+/**
+ * Subdomain labels that are reserved for infrastructure/phishing-risk reasons
+ * and must never be handed out to a self-serve signup, even when a company
+ * name happens to slugify to one of them (e.g. "Admin ApS" -> "admin").
+ * "www" specifically can also never resolve to a tenant at all - see
+ * lib/tenant-host.ts's NO_TENANT_HOSTS - so it would be a dead subdomain even
+ * if allowed. Not exhaustive by design - a small sensible set, not an
+ * attempt to enumerate every possible reserved word.
+ */
+export const RESERVED_SLUGS = new Set([
+  "admin",
+  "api",
+  "app",
+  "login",
+  "mail",
+  "signup",
+  "www",
+  "dashboard",
+  "support",
+  "help",
+  "status",
+  "blog",
+  "docs",
+]);

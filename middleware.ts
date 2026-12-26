@@ -52,19 +52,25 @@ function matchesPrefix(pathname: string, prefixes: string[]): boolean {
 }
 
 export default auth(async (req) => {
+  // Always clone and strip any inbound client-supplied x-org-slug header
+  // before any resolution happens, regardless of whether a tenant is later
+  // resolved - otherwise a client sending its own x-org-slug on a request to
+  // a no-tenant host would have that forged value survive all the way to the
+  // Server Component layer.
+  const requestHeaders = new Headers(req.headers);
+  requestHeaders.delete("x-org-slug");
+
   // Subdomain-to-organization resolution. A null slug means a no-tenant host
   // (bare domain, www, localhost) - fall through to the existing pathname
-  // logic completely unchanged, using the request's original headers as-is.
-  // A non-null slug must match a real organization or the request 404s
-  // before any of the pathname/auth logic below ever runs.
-  const slug = resolveSlugFromHost(req.headers.get("host"));
-  let requestHeaders = req.headers;
+  // logic completely unchanged. A non-null slug must match a real
+  // organization or the request 404s before any of the pathname/auth logic
+  // below ever runs.
+  const slug = resolveSlugFromHost(requestHeaders.get("host"));
   if (slug !== null) {
     const [org] = await db.select({ slug: organizations.slug }).from(organizations).where(eq(organizations.slug, slug)).limit(1);
     if (!org) {
       return new NextResponse(null, { status: 404 });
     }
-    requestHeaders = new Headers(req.headers);
     requestHeaders.set("x-org-slug", org.slug);
   }
 
@@ -81,6 +87,21 @@ export default auth(async (req) => {
     // "/login" special case right above: an early return that takes
     // priority over the redirect-to-login below.
     if (pathname.startsWith("/tilbud-svar/")) return NextResponse.next({ request: { headers: requestHeaders } });
+    // A resolved tenant subdomain must never serve /opret-konto: signUpAction
+    // calls signIn() with no explicit request override, so NextAuth forwards
+    // the ambient Host header, and auth.ts's authorize() then compares the
+    // brand-new user's organization against whatever tenant that subdomain
+    // resolves to - almost always a *different*, pre-existing organization -
+    // and rejects every login the new user makes forever after. Redirect to
+    // the same path on the bare domain instead of letting the form render.
+    // Built from the literal Host header (not req.nextUrl), since behind a
+    // proxy req.nextUrl's own host does not necessarily reflect it.
+    if (slug !== null && matchesPrefix(pathname, PUBLIC_PREFIXES)) {
+      const host = requestHeaders.get("host") ?? "";
+      const bareHost = host.startsWith(`${slug}.`) ? host.slice(`${slug}.`.length) : host;
+      const bareUrl = new URL(`${req.nextUrl.pathname}${req.nextUrl.search}`, `${req.nextUrl.protocol}//${bareHost}`);
+      return NextResponse.redirect(bareUrl);
+    }
     if (isPublicRoute) return NextResponse.next({ request: { headers: requestHeaders } });
     return NextResponse.redirect(new URL("/login", req.url));
   }

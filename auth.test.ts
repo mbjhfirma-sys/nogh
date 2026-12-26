@@ -147,6 +147,42 @@ describe("authorize", () => {
     expect(result).toBeNull();
   });
 
+  it("accepts valid credentials submitted on the user's own organization subdomain", async () => {
+    const [ownOrg] = await db
+      .insert(organizations)
+      .values({ name: "Own Co (auth.test)", slug: "own-co" })
+      .returning();
+    cleanupOrgIds.push(ownOrg.id);
+
+    const passwordHash = await hashPassword("test-password-123");
+
+    const [jonas] = await db
+      .insert(users)
+      .values({
+        organizationId: ownOrg.id,
+        name: "Jonas Own",
+        username: "jonas",
+        email: "jonas.own@example.com",
+        passwordHash,
+        role: "carpenter",
+      })
+      .returning();
+    cleanupUserIds.push(jonas.id);
+
+    const fakeRequest = new Request("https://own-co.simpledesk.dk/login", {
+      headers: { host: "own-co.simpledesk.dk" },
+    });
+    const result = await authorize(
+      { email: "jonas.own@example.com", password: "test-password-123" },
+      fakeRequest
+    );
+
+    expect(result).not.toBeNull();
+    expect(result?.id).toBe(jonas.id);
+    expect(result?.name).toBe("Jonas Own");
+    expect(result?.organizationId).toBe(ownOrg.id);
+  });
+
   it("accepts valid credentials with no request (existing callers unaffected)", async () => {
     const [org] = await db.insert(organizations).values({ name: "Org C (auth.test)" }).returning();
     cleanupOrgIds.push(org.id);

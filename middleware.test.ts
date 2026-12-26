@@ -142,4 +142,57 @@ describe("subdomain resolution", () => {
     expect(res.status).toBe(200);
     expect(res.headers.get("x-middleware-request-x-org-slug")).toBe("acme");
   });
+
+  it("strips a forged inbound x-org-slug header on the bare domain", async () => {
+    const h = new Headers();
+    h.set("host", "simpledesk.dk");
+    h.set("x-org-slug", "evil");
+    const middleware = (await import("./middleware")).default as unknown as (req: {
+      nextUrl: URL;
+      auth: FakeAuth;
+      url: string;
+      headers: Headers;
+    }) => { status: number; headers: Headers };
+    mockOrgRows = [];
+    const res = await middleware({
+      nextUrl: new URL("http://localhost:3000/login"),
+      auth: null,
+      url: "http://localhost:3000/login",
+      headers: h,
+    });
+    expect(res.headers.get("x-middleware-request-x-org-slug")).toBeNull();
+  });
+
+  it("redirects an unauthenticated /opret-konto visit on a resolved tenant subdomain to the bare domain", async () => {
+    const res = await callMiddleware("/opret-konto", null, { host: "acme.simpledesk.dk" }, [{ slug: "acme" }]);
+    expect(res.status).toBeGreaterThanOrEqual(300);
+    expect(res.status).toBeLessThan(400);
+    expect(res.headers.get("location")).toBe("http://simpledesk.dk/opret-konto");
+  });
+
+  it("preserves a sub-path and query string when redirecting /opret-konto off a tenant subdomain", async () => {
+    const res = await callMiddleware("/opret-konto/bekraeft?ref=abc", null, { host: "acme.simpledesk.dk" }, [
+      { slug: "acme" },
+    ]);
+    expect(res.headers.get("location")).toBe("http://simpledesk.dk/opret-konto/bekraeft?ref=abc");
+  });
+
+  it("does not redirect / or /priser away from a resolved tenant subdomain", async () => {
+    const home = await callMiddleware("/", null, { host: "acme.simpledesk.dk" }, [{ slug: "acme" }]);
+    expect(home.status).toBe(200);
+    expect(home.headers.get("location")).toBeNull();
+
+    const priser = await callMiddleware("/priser", null, { host: "acme.simpledesk.dk" }, [{ slug: "acme" }]);
+    expect(priser.status).toBe(200);
+    expect(priser.headers.get("location")).toBeNull();
+  });
+});
+
+describe("middleware config matcher", () => {
+  it("does not exclude /login from the matcher (regression: a prior bug excluded it entirely)", async () => {
+    const { config } = await import("./middleware");
+    for (const pattern of config.matcher) {
+      expect(pattern).not.toContain("login");
+    }
+  });
 });

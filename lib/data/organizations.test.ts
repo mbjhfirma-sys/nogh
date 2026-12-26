@@ -155,6 +155,29 @@ describe("createOrganizationWithOwner", () => {
     // "collapses runs of punctuation to one hyphen" case.
     expect(organization.slug).toBe("byg-a-s-2");
   });
+
+  it("suffixes a company name that slugifies to a reserved word instead of using it bare", async () => {
+    const { organization } = await createOrganizationWithOwner({
+      ...validInput,
+      companyName: "Admin",
+      ownerEmail: uniqueEmail("slug-reserved"),
+    });
+    cleanupOrgs.push(organization.id);
+
+    expect(organization.slug).toBe("admin-2");
+  });
+
+  it("truncates a very long company name so the slug stays a valid DNS label", async () => {
+    const longName = "Byggefirma ".repeat(10).trim(); // slugifies to well over 63 chars
+    const { organization } = await createOrganizationWithOwner({
+      ...validInput,
+      companyName: longName,
+      ownerEmail: uniqueEmail("slug-long"),
+    });
+    cleanupOrgs.push(organization.id);
+
+    expect(organization.slug.length).toBeLessThanOrEqual(60);
+  });
 });
 
 describe("getOrganizationNameBySlug", () => {
