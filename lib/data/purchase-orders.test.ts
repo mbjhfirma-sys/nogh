@@ -202,6 +202,59 @@ describe("autoDraftPurchaseOrders", () => {
       await deleteSupplier(ownerSession(owner), supplier.id);
     }
   });
+
+  it("does not re-draft a request that is already a line item on an existing order", async () => {
+    const { owner, supplier } = await setup();
+    const project = await createTestProject({ organizationId: owner.organizationId });
+    cleanupProjects.push(project.id);
+
+    const itemName = `Spunset 95mm (${Math.random().toString(36).slice(2, 10)})`;
+    await createCatalogItem(ownerSession(owner), { supplierId: supplier.id, name: itemName, unitPrice: 100 });
+    const request = await requestMaterial(ownerSession(owner), project.id, { item: itemName, quantity: "1" });
+    await decideMaterialRequest(ownerSession(owner), request.id, "approved");
+
+    const createdOrderIds: number[] = [];
+    try {
+      const first = await autoDraftPurchaseOrders(ownerSession(owner), project.id);
+      createdOrderIds.push(...first.ordersCreated.map((po) => po.id));
+      expect(first.ordersCreated).toHaveLength(1);
+
+      const second = await autoDraftPurchaseOrders(ownerSession(owner), project.id);
+      createdOrderIds.push(...second.ordersCreated.map((po) => po.id));
+      expect(second.ordersCreated).toHaveLength(0);
+      expect(second.unmatched).toHaveLength(0);
+
+      const list = await listPurchaseOrders(ownerSession(owner), { projectId: project.id });
+      expect(list).toHaveLength(1);
+    } finally {
+      for (const id of createdOrderIds) await deleteTestPurchaseOrder(id);
+      await deleteSupplier(ownerSession(owner), supplier.id);
+    }
+  });
+
+  it("re-drafts a request whose previous draft order was deleted", async () => {
+    const { owner, supplier } = await setup();
+    const project = await createTestProject({ organizationId: owner.organizationId });
+    cleanupProjects.push(project.id);
+
+    const itemName = `Spunset 95mm (${Math.random().toString(36).slice(2, 10)})`;
+    await createCatalogItem(ownerSession(owner), { supplierId: supplier.id, name: itemName, unitPrice: 100 });
+    const request = await requestMaterial(ownerSession(owner), project.id, { item: itemName, quantity: "1" });
+    await decideMaterialRequest(ownerSession(owner), request.id, "approved");
+
+    let createdOrderIds: number[] = [];
+    try {
+      const first = await autoDraftPurchaseOrders(ownerSession(owner), project.id);
+      await deletePurchaseOrder(ownerSession(owner), first.ordersCreated[0].id);
+
+      const second = await autoDraftPurchaseOrders(ownerSession(owner), project.id);
+      createdOrderIds = second.ordersCreated.map((po) => po.id);
+      expect(second.ordersCreated).toHaveLength(1);
+    } finally {
+      for (const id of createdOrderIds) await deleteTestPurchaseOrder(id);
+      await deleteSupplier(ownerSession(owner), supplier.id);
+    }
+  });
 });
 
 describe("deletePurchaseOrder", () => {

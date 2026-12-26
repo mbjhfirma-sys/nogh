@@ -730,6 +730,12 @@ export const purchaseOrderLineItems = pgTable("purchase_order_line_items", {
   organizationId: integer("organization_id").notNull().references(() => organizations.id),
   purchaseOrderId: integer("purchase_order_id").notNull().references(() => purchaseOrders.id, { onDelete: "cascade" }),
   catalogItemId: integer("catalog_item_id").references(() => supplierCatalogItems.id, { onDelete: "set null" }),
+  // Set when this line was drafted by autoDraftPurchaseOrders from a
+  // material request - lets a later autoDraft call recognize the request
+  // as already ordered and skip re-drafting it, even across multiple
+  // purchase orders. Set null (not cascaded) if the request is later
+  // deleted, since the order itself is still valid.
+  materialRequestId: integer("material_request_id").references(() => materialRequests.id, { onDelete: "set null" }),
   description: text("description").notNull(),
   quantity: real("quantity").notNull(),
   unitPrice: real("unit_price").notNull(),

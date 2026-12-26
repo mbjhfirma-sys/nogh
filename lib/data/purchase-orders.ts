@@ -1,4 +1,4 @@
-import { and, asc, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
 import { purchaseOrders, purchaseOrderLineItems, suppliers, projects } from "@/db/schema";
 import type { AppSession } from "./session";
@@ -43,7 +43,13 @@ export async function createPurchaseOrder(
   data: {
     supplierId: number;
     projectId?: number;
-    lineItems: { catalogItemId?: number; description: string; quantity: number; unitPrice: number }[];
+    lineItems: {
+      catalogItemId?: number;
+      materialRequestId?: number;
+      description: string;
+      quantity: number;
+      unitPrice: number;
+    }[];
   }
 ) {
   requireOwner(session);
@@ -66,6 +72,7 @@ export async function createPurchaseOrder(
         organizationId: session.user.organizationId,
         purchaseOrderId: po.id,
         catalogItemId: item.catalogItemId ?? null,
+        materialRequestId: item.materialRequestId ?? null,
         description: item.description,
         quantity: item.quantity,
         unitPrice: item.unitPrice,
@@ -150,13 +157,35 @@ export async function autoDraftPurchaseOrders(session: AppSession, projectId: nu
   const requests = await listProjectMaterialRequests(session, projectId);
   const approved = requests.filter((r) => r.status === "approved");
 
+  const alreadyDrafted =
+    approved.length > 0
+      ? new Set(
+          (
+            await db
+              .select({ materialRequestId: purchaseOrderLineItems.materialRequestId })
+              .from(purchaseOrderLineItems)
+              .where(
+                and(
+                  eq(purchaseOrderLineItems.organizationId, session.user.organizationId),
+                  inArray(
+                    purchaseOrderLineItems.materialRequestId,
+                    approved.map((r) => r.id)
+                  )
+                )
+              )
+          ).map((row) => row.materialRequestId)
+        )
+      : new Set<number | null>();
+
   const bySupplier = new Map<
     number,
-    { description: string; quantity: number; unitPrice: number; catalogItemId: number }[]
+    { description: string; quantity: number; unitPrice: number; catalogItemId: number; materialRequestId: number }[]
   >();
   const unmatched: { requestId: number; item: string }[] = [];
 
   for (const request of approved) {
+    if (alreadyDrafted.has(request.id)) continue;
+
     const matches = await findBestPriceAcrossSuppliers(session, request.item);
     const best = matches[0];
     if (!best) {
@@ -170,6 +199,7 @@ export async function autoDraftPurchaseOrders(session: AppSession, projectId: nu
       quantity: 1,
       unitPrice: best.effectivePrice,
       catalogItemId: best.catalogItemId,
+      materialRequestId: request.id,
     });
     bySupplier.set(best.supplierId, lines);
   }
