@@ -15,6 +15,8 @@ import {
   updateOwnProfile,
   updateMyPhone,
   getOrganizationBranding,
+  getPublicFormKey,
+  regeneratePublicFormKey,
 } from "./settings";
 import type { AppSession } from "./session";
 
@@ -432,5 +434,28 @@ describe("updateMyPhone", () => {
 
     const cleared = await updateMyPhone(session, "   ");
     expect(cleared.phone).toBeNull();
+  });
+});
+
+describe("public form key", () => {
+  it("getPublicFormKey returns null until a key is generated", async () => {
+    const org = await createOrg("Public Form Key Org A");
+    const owner = await createTestUser({ role: "owner", organizationId: org.id });
+    cleanupUsers.push(owner.id);
+
+    expect(await getPublicFormKey(ownerSession(owner))).toBeNull();
+  });
+
+  it("regeneratePublicFormKey creates a new key, and a second call replaces it", async () => {
+    const org = await createOrg("Public Form Key Org B");
+    const owner = await createTestUser({ role: "owner", organizationId: org.id });
+    cleanupUsers.push(owner.id);
+    const session = ownerSession(owner);
+
+    const first = await regeneratePublicFormKey(session);
+    expect(await getPublicFormKey(session)).toBe(first);
+    const second = await regeneratePublicFormKey(session);
+    expect(second).not.toBe(first);
+    expect(await getPublicFormKey(session)).toBe(second);
   });
 });
