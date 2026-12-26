@@ -3,6 +3,7 @@ import { listMaterialRequests, getMaterialRequestStats } from "@/lib/data/materi
 import { listSuppliers } from "@/lib/data/suppliers";
 import { listPurchaseOrders } from "@/lib/data/purchase-orders";
 import { listProjects } from "@/lib/data/projects";
+import { listSupplierInvoices } from "@/lib/data/supplier-invoices";
 import { StatCard } from "@/components/projects/stat-card";
 import { MaterialRequestsTable } from "@/components/materials/material-requests-table";
 import { MaterialsNavigator } from "@/components/materials/materials-navigator";
@@ -13,12 +14,13 @@ function formatHours(hours: number): string {
 
 export default async function MaterialsPage() {
   const session = await requireOwnerSession();
-  const [requests, stats, suppliers, purchaseOrders, projects] = await Promise.all([
+  const [requests, stats, suppliers, purchaseOrders, projects, invoices] = await Promise.all([
     listMaterialRequests(session),
     getMaterialRequestStats(session),
     listSuppliers(session),
     listPurchaseOrders(session),
     listProjects(session),
+    listSupplierInvoices(session),
   ]);
 
   return (
@@ -34,6 +36,7 @@ export default async function MaterialsPage() {
         suppliers={suppliers}
         purchaseOrders={purchaseOrders}
         projects={projects}
+        invoices={invoices}
         anmodninger={
           <div className="space-y-section-gap">
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">

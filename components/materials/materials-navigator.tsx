@@ -5,14 +5,16 @@ import { Card } from "@/components/ui/card";
 import { SupplierList } from "./supplier-list";
 import { CatalogBrowser } from "./catalog-browser";
 import { PurchaseOrderList } from "./purchase-order-list";
+import { InvoiceReviewQueue } from "./invoice-review-queue";
 
-type Section = "anmodninger" | "leverandorer" | "katalog" | "indkobsordrer";
+type Section = "anmodninger" | "leverandorer" | "katalog" | "indkobsordrer" | "fakturaer";
 
 const SECTIONS: { key: Section; label: string; icon: string }[] = [
   { key: "anmodninger", label: "Anmodninger", icon: "inventory_2" },
   { key: "leverandorer", label: "Leverandører", icon: "local_shipping" },
   { key: "katalog", label: "Katalog", icon: "menu_book" },
   { key: "indkobsordrer", label: "Indkøbsordrer", icon: "receipt_long" },
+  { key: "fakturaer", label: "Fakturaer", icon: "request_quote" },
 ];
 
 interface Supplier {
@@ -35,15 +37,30 @@ interface Project {
   name: string;
 }
 
+interface SupplierInvoiceSummary {
+  id: number;
+  filename: string;
+  status: "pending_review" | "approved" | "rejected";
+  supplierId: number | null;
+  invoiceNumber: string | null;
+  extractedTotal: number | null;
+  mismatchFlag: boolean;
+  duplicateOfId: number | null;
+  extractionFailed: boolean;
+  createdAt: Date;
+}
+
 export function MaterialsNavigator({
   suppliers,
   purchaseOrders,
   projects,
+  invoices,
   anmodninger,
 }: {
   suppliers: Supplier[];
   purchaseOrders: PurchaseOrder[];
   projects: Project[];
+  invoices: SupplierInvoiceSummary[];
   anmodninger: ReactNode;
 }) {
   const [active, setActive] = useState<Section>("anmodninger");
@@ -99,6 +116,7 @@ export function MaterialsNavigator({
         {active === "indkobsordrer" && (
           <PurchaseOrderList purchaseOrders={purchaseOrders} suppliers={suppliers} projects={projects} />
         )}
+        {active === "fakturaer" && <InvoiceReviewQueue invoices={invoices} suppliers={suppliers} />}
       </div>
     </div>
   );

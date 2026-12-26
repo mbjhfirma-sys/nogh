@@ -16,11 +16,20 @@ vi.mock("@/app/(owner)/materialer/actions", () => ({
   advancePurchaseOrderStatusAction: vi.fn(),
   getPurchaseOrderAction: vi.fn().mockResolvedValue({ purchaseOrder: { id: 1, status: "draft", lineItems: [] } }),
 }));
+vi.mock("@/app/(owner)/materialer/invoice-actions", () => ({
+  uploadSupplierInvoiceAction: vi.fn(),
+  updateSupplierInvoiceFieldsAction: vi.fn(),
+  approveSupplierInvoiceAction: vi.fn(),
+  rejectSupplierInvoiceAction: vi.fn(),
+  batchApproveSupplierInvoicesAction: vi.fn(),
+  getSupplierInvoiceAction: vi.fn().mockResolvedValue({ invoice: { id: 1, status: "pending_review", lineItems: [] } }),
+}));
 
 const baseProps = {
   suppliers: [{ id: 1, name: "Stark Trælast", contactEmail: null, contactPhone: null, discountPercent: 0, notes: null }],
   purchaseOrders: [],
   projects: [],
+  invoices: [],
   anmodninger: <div>Anmodninger-indhold</div>,
 };
 
@@ -71,5 +80,16 @@ describe("MaterialsNavigator", () => {
     fireEvent.click(screen.getByRole("button", { name: /Indkøbsordrer/ }));
     expect(screen.getByRole("button", { name: /Indkøbsordrer/ })).toHaveAttribute("aria-current", "true");
     expect(screen.getByText("Ingen indkøbsordrer endnu.")).toBeInTheDocument();
+  });
+
+  it("switches to Fakturaer section", () => {
+    render(
+      <ToastProvider>
+        <MaterialsNavigator {...baseProps} />
+      </ToastProvider>
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Fakturaer/ }));
+    expect(screen.getByRole("button", { name: /Fakturaer/ })).toHaveAttribute("aria-current", "true");
+    expect(screen.getByText("Ingen fakturaer endnu.")).toBeInTheDocument();
   });
 });
