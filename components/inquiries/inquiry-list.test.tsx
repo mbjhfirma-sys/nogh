@@ -115,4 +115,14 @@ describe("InquiryList conversion to a quote", () => {
     renderInquiry("converted", { customerId: 9 });
     expect(screen.queryByText("Konvertér til tilbud")).not.toBeInTheDocument();
   });
+
+  it("shows a link to the resulting quote once converted", () => {
+    renderInquiry("converted", { customerId: 9, convertedQuoteId: 42 });
+    expect(screen.getByText("Se tilbud")).toHaveAttribute("href", "/tilbud/42");
+  });
+
+  it("shows no quote link before conversion", () => {
+    renderInquiry("contacted", { customerId: 9 });
+    expect(screen.queryByText("Se tilbud")).not.toBeInTheDocument();
+  });
 });

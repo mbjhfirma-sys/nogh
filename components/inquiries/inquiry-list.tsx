@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -182,6 +183,14 @@ export function InquiryList({
                         <div className="flex flex-col items-end gap-1 shrink-0">
                           <Badge variant={STATUS_BADGE_VARIANT[inquiry.status]}>{STATUS_LABELS[inquiry.status]}</Badge>
                           {isOverdue && <Badge variant="error">Opfølgning overskredet</Badge>}
+                          {inquiry.convertedQuoteId !== null && (
+                            <Link
+                              href={`/tilbud/${inquiry.convertedQuoteId}`}
+                              className="font-label-md text-label-md text-primary hover:underline"
+                            >
+                              Se tilbud
+                            </Link>
+                          )}
                         </div>
                       </div>
 
