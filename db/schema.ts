@@ -523,6 +523,10 @@ export const materialRequests = pgTable("material_requests", {
   status: materialRequestStatusEnum("status").notNull().default("pending"),
   decidedBy: integer("decided_by").references(() => users.id, { onDelete: "set null" }),
   decidedAt: timestamp("decided_at"),
+  // Durable link to a matched catalog item (Phase F), set by the owner via
+  // setMaterialRequestCatalogItem - null for the original free-text-only
+  // request, which is still the normal case and unaffected by this column.
+  catalogItemId: integer("catalog_item_id").references((): AnyPgColumn => supplierCatalogItems.id, { onDelete: "set null" }),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
@@ -605,6 +609,11 @@ export const quoteLineItems = pgTable(
     // Set only by AI drafting (lib/ai/quote-draft.ts) when it had no
     // grounded price to propose - never set by any other write path.
     needsPricing: boolean("needs_pricing").notNull().default(false),
+    // Durable link to the catalog item this line was priced from (Phase F) -
+    // null for a manually-typed line, same as before this column existed.
+    // "set null" so deleting the source catalog item later never corrupts
+    // this line's own already-stored description/price.
+    catalogItemId: integer("catalog_item_id").references((): AnyPgColumn => supplierCatalogItems.id, { onDelete: "set null" }),
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
   (t) => ({
@@ -663,4 +672,34 @@ export const userCostRates = pgTable("user_cost_rates", {
   overheadPercent: real("overhead_percent").notNull(),
   effectiveFrom: date("effective_from").notNull(),
   createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
+// A material supplier the owner buys from (Phase F). discountPercent is a
+// relationship-level negotiated term applied to every one of this
+// supplier's catalog items when computing an effective price (see
+// lib/data/catalog.ts's effectivePrice) - not a per-item property.
+export const suppliers = pgTable("suppliers", {
+  id: serial("id").primaryKey(),
+  organizationId: integer("organization_id").notNull().references(() => organizations.id),
+  name: text("name").notNull(),
+  contactEmail: text("contact_email"),
+  contactPhone: text("contact_phone"),
+  discountPercent: real("discount_percent").notNull().default(0),
+  notes: text("notes"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
+// One supplier's priced catalog, imported in bulk (lib/data/catalog-import.ts)
+// or added one at a time. unitPrice is the supplier's raw listed price -
+// lib/data/catalog.ts's effectivePrice applies the owning supplier's
+// discountPercent on top when surfacing a price to the owner.
+export const supplierCatalogItems = pgTable("supplier_catalog_items", {
+  id: serial("id").primaryKey(),
+  organizationId: integer("organization_id").notNull().references(() => organizations.id),
+  supplierId: integer("supplier_id").notNull().references(() => suppliers.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  sku: text("sku"),
+  unit: text("unit"),
+  unitPrice: real("unit_price").notNull(),
+  importedAt: timestamp("imported_at").notNull().defaultNow(),
 });

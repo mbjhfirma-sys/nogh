@@ -239,6 +239,13 @@
       "when": 1798304368632,
       "tag": "0033_warm_hammerhead",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1798305406023,
+      "tag": "0034_great_hex",
+      "breakpoints": true
     }
   ]
 }

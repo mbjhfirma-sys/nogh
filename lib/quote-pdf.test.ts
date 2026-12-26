@@ -22,6 +22,7 @@ function lineItem(overrides: Partial<QuoteLineItem> = {}): QuoteLineItem {
     sellPricePerUnit: 550,
     sectionName: null,
     needsPricing: false,
+    catalogItemId: null,
     createdAt: new Date(),
     ...overrides,
   };

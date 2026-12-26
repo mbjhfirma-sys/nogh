@@ -17,6 +17,8 @@ import {
   userCostRates,
   qaChecklists,
   qaChecklistItems,
+  suppliers,
+  supplierCatalogItems,
 } from "./schema";
 import { hashPassword } from "@/lib/password";
 
@@ -156,6 +158,12 @@ export async function deleteTestOrganization(id: number) {
   }
   await db.delete(users).where(eq(users.organizationId, id));
   await db.delete(roles).where(eq(roles.organizationId, id));
+  // Catalog items before suppliers (supplierId has no onDelete cascade from
+  // this direction when deleted by organizationId rather than by
+  // supplierId - see lib/data/suppliers.ts's own deleteSupplier for the
+  // normal per-supplier cascade).
+  await db.delete(supplierCatalogItems).where(eq(supplierCatalogItems.organizationId, id));
+  await db.delete(suppliers).where(eq(suppliers.organizationId, id));
   await db.delete(organizations).where(eq(organizations.id, id));
 }
 
