@@ -31,6 +31,7 @@ export const customerInquiryStatusEnum = pgEnum("customer_inquiry_status", ["new
 export const communicationChannelEnum = pgEnum("communication_channel", ["email", "sms", "manual"]);
 export const communicationStatusEnum = pgEnum("communication_status", ["sent", "delivered", "bounced", "failed", "logged"]);
 export const quoteStatusEnum = pgEnum("quote_status", ["draft", "sent", "accepted", "rejected"]);
+export const quoteTemplateEnum = pgEnum("quote_template", ["standard", "minimal", "detailed"]);
 
 // The tenant root - one row per firm using the platform. Every tenant-owned
 // table below carries its own organizationId (denormalized, not derived via
@@ -500,6 +501,15 @@ export const quotes = pgTable(
     rejectionReason: text("rejection_reason"),
     followUpAt: timestamp("follow_up_at"),
     projectId: integer("project_id").references(() => projects.id),
+    // Tracked send (Phase B): incremented by recordQuoteView on every
+    // customer-facing page load via the token, never by the owner's own
+    // quote-detail view - see lib/data/quotes.ts.
+    viewCount: integer("view_count").notNull().default(0),
+    lastViewedAt: timestamp("last_viewed_at"),
+    // Visual style for the PDF/public page, chosen at send time. Defaults to
+    // "standard" - today's one and only layout - so every quote sent before
+    // this column existed renders exactly as it did before.
+    template: quoteTemplateEnum("template").notNull().default("standard"),
     createdAt: timestamp("created_at").notNull().defaultNow(),
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
   },
@@ -522,6 +532,12 @@ export const quoteLineItems = pgTable(
     unit: text("unit"),
     costPricePerUnit: real("cost_price_per_unit").notNull(),
     sellPricePerUnit: real("sell_price_per_unit").notNull(),
+    // Optional grouping heading (Phase B) - null renders ungrouped, exactly
+    // as every line item did before this column existed.
+    sectionName: text("section_name"),
+    // Set only by AI drafting (lib/ai/quote-draft.ts) when it had no
+    // grounded price to propose - never set by any other write path.
+    needsPricing: boolean("needs_pricing").notNull().default(false),
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
   (t) => ({

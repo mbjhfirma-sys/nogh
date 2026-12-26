@@ -172,6 +172,40 @@ describe("quotes data layer", () => {
     expect(detail.lineItems.map((l) => l.description).sort()).toEqual(["Arbejdsløn", "Materialer"]);
   });
 
+  it("creates a quote with a sectioned, unpriced line item, defaulting template and viewCount", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const customer = await createTestCustomer({ organizationId: owner.organizationId });
+    cleanupCustomers.push(customer.id);
+    const session = ownerSession(owner);
+
+    const quote = await createQuote(session, {
+      customerId: customer.id,
+      title: "Tilbud med sektion",
+      lineItems: [
+        {
+          description: "Gulvbrædder",
+          category: null,
+          quantity: 10,
+          unit: "m2",
+          costPricePerUnit: 0,
+          sellPricePerUnit: 0,
+          sectionName: "Materialer",
+          needsPricing: true,
+        },
+      ],
+    });
+    cleanupQuotes.push(quote.id);
+
+    expect(quote.template).toBe("standard");
+    expect(quote.viewCount).toBe(0);
+    expect(quote.lastViewedAt).toBeNull();
+
+    const detail = await getQuoteDetail(session, quote.id);
+    expect(detail.lineItems[0].sectionName).toBe("Materialer");
+    expect(detail.lineItems[0].needsPricing).toBe(true);
+  });
+
   it("rejects a customerId belonging to a different organization, and inserts no row", async () => {
     const ownerA = await createTestUser({ role: "owner" });
     cleanupUsers.push(ownerA.id);
@@ -433,6 +467,31 @@ describe("quotes data layer", () => {
     expect(originalDetail.lineItems[0].description).toBe("Tagsten");
   });
 
+  it("createNewVersion carries sectionName and needsPricing forward", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const customer = await createTestCustomer({ organizationId: owner.organizationId });
+    cleanupCustomers.push(customer.id);
+    const session = ownerSession(owner);
+
+    const original = await createQuote(session, {
+      customerId: customer.id,
+      title: "Tilbud med sektion til ny version",
+      lineItems: [
+        { description: "Materialer", quantity: 1, costPricePerUnit: 100, sellPricePerUnit: 150, sectionName: "Materialer", needsPricing: false },
+      ],
+    });
+    cleanupQuotes.push(original.id);
+    await db.update(quotes).set({ status: "sent" }).where(eq(quotes.id, original.id));
+
+    const v2 = await createNewVersion(session, original.id);
+    cleanupQuotes.push(v2.id);
+
+    const v2Detail = await getQuoteDetail(session, v2.id);
+    expect(v2Detail.lineItems[0].sectionName).toBe("Materialer");
+    expect(v2Detail.lineItems[0].needsPricing).toBe(false);
+  });
+
   it("createNewVersion on a sent quote revokes the source's access token and follow-up", async () => {
     const owner = await createTestUser({ role: "owner" });
     cleanupUsers.push(owner.id);
@@ -640,6 +699,37 @@ describe("quotes data layer", () => {
 
     const rows = await db.select().from(quotes).where(eq(quotes.customerId, customerB.id));
     expect(rows).toHaveLength(0);
+  });
+
+  it("duplicateQuote carries sectionName and needsPricing forward", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const session = ownerSession(owner);
+    const customer = await createTestCustomer({ organizationId: owner.organizationId });
+    cleanupCustomers.push(customer.id);
+
+    const source = await createQuote(session, {
+      customerId: customer.id,
+      title: "Tilbud med sektion til kopi",
+      lineItems: [
+        {
+          description: "Arbejdsløn",
+          quantity: 5,
+          costPricePerUnit: 0,
+          sellPricePerUnit: 0,
+          sectionName: "Arbejdsløn",
+          needsPricing: true,
+        },
+      ],
+    });
+    cleanupQuotes.push(source.id);
+
+    const copy = await duplicateQuote(session, source.id, customer.id);
+    cleanupQuotes.push(copy.id);
+
+    const detail = await getQuoteDetail(session, copy.id);
+    expect(detail.lineItems[0].sectionName).toBe("Arbejdsløn");
+    expect(detail.lineItems[0].needsPricing).toBe(true);
   });
 
   describe("sendQuote", () => {
