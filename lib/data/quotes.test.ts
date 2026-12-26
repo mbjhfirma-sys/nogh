@@ -1106,6 +1106,52 @@ describe("quotes data layer", () => {
 
       expect((await getQuoteByToken(sentV2.accessToken as string))?.id).toBe(v2.id);
     });
+
+    it("persists the chosen template", async () => {
+      const { sendQuote: sendQuoteMocked, createQuote: createQuoteMocked } = await importMockedSendQuote({
+        ok: true,
+        providerMessageId: "msg-template",
+      });
+
+      const owner = await createTestUser({ role: "owner" });
+      cleanupUsers.push(owner.id);
+      const customer = await createTestCustomer({ organizationId: owner.organizationId });
+      cleanupCustomers.push(customer.id);
+      await db.update(customers).set({ email: "kunde-template@example.com" }).where(eq(customers.id, customer.id));
+      const session = ownerSession(owner);
+      const quote = await createQuoteMocked(session, {
+        customerId: customer.id,
+        title: "Tilbud med skabelon",
+        lineItems: [{ description: "Træ", quantity: 1, costPricePerUnit: 100, sellPricePerUnit: 150 }],
+      });
+      cleanupQuotes.push(quote.id);
+
+      const sent = await sendQuoteMocked(session, quote.id, "minimal");
+      expect(sent.template).toBe("minimal");
+    });
+
+    it("keeps the quote's existing default template when no template argument is given", async () => {
+      const { sendQuote: sendQuoteMocked, createQuote: createQuoteMocked } = await importMockedSendQuote({
+        ok: true,
+        providerMessageId: "msg-template-default",
+      });
+
+      const owner = await createTestUser({ role: "owner" });
+      cleanupUsers.push(owner.id);
+      const customer = await createTestCustomer({ organizationId: owner.organizationId });
+      cleanupCustomers.push(customer.id);
+      await db.update(customers).set({ email: "kunde-template-default@example.com" }).where(eq(customers.id, customer.id));
+      const session = ownerSession(owner);
+      const quote = await createQuoteMocked(session, {
+        customerId: customer.id,
+        title: "Tilbud uden valgt skabelon",
+        lineItems: [{ description: "Træ", quantity: 1, costPricePerUnit: 100, sellPricePerUnit: 150 }],
+      });
+      cleanupQuotes.push(quote.id);
+
+      const sent = await sendQuoteMocked(session, quote.id);
+      expect(sent.template).toBe("standard");
+    });
   });
 
   describe("getOverdueQuoteFollowUps", () => {

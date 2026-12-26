@@ -178,6 +178,14 @@ describe("sendQuoteAction", () => {
     expect(result.error).toBe("Kunden har ingen e-mailadresse");
     expect(notifyChange).not.toHaveBeenCalled();
   });
+
+  it("passes a given template through to sendQuote", async () => {
+    const quote = { id: 1, status: "sent", template: "minimal" } as never;
+    vi.mocked(sendQuote).mockResolvedValueOnce(quote);
+    const result = await sendQuoteAction(1, "minimal");
+    expect(sendQuote).toHaveBeenCalledWith(expect.anything(), 1, "minimal");
+    expect(result.data).toEqual(quote);
+  });
 });
 
 describe("sendQuoteFollowUpAction", () => {

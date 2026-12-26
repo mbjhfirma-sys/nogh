@@ -37,6 +37,7 @@ function renderDetail() {
       <SendQuoteDialog
         quoteId={7}
         status="draft"
+        template="standard"
         customerName="Kunde A"
         customerEmail="a@example.com"
         lineItemCount={1}
@@ -79,7 +80,7 @@ describe("sending a quote with unsaved edits", () => {
 
     fireEvent.click(sendButton());
     fireEvent.click(screen.getAllByRole("button", { name: "Send tilbud" })[1]);
-    await waitFor(() => expect(sendQuoteAction).toHaveBeenCalledWith(7));
+    await waitFor(() => expect(sendQuoteAction).toHaveBeenCalledWith(7, "standard"));
   });
 
   it("stays blocked when saving fails", async () => {

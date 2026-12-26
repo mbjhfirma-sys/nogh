@@ -134,4 +134,69 @@ describe("PublicQuoteView", () => {
     expect(screen.getByText("Træ")).toBeInTheDocument();
     expect(screen.getByText("Søm")).toBeInTheDocument();
   });
+
+  it("standard template shows each line item's unit", () => {
+    render(
+      <PublicQuoteView
+        quote={{
+          ...baseQuote(),
+          lineItems: [lineItem({ unit: "palle" })],
+          organizationName: "Hansens Snedkeri",
+          customerName: "Mette Nielsen",
+          customerAddress: null,
+        }}
+      />
+    );
+    expect(screen.getByText(/palle/)).toBeInTheDocument();
+  });
+
+  it("minimal template omits each line item's unit", () => {
+    const { container } = render(
+      <PublicQuoteView
+        quote={{
+          ...baseQuote(),
+          template: "minimal",
+          lineItems: [lineItem({ unit: "palle" })],
+          organizationName: "Hansens Snedkeri",
+          customerName: "Mette Nielsen",
+          customerAddress: null,
+        }}
+      />
+    );
+    expect(container.textContent).not.toContain("palle");
+  });
+
+  it("detailed template adds a subtotal row per section that standard does not", () => {
+    const commonLineItems = [
+      lineItem({ id: 1, description: "Fliser", sectionName: "Materialer", quantity: 1, sellPricePerUnit: 500 }),
+      lineItem({ id: 2, description: "Lim", sectionName: "Materialer", quantity: 1, sellPricePerUnit: 100 }),
+    ];
+
+    const { container: standardContainer } = render(
+      <PublicQuoteView
+        quote={{
+          ...baseQuote(),
+          lineItems: commonLineItems,
+          organizationName: "Hansens Snedkeri",
+          customerName: "Mette Nielsen",
+          customerAddress: null,
+        }}
+      />
+    );
+    expect(standardContainer.textContent).not.toContain("Subtotal (Materialer)");
+
+    const { container: detailedContainer } = render(
+      <PublicQuoteView
+        quote={{
+          ...baseQuote(),
+          template: "detailed",
+          lineItems: commonLineItems,
+          organizationName: "Hansens Snedkeri",
+          customerName: "Mette Nielsen",
+          customerAddress: null,
+        }}
+      />
+    );
+    expect(detailedContainer.textContent).toContain("Subtotal (Materialer)");
+  });
 });

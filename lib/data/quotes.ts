@@ -564,7 +564,11 @@ export async function getQuotePdfData(session: AppSession, quoteId: number): Pro
  * the one just sent can be accepted: createNewVersion can't cover this alone,
  * since two drafts may be branched before either is sent.
  */
-export async function sendQuote(session: AppSession, quoteId: number): Promise<Quote> {
+export async function sendQuote(
+  session: AppSession,
+  quoteId: number,
+  template?: Quote["template"]
+): Promise<Quote> {
   requireOwner(session);
   const organizationId = session.user.organizationId;
 
@@ -634,7 +638,14 @@ export async function sendQuote(session: AppSession, quoteId: number): Promise<Q
   const [updatedRows] = await db.batch([
     db
       .update(quotes)
-      .set({ status: "sent", accessToken, sentAt: now, followUpAt, updatedAt: now })
+      .set({
+        status: "sent",
+        accessToken,
+        sentAt: now,
+        followUpAt,
+        updatedAt: now,
+        ...(template !== undefined ? { template } : {}),
+      })
       .where(unchangedSinceRead(quote))
       .returning(),
     // The new token is only stored if the update above matched, so a send that

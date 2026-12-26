@@ -23,6 +23,7 @@ describe("SendQuoteDialog", () => {
       <SendQuoteDialog
         quoteId={1}
         status="draft"
+        template="standard"
         customerName="Mette Nielsen"
         customerEmail="mette@example.com"
         lineItemCount={3}
@@ -38,8 +39,30 @@ describe("SendQuoteDialog", () => {
 
     fireEvent.click(screen.getAllByRole("button", { name: "Send tilbud" })[1]);
 
-    await waitFor(() => expect(sendQuoteAction).toHaveBeenCalledWith(1));
+    await waitFor(() => expect(sendQuoteAction).toHaveBeenCalledWith(1, "standard"));
     expect(sendQuoteFollowUpAction).not.toHaveBeenCalled();
+  });
+
+  it("lets the owner pick a visual template before sending a draft, and passes the selection to sendQuoteAction", async () => {
+    vi.mocked(sendQuoteAction).mockResolvedValue({ data: { id: 1, status: "sent" } as never });
+
+    render(
+      <SendQuoteDialog
+        quoteId={1}
+        status="draft"
+        template="standard"
+        customerName="Mette Nielsen"
+        customerEmail="mette@example.com"
+        lineItemCount={3}
+        totalInclVat={12500}
+      />
+    );
+
+    fireEvent.click(screen.getByText("Send tilbud"));
+    fireEvent.click(screen.getByLabelText("Minimal"));
+    fireEvent.click(screen.getAllByRole("button", { name: "Send tilbud" })[1]);
+
+    await waitFor(() => expect(sendQuoteAction).toHaveBeenCalledWith(1, "minimal"));
   });
 
   it("calls sendQuoteFollowUpAction instead, for a quote already sent", async () => {
@@ -49,6 +72,7 @@ describe("SendQuoteDialog", () => {
       <SendQuoteDialog
         quoteId={1}
         status="sent"
+        template="standard"
         customerName="Mette Nielsen"
         customerEmail="mette@example.com"
         lineItemCount={3}
@@ -70,6 +94,7 @@ describe("SendQuoteDialog", () => {
       <SendQuoteDialog
         quoteId={1}
         status="draft"
+        template="standard"
         customerName="Mette Nielsen"
         customerEmail={null}
         lineItemCount={3}
@@ -83,7 +108,7 @@ describe("SendQuoteDialog", () => {
     expect(confirmButton).not.toBeDisabled();
 
     fireEvent.click(confirmButton);
-    await waitFor(() => expect(sendQuoteAction).toHaveBeenCalledWith(1));
+    await waitFor(() => expect(sendQuoteAction).toHaveBeenCalledWith(1, "standard"));
   });
 
   it("surfaces the server's own 'no e-mail' error via toast when the server-side check rejects the send", async () => {
@@ -93,6 +118,7 @@ describe("SendQuoteDialog", () => {
       <SendQuoteDialog
         quoteId={1}
         status="draft"
+        template="standard"
         customerName="Mette Nielsen"
         customerEmail={null}
         lineItemCount={3}
@@ -111,6 +137,7 @@ describe("SendQuoteDialog", () => {
       <SendQuoteDialog
         quoteId={1}
         status="accepted"
+        template="standard"
         customerName="Mette Nielsen"
         customerEmail="mette@example.com"
         lineItemCount={3}
@@ -123,6 +150,7 @@ describe("SendQuoteDialog", () => {
       <SendQuoteDialog
         quoteId={1}
         status="rejected"
+        template="standard"
         customerName="Mette Nielsen"
         customerEmail="mette@example.com"
         lineItemCount={3}

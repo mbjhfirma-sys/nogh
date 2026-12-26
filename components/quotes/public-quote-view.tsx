@@ -38,6 +38,8 @@ export function PublicQuoteView({ quote }: { quote: PublicQuoteData }) {
     })
   );
   const groupedLineItems = groupLineItemsBySection(lineItems);
+  const showUnit = quote.template !== "minimal";
+  const showSectionSubtotals = quote.template === "detailed";
 
   return (
     <div className="space-y-6">
@@ -79,7 +81,7 @@ export function PublicQuoteView({ quote }: { quote: PublicQuoteData }) {
                 <tr key={item.id} className="border-b border-outline-variant">
                   <td className="py-2 font-body-md text-body-md text-on-surface">{item.description}</td>
                   <td className="py-2 font-body-md text-body-md text-on-surface text-right">
-                    {QUANTITY_FORMAT.format(item.quantity)} {item.unit ?? ""}
+                    {QUANTITY_FORMAT.format(item.quantity)} {showUnit ? item.unit ?? "" : ""}
                   </td>
                   <td className="py-2 font-body-md text-body-md text-on-surface text-right">
                     {formatKr(item.sellPricePerUnit)}
@@ -89,6 +91,16 @@ export function PublicQuoteView({ quote }: { quote: PublicQuoteData }) {
                   </td>
                 </tr>
               ))}
+              {showSectionSubtotals && group.sectionName !== null && (
+                <tr className="border-b border-outline-variant">
+                  <td colSpan={3} className="py-2 font-label-md text-label-md text-on-surface-variant text-right">
+                    Subtotal ({group.sectionName})
+                  </td>
+                  <td className="py-2 font-label-md text-label-md text-on-surface-variant text-right">
+                    {formatKr(group.items.reduce((sum, item) => sum + item.lineSellTotal, 0))}
+                  </td>
+                </tr>
+              )}
             </Fragment>
           ))}
         </tbody>

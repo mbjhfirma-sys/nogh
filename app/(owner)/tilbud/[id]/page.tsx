@@ -64,6 +64,7 @@ export default async function QuoteDetailPage({ params }: { params: Promise<{ id
               <SendQuoteDialog
                 quoteId={quote.id}
                 status={quote.status}
+                template={quote.template}
                 customerName={customer?.name ?? ""}
                 customerEmail={customer?.email ?? null}
                 lineItemCount={quote.lineItems.length}
