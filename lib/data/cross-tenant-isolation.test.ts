@@ -417,50 +417,64 @@ describe("cross-tenant isolation", () => {
     expect(quoteFromTokenB?.id).toBe(orgB.quote.id);
     expect(quoteFromTokenB?.customerName).toBe(orgB.customer.name);
 
-    // Step 3: accept organization A's quote via its token. The synthetic
-    // session acceptQuoteByToken builds internally for createProject must
-    // derive its organizationId from the accepted row itself - confirm the
-    // created project really lands in organization A, not B, by
-    // re-selecting it directly rather than trusting the return value alone.
-    const { quote: acceptedQuote, project: createdProject } = await acceptQuoteByToken(
-      orgA.quote.accessToken!,
-      "Org A Visitor",
-      "1.2.3.4"
-    );
-    expect(acceptedQuote.id).toBe(orgA.quote.id);
+    // Step 3 onward is wrapped in try/finally: acceptQuoteByToken's
+    // createProject call has a real side effect (a new project row,
+    // auto-assigned to every active carpenter in organization A) that is not
+    // one of seedOrg's own fixtures, so teardownOrg doesn't know about it and
+    // it must be cleaned up here - even if an assertion below throws, which
+    // is exactly the scenario this test exists to catch. Without the
+    // finally, a thrown assertion would skip the cleanup and leave
+    // quotes.projectId pointing at the orphaned project; afterAll's
+    // teardownOrg(orgA) would then fail to delete the organization row with
+    // an FK violation (no ON DELETE action from projects back to
+    // organizations), which - teardownOrg(orgA) and teardownOrg(orgB) run
+    // sequentially with no try/catch between them in afterAll - would skip
+    // teardownOrg(orgB) entirely too, polluting the real dev DB with both
+    // organizations' whole fixture sets.
+    let createdProject: { id: number } | undefined;
+    try {
+      // Step 3: accept organization A's quote via its token. The synthetic
+      // session acceptQuoteByToken builds internally for createProject must
+      // derive its organizationId from the accepted row itself - confirm the
+      // created project really lands in organization A, not B, by
+      // re-selecting it directly rather than trusting the return value alone.
+      const { quote: acceptedQuote, project } = await acceptQuoteByToken(orgA.quote.accessToken!, "Org A Visitor", "1.2.3.4");
+      createdProject = project;
+      expect(acceptedQuote.id).toBe(orgA.quote.id);
 
-    const [createdProjectRow] = await db.select().from(projects).where(eq(projects.id, createdProject.id));
-    expect(createdProjectRow.organizationId).toBe(orgA.org.id);
+      const [createdProjectRow] = await db.select().from(projects).where(eq(projects.id, project.id));
+      expect(createdProjectRow.organizationId).toBe(orgA.org.id);
 
-    // Step 4: organization B's quote must be completely untouched by the
-    // accept call above.
-    const [quoteBAfterAccept] = await db.select().from(quotes).where(eq(quotes.id, orgB.quote.id));
-    expect(quoteBAfterAccept.status).toBe("sent");
-    expect(quoteBAfterAccept.respondedAt).toBeNull();
-    expect(quoteBAfterAccept.respondedByName).toBeNull();
-    expect(quoteBAfterAccept.projectId).toBeNull();
+      // Step 4: organization B's quote must be completely untouched by the
+      // accept call above.
+      const [quoteBAfterAccept] = await db.select().from(quotes).where(eq(quotes.id, orgB.quote.id));
+      expect(quoteBAfterAccept.status).toBe("sent");
+      expect(quoteBAfterAccept.respondedAt).toBeNull();
+      expect(quoteBAfterAccept.respondedByName).toBeNull();
+      expect(quoteBAfterAccept.projectId).toBeNull();
 
-    // Step 5: reject organization B's quote via its own token.
-    const rejectedQuote = await rejectQuoteByToken(orgB.quote.accessToken!, "Org B Visitor", "5.6.7.8", "For dyrt");
-    expect(rejectedQuote.id).toBe(orgB.quote.id);
-    expect(rejectedQuote.status).toBe("rejected");
+      // Step 5: reject organization B's quote via its own token.
+      const rejectedQuote = await rejectQuoteByToken(orgB.quote.accessToken!, "Org B Visitor", "5.6.7.8", "For dyrt");
+      expect(rejectedQuote.id).toBe(orgB.quote.id);
+      expect(rejectedQuote.status).toBe("rejected");
 
-    // Step 6: organization A's quote must be completely unaffected by the
-    // reject call on organization B's token - still exactly as step 3 left
-    // it, proving the guarded UPDATE's WHERE accessToken = ? is the real
-    // isolation mechanism, not an accident of call order.
-    const [quoteAAfterReject] = await db.select().from(quotes).where(eq(quotes.id, orgA.quote.id));
-    expect(quoteAAfterReject.status).toBe("accepted");
-    expect(quoteAAfterReject.respondedByName).toBe("Org A Visitor");
-    expect(quoteAAfterReject.projectId).toBe(createdProject.id);
-
-    // Clean up the project acceptQuoteByToken created as a side effect of
-    // this test - not one of seedOrg's own fixtures, so teardownOrg doesn't
-    // know about it. Null the quote's projectId first: projects.id is
-    // referenced by quotes.projectId with no ON DELETE action, so the
-    // project row can't be deleted while the quote still points to it.
-    await db.update(quotes).set({ projectId: null }).where(eq(quotes.id, orgA.quote.id));
-    await deleteAllAssignmentsForProject(createdProject.id);
-    await deleteTestProject(createdProject.id);
+      // Step 6: organization A's quote must be completely unaffected by the
+      // reject call on organization B's token - still exactly as step 3 left
+      // it, proving the guarded UPDATE's WHERE accessToken = ? is the real
+      // isolation mechanism, not an accident of call order.
+      const [quoteAAfterReject] = await db.select().from(quotes).where(eq(quotes.id, orgA.quote.id));
+      expect(quoteAAfterReject.status).toBe("accepted");
+      expect(quoteAAfterReject.respondedByName).toBe("Org A Visitor");
+      expect(quoteAAfterReject.projectId).toBe(project.id);
+    } finally {
+      // Null the quote's projectId first: projects.id is referenced by
+      // quotes.projectId with no ON DELETE action, so the project row can't
+      // be deleted while the quote still points to it.
+      if (createdProject) {
+        await db.update(quotes).set({ projectId: null }).where(eq(quotes.id, orgA.quote.id));
+        await deleteAllAssignmentsForProject(createdProject.id);
+        await deleteTestProject(createdProject.id);
+      }
+    }
   });
 });
