@@ -75,10 +75,10 @@ turn on:
 - **Public REST API** (`/api/v1/...`, authenticated via `Authorization:
   Bearer <key>`, never cookie/session-based): read endpoints for
   projects, customers, quotes, and invoices, each scoped to the key's
-  own organization exactly as every existing `lib/data` function already
-  scopes by `session.user.organizationId` — this phase's "session" is
-  just "resolved from the API key" instead of from a cookie, reusing
-  every existing authorization function unchanged.
+  own `organizationId` the same way every existing `lib/data` function
+  scopes by `session.user.organizationId` — via new, dedicated
+  read-only functions built for this API, not the existing owner-scoped
+  functions reused as-is (see Authentication below for why).
 - **Outbound webhook subscriptions**: the owner registers a URL + a
   subset of event types (`quote.accepted`, `invoice.paid`,
   `project.created` to start — the highest-value, lowest-ambiguity
@@ -133,14 +133,21 @@ turn on:
 
 ## Authentication for the public API
 
-A request's `Authorization: Bearer <key>` is checked against
-`apiKeys.keyHash` (bcrypt compare, same as password login) for a
-non-revoked key; its `organizationId` becomes exactly the scope every
-existing `lib/data` function already enforces via `session.user
-.organizationId` — a small adapter builds an `AppSession`-shaped object
-from the resolved key (role: a new, API-key-specific read-only
-capability, not literally `"owner"`, so a leaked key can never be used
-to call an owner-only *mutation* this phase doesn't expose anyway, since
+`AppSession.user.role` is a strict `"owner" | "carpenter"` union
+(`lib/data/session.ts`) with no third value — widening it to fit an API
+key would ripple into every existing role check in the codebase for a
+phase that doesn't need to. Instead, a resolved API key never becomes an
+`AppSession` at all: it becomes its own, smaller shape,
+`{ organizationId: number }`, matching exactly how `getQuoteByToken`/
+`getInvoiceByToken` already skip `AppSession` entirely and use their
+token as the sole authorization. A request's `Authorization: Bearer
+<key>` is checked against `apiKeys.keyHash` (bcrypt compare, same as
+password login) for a non-revoked key, resolving that `organizationId`.
+This phase's public-API read functions (`lib/data/public-api.ts`) are
+new, dedicated functions that take `organizationId` directly and scope
+every query to it — they are never the existing owner-scoped `lib/data`
+functions reused as-is, specifically so a leaked key can never reach an
+owner-only *mutation* (which this phase doesn't expose anyway, since
 v1 is read-only).
 
 ## Outbound webhook delivery and retry
