@@ -256,4 +256,88 @@ describe("customer-inquiries data layer", () => {
     const overdue = await getOverdueFollowUps(session);
     expect(overdue.map((i) => i.id)).toContain(inquiry.id);
   });
+
+  it("linkInquiryToCustomer attaches an existing customer", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const session = ownerSession(owner);
+    const customer = await createTestCustomer({ organizationId: owner.organizationId });
+    cleanupCustomers.push(customer.id);
+    const inquiry = await createInquiry(session, { subject: "Nyt tag" });
+    cleanupInquiries.push(inquiry.id);
+
+    const updated = await linkInquiryToCustomer(session, inquiry.id, customer.id);
+    expect(updated.customerId).toBe(customer.id);
+  });
+
+  it("linkInquiryToCustomer rejects a customer from another organization", async () => {
+    const [orgB] = await db.insert(organizations).values({ name: "Org B (link test)" }).returning();
+    cleanupOrgs.push(orgB.id);
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const session = ownerSession(owner);
+    const otherOrgCustomer = await createTestCustomer({ organizationId: orgB.id });
+    cleanupCustomers.push(otherOrgCustomer.id);
+    const inquiry = await createInquiry(session, { subject: "Nyt tag" });
+    cleanupInquiries.push(inquiry.id);
+
+    await expect(linkInquiryToCustomer(session, inquiry.id, otherOrgCustomer.id)).rejects.toThrow(
+      "Customer not found"
+    );
+  });
+
+  it("convertInquiryToQuote throws when no customer is linked", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const session = ownerSession(owner);
+    const inquiry = await createInquiry(session, { subject: "Nyt tag" });
+    cleanupInquiries.push(inquiry.id);
+
+    await expect(convertInquiryToQuote(session, inquiry.id)).rejects.toThrow(INQUIRY_NO_CUSTOMER);
+  });
+
+  it("convertInquiryToQuote creates a draft quote, a customer note, and marks the inquiry converted", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const session = ownerSession(owner);
+    const customer = await createTestCustomer({ organizationId: owner.organizationId });
+    cleanupCustomers.push(customer.id);
+    const inquiry = await createInquiry(session, {
+      subject: "Nyt tag",
+      description: "Kunden vil have et nyt tegltag inden efteråret",
+    });
+    cleanupInquiries.push(inquiry.id);
+
+    await linkInquiryToCustomer(session, inquiry.id, customer.id);
+    const { quoteId } = await convertInquiryToQuote(session, inquiry.id);
+    cleanupQuotes.push(quoteId);
+
+    const quote = await getQuoteDetail(session, quoteId);
+    expect(quote.customerId).toBe(customer.id);
+    expect(quote.title).toBe("Nyt tag");
+    expect(quote.status).toBe("draft");
+
+    const updatedInquiry = (await listInquiries(session)).find((i) => i.id === inquiry.id)!;
+    expect(updatedInquiry.status).toBe("converted");
+    expect(updatedInquiry.convertedQuoteId).toBe(quoteId);
+
+    const notes = await listCustomerNotes(session, customer.id);
+    expect(notes.some((n) => n.body === "Kunden vil have et nyt tegltag inden efteråret")).toBe(true);
+  });
+
+  it("convertInquiryToQuote on an already-converted inquiry throws", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const session = ownerSession(owner);
+    const customer = await createTestCustomer({ organizationId: owner.organizationId });
+    cleanupCustomers.push(customer.id);
+    const inquiry = await createInquiry(session, { subject: "Nyt tag" });
+    cleanupInquiries.push(inquiry.id);
+
+    await linkInquiryToCustomer(session, inquiry.id, customer.id);
+    const { quoteId } = await convertInquiryToQuote(session, inquiry.id);
+    cleanupQuotes.push(quoteId);
+
+    await expect(convertInquiryToQuote(session, inquiry.id)).rejects.toThrow(INQUIRY_ALREADY_CONVERTED);
+  });
 });
