@@ -4,7 +4,13 @@ import { db } from "@/db";
 import { organizations } from "@/db/schema";
 import { createTestUser, deleteTestUser } from "@/db/test-helpers";
 import { createSupplier, deleteSupplier } from "./suppliers";
-import { createCatalogItem, listCatalogItemsForSupplier, deleteCatalogItem, effectivePrice } from "./catalog";
+import {
+  createCatalogItem,
+  listCatalogItemsForSupplier,
+  deleteCatalogItem,
+  effectivePrice,
+  findBestPriceAcrossSuppliers,
+} from "./catalog";
 import type { AppSession } from "./session";
 
 const cleanupUsers: number[] = [];
@@ -88,6 +94,70 @@ describe("createCatalogItem / listCatalogItemsForSupplier", () => {
     } finally {
       await deleteSupplier(ownerSession(owner), supplier.id);
     }
+  });
+});
+
+describe("findBestPriceAcrossSuppliers", () => {
+  it("surfaces the lowest effective price across suppliers for a matching name, normalized by whitespace/case", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const supplierA = await createSupplier(ownerSession(owner), { name: "Supplier A" });
+    const supplierB = await createSupplier(ownerSession(owner), { name: "Supplier B", discountPercent: 20 });
+
+    try {
+      await createCatalogItem(ownerSession(owner), { supplierId: supplierA.id, name: "Spunset 95mm", unitPrice: 100 });
+      await createCatalogItem(ownerSession(owner), { supplierId: supplierB.id, name: " spunset 95mm ", unitPrice: 120 });
+
+      const results = await findBestPriceAcrossSuppliers(ownerSession(owner), "Spunset 95mm");
+      expect(results).toHaveLength(2);
+      expect(results[0].supplierName).toBe("Supplier B");
+      expect(results[0].effectivePrice).toBe(96);
+      expect(results[1].supplierName).toBe("Supplier A");
+      expect(results[1].effectivePrice).toBe(100);
+    } finally {
+      await deleteSupplier(ownerSession(owner), supplierA.id);
+      await deleteSupplier(ownerSession(owner), supplierB.id);
+    }
+  });
+
+  it("does not match items with a different name", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const supplier = await createSupplier(ownerSession(owner), { name: "Supplier" });
+
+    try {
+      await createCatalogItem(ownerSession(owner), { supplierId: supplier.id, name: "Spunset 95mm", unitPrice: 100 });
+      const results = await findBestPriceAcrossSuppliers(ownerSession(owner), "Spunset 120mm");
+      expect(results).toHaveLength(0);
+    } finally {
+      await deleteSupplier(ownerSession(owner), supplier.id);
+    }
+  });
+
+  it("only matches within the caller's own organization", async () => {
+    const [orgB] = await db.insert(organizations).values({ name: "Org B (catalog.test best-price)" }).returning();
+    cleanupOrgs.push(orgB.id);
+
+    const ownerA = await createTestUser({ role: "owner" });
+    cleanupUsers.push(ownerA.id);
+    const ownerB = await createTestUser({ role: "owner", organizationId: orgB.id });
+    cleanupUsers.push(ownerB.id);
+    const supplierB = await createSupplier(ownerSession(ownerB), { name: "Supplier B" });
+
+    try {
+      await createCatalogItem(ownerSession(ownerB), { supplierId: supplierB.id, name: "Spunset 95mm", unitPrice: 50 });
+      const results = await findBestPriceAcrossSuppliers(ownerSession(ownerA), "Spunset 95mm");
+      expect(results).toHaveLength(0);
+    } finally {
+      await deleteSupplier(ownerSession(ownerB), supplierB.id);
+    }
+  });
+
+  it("rejects a non-owner session", async () => {
+    const carpenter = await createTestUser({ role: "carpenter" });
+    cleanupUsers.push(carpenter.id);
+
+    await expect(findBestPriceAcrossSuppliers(carpenterSession(carpenter), "X")).rejects.toThrow("Not authorized");
   });
 });
 
