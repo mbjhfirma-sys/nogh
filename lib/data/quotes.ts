@@ -224,6 +224,8 @@ async function insertQuoteWithCopiedLineItems(
  * null accessToken means "superseded". That covers the source and also any
  * newer sent version when branching from an older one - otherwise the customer
  * could accept two versions of the same quote and create two projects.
+ * Limited to the source's customer because quoteNumber alone isn't proof of
+ * the same quote: nextQuoteNumber's race can give two customers the same one.
  *
  * "sent" is checked in the update's own WHERE rather than on the row read
  * above it, so a version the customer answers in the meantime keeps its token.
@@ -278,6 +280,7 @@ export async function createNewVersion(session: AppSession, quoteId: number): Pr
       and(
         eq(quotes.quoteNumber, source.quoteNumber),
         eq(quotes.organizationId, organizationId),
+        eq(quotes.customerId, source.customerId),
         eq(quotes.status, "sent")
       )
     );

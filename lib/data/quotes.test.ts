@@ -500,6 +500,29 @@ describe("quotes data layer", () => {
     expect(await getQuoteByToken("tok-branch-v2")).toBeNull();
   });
 
+  it("createNewVersion never revokes another customer's link, even if a numbering race gave both quotes the same number", async () => {
+    const owner = await createOwnerInNewOrg(cleanupOrgs, cleanupUsers, "Org (quotes.test duplicate quoteNumber)");
+    const customerA = await createTestCustomer({ organizationId: owner.organizationId });
+    cleanupCustomers.push(customerA.id);
+    const customerB = await createTestCustomer({ organizationId: owner.organizationId });
+    cleanupCustomers.push(customerB.id);
+    const session = ownerSession(owner);
+
+    const quoteA = await createQuote(session, { customerId: customerA.id, title: "A", lineItems: [] });
+    cleanupQuotes.push(quoteA.id);
+    const quoteB = await createQuote(session, { customerId: customerB.id, title: "B", lineItems: [] });
+    cleanupQuotes.push(quoteB.id);
+    await db.update(quotes).set({ quoteNumber: quoteA.quoteNumber }).where(eq(quotes.id, quoteB.id));
+    await markQuoteSent(quoteA.id, "tok-same-number-a");
+    await markQuoteSent(quoteB.id, "tok-same-number-b");
+
+    const v2 = await createNewVersion(session, quoteA.id);
+    cleanupQuotes.push(v2.id);
+
+    expect(await getQuoteByToken("tok-same-number-a")).toBeNull();
+    expect((await getQuoteByToken("tok-same-number-b"))?.id).toBe(quoteB.id);
+  });
+
   it.each(["accepted", "rejected"] as const)(
     "createNewVersion leaves an already-%s source's access token untouched",
     async (status) => {

@@ -30,7 +30,11 @@ afterEach(async () => {
 });
 
 async function setupQuote() {
-  const owner = await createTestUser({ role: "owner" });
+  // Its own organization, so a quoteNumber can't collide with one another
+  // test file is creating in the shared default organization right now.
+  const [org] = await db.insert(organizations).values({ name: "Org (owner quote pdf route.test)" }).returning();
+  cleanupOrgs.push(org.id);
+  const owner = await createTestUser({ role: "owner", organizationId: org.id });
   cleanupUsers.push(owner.id);
   const customer = await createTestCustomer({ organizationId: owner.organizationId });
   cleanupCustomers.push(customer.id);
