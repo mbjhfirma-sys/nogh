@@ -83,6 +83,23 @@ export async function updateBonusRatePerHour(session: AppSession, bonusRatePerHo
   return updated;
 }
 
+/**
+ * The organization's display name and logo, read by every post-login
+ * surface (owner sidebar, carpenter sidebar, welcome dialog). No
+ * requireOwner: same reasoning as getWeeklyHoursTarget above - shared,
+ * non-sensitive data every role in the organization sees on screen.
+ */
+export async function getOrganizationBranding(
+  session: AppSession
+): Promise<{ name: string; logoUrl: string | null }> {
+  const [org] = await db
+    .select({ name: organizations.name, logoUrl: organizations.logoUrl })
+    .from(organizations)
+    .where(eq(organizations.id, session.user.organizationId))
+    .limit(1);
+  return org ?? { name: "Simpledesk", logoUrl: null };
+}
+
 export async function getOwnProfile(session: AppSession) {
   const [user] = await db
     .select({ id: users.id, name: users.name, username: users.username, email: users.email, phone: users.phone })

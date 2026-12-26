@@ -114,6 +114,6 @@ describe("renderQuotePdf", () => {
     const text = extractPdfText(buffer);
 
     expect(text).toContain("Hansens Snedkeri");
-    expect(text).not.toContain("Nogh");
+    expect(text).not.toContain("Simpledesk");
   });
 });

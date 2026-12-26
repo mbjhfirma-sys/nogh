@@ -12,6 +12,8 @@ const baseProps = {
   hasUnreadMessages: false,
   searchProjects: [],
   searchCarpenters: [],
+  orgName: "Acme Byg",
+  orgLogoUrl: null,
 };
 
 describe("OwnerShell navigation", () => {

@@ -7,6 +7,7 @@ import { LiveUpdates } from "@/components/live-updates";
 import { getUnreadSummary } from "@/lib/data/messages";
 import { getCarpenterNotifications } from "@/lib/data/notifications";
 import { getMyWelcomeStatus } from "@/lib/data/users";
+import { getOrganizationBranding } from "@/lib/data/settings";
 import type { AppSession } from "@/lib/data/session";
 
 export default async function CarpenterLayout({ children }: { children: React.ReactNode }) {
@@ -15,20 +16,23 @@ export default async function CarpenterLayout({ children }: { children: React.Re
     redirect("/login");
   }
 
-  const [unread, notifications, welcome] = await Promise.all([
+  const [unread, notifications, welcome, branding] = await Promise.all([
     getUnreadSummary(session as AppSession),
     getCarpenterNotifications(session as AppSession),
     getMyWelcomeStatus(session as AppSession),
+    getOrganizationBranding(session as AppSession),
   ]);
 
   return (
     <ToastProvider>
-      <WelcomeDialog show={!welcome.hasSeenWelcome} />
+      <WelcomeDialog show={!welcome.hasSeenWelcome} orgName={branding.name} orgLogoUrl={branding.logoUrl} />
       <LiveUpdates />
       <CarpenterShell
         userName={session.user.name ?? ""}
         hasUnreadMessages={unread.totalUnreadCount > 0}
         notifications={notifications}
+        orgName={branding.name}
+        orgLogoUrl={branding.logoUrl}
       >
         {children}
       </CarpenterShell>

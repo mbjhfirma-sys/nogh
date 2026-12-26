@@ -14,6 +14,7 @@ import {
   getOwnProfile,
   updateOwnProfile,
   updateMyPhone,
+  getOrganizationBranding,
 } from "./settings";
 import type { AppSession } from "./session";
 
@@ -123,6 +124,37 @@ describe("weekly hours target", () => {
 
     expect(await getWeeklyHoursTarget(session)).toBe(37);
     await expect(updateWeeklyHoursTarget(session, 40)).rejects.toThrow("Not authorized");
+  });
+});
+
+describe("organization branding", () => {
+  it("returns the organization's name and logoUrl for an owner session", async () => {
+    const org = await createOrg("Branding Test Org A");
+    const owner = await createTestUser({ role: "owner", organizationId: org.id });
+    cleanupUsers.push(owner.id);
+
+    const branding = await getOrganizationBranding(ownerSession(owner));
+    expect(branding).toEqual({ name: org.name, logoUrl: null });
+  });
+
+  it("returns branding for a carpenter session too (shared, non-sensitive)", async () => {
+    const org = await createOrg("Branding Test Org B");
+    const carpenter = await createTestUser({ role: "carpenter", organizationId: org.id });
+    cleanupUsers.push(carpenter.id);
+
+    const branding = await getOrganizationBranding(carpenterSession(carpenter));
+    expect(branding.name).toBe(org.name);
+  });
+
+  it("reflects a logoUrl once the owner sets one via updateCompanySettings", async () => {
+    const org = await createOrg("Branding Test Org C");
+    const owner = await createTestUser({ role: "owner", organizationId: org.id });
+    cleanupUsers.push(owner.id);
+    const session = ownerSession(owner);
+
+    await updateCompanySettings(session, { name: org.name, logoUrl: "https://example.com/logo.png" });
+    const branding = await getOrganizationBranding(session);
+    expect(branding.logoUrl).toBe("https://example.com/logo.png");
   });
 });
 

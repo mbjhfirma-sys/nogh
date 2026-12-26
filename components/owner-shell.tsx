@@ -11,6 +11,8 @@ export function OwnerShell({
   hasUnreadMessages,
   searchProjects,
   searchCarpenters,
+  orgName,
+  orgLogoUrl,
   children,
 }: {
   userName: string;
@@ -18,6 +20,8 @@ export function OwnerShell({
   hasUnreadMessages: boolean;
   searchProjects: { id: number; name: string; address: string }[];
   searchCarpenters: { id: number; name: string }[];
+  orgName: string;
+  orgLogoUrl: string | null;
   children: React.ReactNode;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -43,6 +47,8 @@ export function OwnerShell({
         userName={userName}
         collapsed={collapsed}
         onToggleCollapse={toggleCollapse}
+        orgName={orgName}
+        orgLogoUrl={orgLogoUrl}
       />
       <TopAppBar
         userName={userName}
