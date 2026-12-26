@@ -1,6 +1,17 @@
 "use client";
 
 import { useState } from "react";
+import {
+  DndContext,
+  DragOverlay,
+  PointerSensor,
+  useDraggable,
+  useDroppable,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+  type DragStartEvent,
+} from "@dnd-kit/core";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/ui/toast";
@@ -72,8 +83,11 @@ export function WeekGrid({
   const [filter, setFilter] = useState<Filter>("all");
   const [copying, setCopying] = useState(false);
   const [showActual, setShowActual] = useState(false);
+  const [activeEntryId, setActiveEntryId] = useState<number | null>(null);
+  const [justDroppedId, setJustDroppedId] = useState<number | null>(null);
   const { showToast } = useToast();
   const router = useRouter();
+  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }));
   const dates = weekdayDates(weekStart);
 
   const forecastByDate = new Map(forecast.map((f) => [f.date, f]));
@@ -125,6 +139,23 @@ export function WeekGrid({
         showToast("Kunne ikke flytte vagten", "error");
       });
   }
+
+  function handleDragStart(event: DragStartEvent) {
+    setActiveEntryId(Number(event.active.id));
+  }
+
+  function handleDragEnd(event: DragEndEvent) {
+    const { active, over } = event;
+    setActiveEntryId(null);
+    if (!over) return;
+    const entryId = Number(active.id);
+    const [userIdRaw, date] = String(over.id).split("|");
+    handleDrop(entryId, Number(userIdRaw), date);
+    setJustDroppedId(entryId);
+    setTimeout(() => setJustDroppedId((id) => (id === entryId ? null : id)), 250);
+  }
+
+  const activeEntry = activeEntryId ? entries.find((e) => e.id === activeEntryId) : undefined;
 
   async function handleCopyPreviousWeek() {
     setCopying(true);
@@ -258,119 +289,122 @@ export function WeekGrid({
         </div>
       )}
 
-      <div className="flex flex-col lg:flex-row gap-4 items-start">
-        <div className="w-full lg:flex-1 overflow-x-auto bg-surface-container-lowest border border-surface-variant rounded-2xl">
-          <table className="w-full border-collapse">
-            <thead>
-              <tr>
-                <th className="text-left p-2 font-label-md text-label-md text-on-surface-variant w-40 border-b border-surface-variant"></th>
-                {dates.map((date, i) => {
-                  const day = forecastByDate.get(date);
-                  return (
-                    <th key={date} className="text-center p-2 border-b border-l border-surface-variant">
-                      <div className="font-label-md text-label-md text-on-surface-variant">
-                        {WEEKDAY_LABELS[i]} <span className="text-on-surface">{date.slice(8, 10)}</span>
-                      </div>
-                      {day && (
-                        <div className="flex items-center justify-center gap-1 mt-1">
-                          <WeatherIcon condition={day.condition} size={14} />
-                          <span className="font-label-md text-label-md text-on-surface-variant">{day.tempMax}°</span>
-                        </div>
-                      )}
-                    </th>
-                  );
-                })}
-              </tr>
-            </thead>
-            <tbody>
-              {visibleCarpenters.map((carpenter) => (
-                <tr key={carpenter.id} className="border-t border-surface-variant">
-                  <td className="p-2 font-body-md text-body-md text-on-surface font-medium">{carpenter.name}</td>
-                  {dates.map((date) => {
-                    const dayEntries = entries.filter((e) => e.userId === carpenter.id && e.date === date);
+      <DndContext sensors={sensors} onDragStart={handleDragStart} onDragEnd={handleDragEnd}>
+        <div className="flex flex-col lg:flex-row gap-4 items-start">
+          <div className="w-full lg:flex-1 overflow-x-auto bg-surface-container-lowest border border-surface-variant rounded-2xl">
+            <table className="w-full border-collapse">
+              <thead>
+                <tr>
+                  <th className="text-left p-2 font-label-md text-label-md text-on-surface-variant w-40 border-b border-surface-variant"></th>
+                  {dates.map((date, i) => {
+                    const day = forecastByDate.get(date);
                     return (
-                      <td
-                        key={date}
-                        className="p-1.5 align-top min-h-[64px] border-l border-surface-variant hover:bg-surface-container-low transition-colors"
-                        onDragOver={(e) => e.preventDefault()}
-                        onDrop={(e) => {
-                          e.preventDefault();
-                          const entryId = Number(e.dataTransfer.getData("text/plain"));
-                          if (entryId) handleDrop(entryId, carpenter.id, date);
-                        }}
-                        onClick={(e) => {
-                          if (e.target === e.currentTarget) {
-                            setDialogState({ mode: "create", userId: carpenter.id, date });
-                          }
-                        }}
-                      >
-                        {dayEntries.map((entry) => (
-                          <div
-                            key={entry.id}
-                            draggable
-                            onDragStart={(e) => e.dataTransfer.setData("text/plain", String(entry.id))}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setDialogState({ mode: "edit", entry });
-                            }}
-                          >
-                            <AssignmentBlock
-                              entry={entry}
-                              accentColor={projectColors.get(entry.projectId) ?? PROJECT_PALETTE[0]}
-                              conflict={conflictIds.has(entry.id)}
-                            />
+                      <th key={date} className="text-center p-2 border-b border-l border-surface-variant">
+                        <div className="font-label-md text-label-md text-on-surface-variant">
+                          {WEEKDAY_LABELS[i]} <span className="text-on-surface">{date.slice(8, 10)}</span>
+                        </div>
+                        {day && (
+                          <div className="flex items-center justify-center gap-1 mt-1">
+                            <WeatherIcon condition={day.condition} size={14} />
+                            <span className="font-label-md text-label-md text-on-surface-variant">{day.tempMax}°</span>
                           </div>
-                        ))}
-                        {showActual &&
-                          (() => {
-                            const comparison = comparisonByKey.get(`${carpenter.id}|${date}`);
-                            const dayActual = actualEntries.filter((a) => a.userId === carpenter.id && a.date === date);
-                            if (dayActual.length === 0) return null;
-                            const mismatch = comparison ? !comparison.matches : true;
-                            return (
-                              <div
-                                className={`mt-1 rounded-lg border px-1.5 py-1 ${
-                                  mismatch ? "border-error/50 bg-error-container/30" : "border-surface-variant bg-surface-container-low"
-                                }`}
-                              >
-                                <p className="font-label-md text-[10px] text-on-surface-variant uppercase mb-0.5">Registreret</p>
-                                {dayActual.map((a) => (
-                                  <div key={a.id} className="flex items-center gap-1 py-0.5">
-                                    <p className="font-label-md text-label-md text-on-surface truncate">
-                                      {projectNameById.get(a.projectId) ?? a.projectName} · {(a.minutes / 60).toFixed(1).replace(".", ",")}t
-                                    </p>
-                                    {a.workType === "extra" && (
-                                      <span className="shrink-0 px-1 py-0.5 rounded text-[9px] font-bold bg-tertiary-container text-on-tertiary-container">
-                                        Ekstra
-                                      </span>
-                                    )}
-                                  </div>
-                                ))}
-                              </div>
-                            );
-                          })()}
-                      </td>
+                        )}
+                      </th>
                     );
                   })}
                 </tr>
-              ))}
-              {visibleCarpenters.length === 0 && (
-                <tr>
-                  <td colSpan={6} className="p-6 text-center font-body-md text-body-md text-on-surface-variant">
-                    Ingen håndværkere matcher.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody>
+                {visibleCarpenters.map((carpenter) => (
+                  <tr key={carpenter.id} className="border-t border-surface-variant">
+                    <td className="p-2 font-body-md text-body-md text-on-surface font-medium">{carpenter.name}</td>
+                    {dates.map((date) => {
+                      const dayEntries = entries.filter((e) => e.userId === carpenter.id && e.date === date);
+                      return (
+                        <DroppableDayCell
+                          key={date}
+                          cellId={`${carpenter.id}|${date}`}
+                          onEmptyClick={(e) => {
+                            if (e.target === e.currentTarget) {
+                              setDialogState({ mode: "create", userId: carpenter.id, date });
+                            }
+                          }}
+                        >
+                          {dayEntries.map((entry) => (
+                            <DraggableAssignment
+                              key={entry.id}
+                              entry={entry}
+                              accentColor={projectColors.get(entry.projectId) ?? PROJECT_PALETTE[0]}
+                              conflict={conflictIds.has(entry.id)}
+                              justDropped={entry.id === justDroppedId}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setDialogState({ mode: "edit", entry });
+                              }}
+                            />
+                          ))}
+                          {showActual &&
+                            (() => {
+                              const comparison = comparisonByKey.get(`${carpenter.id}|${date}`);
+                              const dayActual = actualEntries.filter((a) => a.userId === carpenter.id && a.date === date);
+                              if (dayActual.length === 0) return null;
+                              const mismatch = comparison ? !comparison.matches : true;
+                              return (
+                                <div
+                                  className={`mt-1 rounded-lg border px-1.5 py-1 ${
+                                    mismatch ? "border-error/50 bg-error-container/30" : "border-surface-variant bg-surface-container-low"
+                                  }`}
+                                >
+                                  <p className="font-label-md text-[10px] text-on-surface-variant uppercase mb-0.5">Registreret</p>
+                                  {dayActual.map((a) => (
+                                    <div key={a.id} className="flex items-center gap-1 py-0.5">
+                                      <p className="font-label-md text-label-md text-on-surface truncate">
+                                        {projectNameById.get(a.projectId) ?? a.projectName} · {(a.minutes / 60).toFixed(1).replace(".", ",")}t
+                                      </p>
+                                      {a.workType === "extra" && (
+                                        <span className="shrink-0 px-1 py-0.5 rounded text-[9px] font-bold bg-tertiary-container text-on-tertiary-container">
+                                          Ekstra
+                                        </span>
+                                      )}
+                                    </div>
+                                  ))}
+                                </div>
+                              );
+                            })()}
+                        </DroppableDayCell>
+                      );
+                    })}
+                  </tr>
+                ))}
+                {visibleCarpenters.length === 0 && (
+                  <tr>
+                    <td colSpan={6} className="p-6 text-center font-body-md text-body-md text-on-surface-variant">
+                      Ingen håndværkere matcher.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
 
-        <div className="w-full lg:w-72 shrink-0 flex flex-col gap-3">
-          <MissingRegistrationsBanner missing={missingRegistrations} />
-          <CapacityPanel rows={capacityRows} names={namesById} />
-          <ActivityLog activity={activity} />
+          <div className="w-full lg:w-72 shrink-0 flex flex-col gap-3">
+            <MissingRegistrationsBanner missing={missingRegistrations} />
+            <CapacityPanel rows={capacityRows} names={namesById} />
+            <ActivityLog activity={activity} />
+          </div>
         </div>
-      </div>
+        <DragOverlay dropAnimation={{ duration: 200, easing: "cubic-bezier(0.18, 0.67, 0.6, 1.22)" }}>
+          {activeEntry ? (
+            <div className="rotate-2 scale-105 shadow-lg cursor-grabbing">
+              <AssignmentBlock
+                entry={activeEntry}
+                accentColor={projectColors.get(activeEntry.projectId) ?? PROJECT_PALETTE[0]}
+                conflict={conflictIds.has(activeEntry.id)}
+              />
+            </div>
+          ) : null}
+        </DragOverlay>
+      </DndContext>
 
       {dialogState && (
         <AssignmentDialog
@@ -393,5 +427,56 @@ export function WeekGrid({
         />
       )}
     </>
+  );
+}
+
+function DroppableDayCell({
+  cellId,
+  onEmptyClick,
+  children,
+}: {
+  cellId: string;
+  onEmptyClick: (e: React.MouseEvent<HTMLTableCellElement>) => void;
+  children: React.ReactNode;
+}) {
+  const { isOver, setNodeRef } = useDroppable({ id: cellId });
+  return (
+    <td
+      ref={setNodeRef}
+      className={`p-1.5 align-top min-h-[64px] border-l border-surface-variant transition-colors duration-150 ${
+        isOver ? "bg-primary-fixed/50" : "hover:bg-surface-container-low"
+      }`}
+      onClick={onEmptyClick}
+    >
+      {children}
+    </td>
+  );
+}
+
+function DraggableAssignment({
+  entry,
+  accentColor,
+  conflict,
+  justDropped,
+  onClick,
+}: {
+  entry: ScheduleEntry;
+  accentColor: string;
+  conflict: boolean;
+  justDropped: boolean;
+  onClick: (e: React.MouseEvent) => void;
+}) {
+  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({ id: String(entry.id) });
+  return (
+    <div
+      ref={setNodeRef}
+      {...listeners}
+      {...attributes}
+      onClick={onClick}
+      style={{ touchAction: "none", opacity: isDragging ? 0.35 : 1 }}
+      className={`cursor-grab active:cursor-grabbing transition-opacity duration-150 ${justDropped ? "animate-nh-drop-settle" : ""}`}
+    >
+      <AssignmentBlock entry={entry} accentColor={accentColor} conflict={conflict} />
+    </div>
   );
 }

@@ -55,6 +55,18 @@ body {
   .animate-nh-rise { animation: none; }
 }
 
+@keyframes nh-drop-settle {
+  0% { transform: scale(1.06); }
+  60% { transform: scale(0.98); }
+  100% { transform: scale(1); }
+}
+.animate-nh-drop-settle {
+  animation: nh-drop-settle 0.25s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .animate-nh-drop-settle { animation: none; }
+}
+
 /* ---- Public marketing site ---- */
 
 /* Roof truss in the hero: each timber draws itself into place, once. */
