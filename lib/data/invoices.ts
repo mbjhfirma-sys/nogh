@@ -1,6 +1,18 @@
-import { and, asc, desc, eq, inArray, like, ne } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, like, lte, ne } from "drizzle-orm";
 import { db } from "@/db";
-import { invoices, invoiceLineItems, quotes, quoteLineItems } from "@/db/schema";
+import {
+  invoices,
+  invoiceLineItems,
+  quotes,
+  quoteLineItems,
+  projects,
+  timeEntries,
+  materialRequests,
+  purchaseOrderLineItems,
+  supplierCatalogItems,
+  userCostRates,
+  organizations,
+} from "@/db/schema";
 import type { AppSession } from "./session";
 import { copenhagenDateString } from "@/lib/time";
 
@@ -165,4 +177,161 @@ export async function generateInvoiceFromQuote(session: AppSession, quoteId: num
   }
 
   return invoice;
+}
+
+/** The entry owner's cost rate effective at the entry's own date - never
+ * "today's" rate (unlike settings.ts's getBillingRates, this must stay
+ * historically accurate for a project invoiced long after the work was
+ * logged), and never the most recently *inserted* row - same
+ * effectiveFrom-ordering discipline as lib/data/cost-rates.ts's
+ * getCurrentUserCostRate, duplicated here since that function is hardcoded
+ * to "today". */
+async function costRateForUserAt(userId: number, dateString: string): Promise<number> {
+  const [row] = await db
+    .select({ hourlyCostRate: userCostRates.hourlyCostRate })
+    .from(userCostRates)
+    .where(and(eq(userCostRates.userId, userId), lte(userCostRates.effectiveFrom, dateString)))
+    .orderBy(desc(userCostRates.effectiveFrom), desc(userCostRates.id))
+    .limit(1);
+  return row?.hourlyCostRate ?? 0;
+}
+
+/**
+ * Pulls every work time entry and every fulfilled material request for a
+ * project that no earlier invoice has already billed (the "since last
+ * invoice" window - see sourceHoursEntryId/sourceMaterialId), prices hours
+ * at the org's defaultHourlyBillingRate (cost = the carpenter's own
+ * historical rate, or 0 if none is on record - that's for the owner's
+ * margin visibility only, never a reason to block billing the customer)
+ * and materials at their known purchase cost plus defaultMaterialMarkupPercent
+ * (via a linked purchaseOrderLineItems row first, else the request's
+ * linked catalog item), skipping - never zero-pricing - a material with no
+ * cost on record at all and reporting it back in skippedMaterials.
+ */
+export async function generateInvoiceFromProject(
+  session: AppSession,
+  projectId: number
+): Promise<{ invoice: Invoice; skippedMaterials: string[] }> {
+  requireOwner(session);
+  const organizationId = session.user.organizationId;
+
+  const [org] = await db.select().from(organizations).where(eq(organizations.id, organizationId)).limit(1);
+  if (org?.defaultHourlyBillingRate == null || org?.defaultMaterialMarkupPercent == null) {
+    throw new Error("Udfyld timepris og materialeavance under Indstillinger, før en faktura kan oprettes fra et projekt");
+  }
+
+  const [project] = await db
+    .select()
+    .from(projects)
+    .where(and(eq(projects.id, projectId), eq(projects.organizationId, organizationId)))
+    .limit(1);
+  if (!project) throw new Error("Not authorized");
+  if (project.customerId == null) throw new Error("Projektet har ingen kunde tilknyttet");
+
+  const alreadyBilledHours = new Set(
+    (
+      await db
+        .select({ id: invoiceLineItems.sourceHoursEntryId })
+        .from(invoiceLineItems)
+        .where(and(eq(invoiceLineItems.organizationId, organizationId), isNotNull(invoiceLineItems.sourceHoursEntryId)))
+    ).map((r) => r.id)
+  );
+  const alreadyBilledMaterials = new Set(
+    (
+      await db
+        .select({ id: invoiceLineItems.sourceMaterialId })
+        .from(invoiceLineItems)
+        .where(and(eq(invoiceLineItems.organizationId, organizationId), isNotNull(invoiceLineItems.sourceMaterialId)))
+    ).map((r) => r.id)
+  );
+
+  const entries = await db
+    .select()
+    .from(timeEntries)
+    .where(and(eq(timeEntries.projectId, projectId), eq(timeEntries.type, "work")));
+  const billableEntries = entries.filter((e) => e.endedAt != null && !alreadyBilledHours.has(e.id));
+
+  const requests = await db
+    .select()
+    .from(materialRequests)
+    .where(and(eq(materialRequests.projectId, projectId), eq(materialRequests.status, "fulfilled")));
+  const billableRequests = requests.filter((r) => !alreadyBilledMaterials.has(r.id));
+
+  type NewLine = { description: string; quantity: number; costPricePerUnit: number; sellPricePerUnit: number; sourceHoursEntryId: number | null; sourceMaterialId: number | null };
+  const lines: NewLine[] = [];
+
+  for (const entry of billableEntries) {
+    const hours = (entry.endedAt!.getTime() - entry.startedAt.getTime()) / 3600000;
+    const dateString = copenhagenDateString(entry.startedAt);
+    const cost = await costRateForUserAt(entry.userId, dateString);
+    lines.push({
+      description: `Timer - ${entry.activity ?? "Arbejde"} - ${dateString}`,
+      quantity: hours,
+      costPricePerUnit: cost,
+      sellPricePerUnit: org.defaultHourlyBillingRate,
+      sourceHoursEntryId: entry.id,
+      sourceMaterialId: null,
+    });
+  }
+
+  const skippedMaterials: string[] = [];
+  for (const request of billableRequests) {
+    let cost: number | null = null;
+
+    const [poLine] = await db
+      .select({ unitPrice: purchaseOrderLineItems.unitPrice })
+      .from(purchaseOrderLineItems)
+      .where(eq(purchaseOrderLineItems.materialRequestId, request.id))
+      .limit(1);
+    if (poLine) {
+      cost = poLine.unitPrice;
+    } else if (request.catalogItemId != null) {
+      const [catalogItem] = await db
+        .select({ unitPrice: supplierCatalogItems.unitPrice })
+        .from(supplierCatalogItems)
+        .where(eq(supplierCatalogItems.id, request.catalogItemId))
+        .limit(1);
+      if (catalogItem) cost = catalogItem.unitPrice;
+    }
+
+    if (cost == null) {
+      skippedMaterials.push(request.item);
+      continue;
+    }
+
+    lines.push({
+      description: `${request.item} (${request.quantity})`,
+      quantity: 1,
+      costPricePerUnit: cost,
+      sellPricePerUnit: cost * (1 + org.defaultMaterialMarkupPercent / 100),
+      sourceHoursEntryId: null,
+      sourceMaterialId: request.id,
+    });
+  }
+
+  const invoiceNumber = await nextInvoiceNumber(organizationId);
+  const [invoice] = await db
+    .insert(invoices)
+    .values({
+      organizationId,
+      customerId: project.customerId,
+      projectId: project.id,
+      quoteId: null,
+      invoiceNumber,
+      status: "draft",
+    })
+    .returning();
+
+  if (lines.length > 0) {
+    await db.insert(invoiceLineItems).values(
+      lines.map((line, index) => ({
+        organizationId,
+        invoiceId: invoice.id,
+        position: index + 1,
+        ...line,
+      }))
+    );
+  }
+
+  return { invoice, skippedMaterials };
 }

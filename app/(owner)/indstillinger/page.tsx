@@ -3,6 +3,7 @@ import {
   getCompanySettings,
   getWeeklyHoursTarget,
   getBonusRatePerHour,
+  getBillingRates,
   getOwnProfile,
   getPublicFormKey,
 } from "@/lib/data/settings";
@@ -16,10 +17,11 @@ const APP_URL = process.env.APP_URL ?? "http://localhost:3000";
 
 export default async function SettingsPage() {
   const session = await requireOwnerSession();
-  const [settings, weeklyHoursTarget, bonusRatePerHour, profile, externalContacts, roles, publicFormKey] = await Promise.all([
+  const [settings, weeklyHoursTarget, bonusRatePerHour, billingRates, profile, externalContacts, roles, publicFormKey] = await Promise.all([
     getCompanySettings(session),
     getWeeklyHoursTarget(session),
     getBonusRatePerHour(session),
+    getBillingRates(session),
     getOwnProfile(session),
     listExternalContacts(session),
     listRoles(session),
@@ -33,6 +35,8 @@ export default async function SettingsPage() {
         companySettings={settings}
         weeklyHoursTarget={weeklyHoursTarget}
         bonusRatePerHour={bonusRatePerHour}
+        defaultHourlyBillingRate={billingRates.defaultHourlyBillingRate}
+        defaultMaterialMarkupPercent={billingRates.defaultMaterialMarkupPercent}
         profile={profile}
         externalContacts={externalContacts}
         roles={roles}

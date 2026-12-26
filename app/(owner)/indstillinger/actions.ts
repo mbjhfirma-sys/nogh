@@ -6,6 +6,7 @@ import {
   updateCompanySettings,
   updateWeeklyHoursTarget,
   updateBonusRatePerHour,
+  updateBillingRates,
   updatePassword,
   updateOwnProfile,
   regeneratePublicFormKey,
@@ -19,6 +20,7 @@ import {
   parseChangePasswordInput,
   parseWorkHoursInput,
   parseBonusRateInput,
+  parseBillingRatesInput,
   parseOwnProfileInput,
   parseExternalContactInput,
 } from "./validation";
@@ -67,6 +69,19 @@ export async function updateBonusRateAction(formData: FormData): Promise<Setting
   revalidatePath("/projekter/[id]", "layout");
   revalidatePath("/mine-projekter/[id]", "layout");
   revalidatePath("/hjem");
+  notifyChange();
+  return {};
+}
+
+export async function updateBillingRatesAction(formData: FormData): Promise<SettingsActionResult> {
+  const parsed = parseBillingRatesInput(formData);
+  if (!parsed.success) {
+    return { error: parsed.error.issues[0]?.message ?? "Ugyldige data" };
+  }
+
+  const session = await requireOwnerSession();
+  await updateBillingRates(session, parsed.data);
+  revalidatePath("/indstillinger");
   notifyChange();
   return {};
 }

@@ -1,9 +1,12 @@
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach, vi } from "vitest";
 import { db } from "@/db";
-import { invoices, invoiceLineItems, quotes, quoteLineItems } from "@/db/schema";
+import { invoices, invoiceLineItems, quotes, quoteLineItems, projects, timeEntries, materialRequests, supplierCatalogItems, organizations, customers } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { createTestUser, createTestProject, createTestCustomer, deleteTestUser, deleteTestProject, deleteTestCustomer } from "@/db/test-helpers";
-import { listInvoices, getInvoice, markInvoicePaid, voidInvoice, generateInvoiceFromQuote } from "./invoices";
+import { listInvoices, getInvoice, markInvoicePaid, voidInvoice, generateInvoiceFromQuote, generateInvoiceFromProject } from "./invoices";
+import { updateBillingRates } from "./settings";
+import { createSupplier, deleteSupplier } from "./suppliers";
+import { copenhagenDateTimeToUTC, copenhagenDateString } from "@/lib/time";
 import type { AppSession } from "./session";
 
 const cleanupUsers: number[] = [];
@@ -11,6 +14,10 @@ const cleanupProjects: number[] = [];
 const cleanupCustomers: number[] = [];
 const cleanupInvoices: number[] = [];
 const cleanupQuotes: number[] = [];
+const cleanupSuppliers: { session: AppSession; id: number }[] = [];
+const cleanupCatalogItems: number[] = [];
+const cleanupMaterialRequests: number[] = [];
+const cleanupOrgs: number[] = [];
 
 afterEach(async () => {
   for (const id of cleanupInvoices.splice(0)) {
@@ -21,9 +28,19 @@ afterEach(async () => {
     await db.delete(quoteLineItems).where(eq(quoteLineItems.quoteId, id));
     await db.delete(quotes).where(eq(quotes.id, id));
   }
+  for (const id of cleanupMaterialRequests.splice(0)) await db.delete(materialRequests).where(eq(materialRequests.id, id));
+  for (const id of cleanupCatalogItems.splice(0)) await db.delete(supplierCatalogItems).where(eq(supplierCatalogItems.id, id));
+  for (const { session, id } of cleanupSuppliers.splice(0)) await deleteSupplier(session, id);
+  for (const id of cleanupUsers) await db.delete(timeEntries).where(eq(timeEntries.userId, id));
   for (const id of cleanupProjects.splice(0)) await deleteTestProject(id);
   for (const id of cleanupCustomers.splice(0)) await deleteTestCustomer(id);
   for (const id of cleanupUsers.splice(0)) await deleteTestUser(id);
+  // Last: organizations.defaultHourlyBillingRate/defaultMaterialMarkupPercent
+  // are mutated directly by this describe block's tests, so each one gets
+  // its own disposable organization instead of the shared default one other
+  // describe blocks in this file reuse - same reasoning as
+  // lib/data/settings.test.ts's own createOrg convention.
+  for (const id of cleanupOrgs.splice(0)) await db.delete(organizations).where(eq(organizations.id, id));
 });
 
 async function insertTestQuote(overrides: {
@@ -298,5 +315,266 @@ describe("generateInvoiceFromQuote", () => {
     const quote = await insertTestQuote({ organizationId: owner.organizationId, customerId: customer.id, status: "accepted" });
     cleanupQuotes.push(quote.id);
     await expect(generateInvoiceFromQuote(carpenterSession(owner), quote.id)).rejects.toThrow("Not authorized");
+  });
+});
+
+describe("generateInvoiceFromProject", () => {
+  async function setupProject() {
+    const [org] = await db.insert(organizations).values({ name: `Billing Project Org ${Math.random().toString(36).slice(2, 8)}` }).returning();
+    cleanupOrgs.push(org.id);
+    const owner = await createTestUser({ role: "owner", organizationId: org.id });
+    cleanupUsers.push(owner.id);
+    const customer = await createTestCustomer({ organizationId: org.id });
+    cleanupCustomers.push(customer.id);
+    const project = await createTestProject({ organizationId: org.id });
+    cleanupProjects.push(project.id);
+    await db.update(projects).set({ customerId: customer.id }).where(eq(projects.id, project.id));
+    return { owner, customer, project };
+  }
+
+  it("rejects generating from a project when defaultHourlyBillingRate is unset", async () => {
+    const { owner, project } = await setupProject();
+    await expect(generateInvoiceFromProject(ownerSession(owner), project.id)).rejects.toThrow();
+  });
+
+  it("rejects generating from a project when defaultMaterialMarkupPercent is unset", async () => {
+    const { owner, project } = await setupProject();
+    await db.update(organizations).set({ defaultHourlyBillingRate: 450, defaultMaterialMarkupPercent: null }).where(eq(organizations.id, owner.organizationId));
+    await expect(generateInvoiceFromProject(ownerSession(owner), project.id)).rejects.toThrow();
+  });
+
+  it("rejects generating from a project with no customer", async () => {
+    const [org] = await db.insert(organizations).values({ name: `Billing Project Org ${Math.random().toString(36).slice(2, 8)}` }).returning();
+    cleanupOrgs.push(org.id);
+    const owner = await createTestUser({ role: "owner", organizationId: org.id });
+    cleanupUsers.push(owner.id);
+    const project = await createTestProject({ organizationId: org.id });
+    cleanupProjects.push(project.id);
+    await updateBillingRates(ownerSession(owner), { defaultHourlyBillingRate: 450, defaultMaterialMarkupPercent: 10 });
+    await expect(generateInvoiceFromProject(ownerSession(owner), project.id)).rejects.toThrow();
+  });
+
+  it("generates an invoice pricing logged hours at the org's defaultHourlyBillingRate", async () => {
+    const { owner, project } = await setupProject();
+    await updateBillingRates(ownerSession(owner), { defaultHourlyBillingRate: 450, defaultMaterialMarkupPercent: 10 });
+    const carpenter = await createTestUser({ role: "carpenter", organizationId: owner.organizationId });
+    cleanupUsers.push(carpenter.id);
+    const today = copenhagenDateString(new Date());
+    const startedAt = copenhagenDateTimeToUTC(today, "07:00");
+    const endedAt = new Date(startedAt.getTime() + 4 * 3600000);
+    await db.insert(timeEntries).values({ organizationId: owner.organizationId, userId: carpenter.id, projectId: project.id, type: "work", startedAt, endedAt });
+
+    const result = await generateInvoiceFromProject(ownerSession(owner), project.id);
+    cleanupInvoices.push(result.invoice.id);
+
+    expect(result.invoice.status).toBe("draft");
+    expect(result.invoice.projectId).toBe(project.id);
+    expect(result.invoice.quoteId).toBeNull();
+
+    const detail = await getInvoice(ownerSession(owner), result.invoice.id);
+    const hoursLines = detail.lineItems.filter((l) => l.sourceHoursEntryId !== null);
+    expect(hoursLines).toHaveLength(1);
+    expect(hoursLines[0].quantity).toBe(4);
+    expect(hoursLines[0].sellPricePerUnit).toBe(450);
+    expect(hoursLines[0].costPricePerUnit).toBe(0);
+  });
+
+  it("generates an invoice pricing a fulfilled material at its cost plus the org's markup", async () => {
+    const { owner, project } = await setupProject();
+    await updateBillingRates(ownerSession(owner), { defaultHourlyBillingRate: 450, defaultMaterialMarkupPercent: 10 });
+    const supplier = await createSupplier(ownerSession(owner), { name: `Test Supplier ${Math.random().toString(36).slice(2, 8)}` });
+    cleanupSuppliers.push({ session: ownerSession(owner), id: supplier.id });
+    const [catalogItem] = await db
+      .insert(supplierCatalogItems)
+      .values({ organizationId: owner.organizationId, supplierId: supplier.id, name: "Spunset bræt", unitPrice: 200 })
+      .returning();
+    cleanupCatalogItems.push(catalogItem.id);
+    const [request] = await db
+      .insert(materialRequests)
+      .values({ organizationId: owner.organizationId, projectId: project.id, requestedBy: owner.id, item: "Spunset bræt", quantity: "10 stk", status: "fulfilled", catalogItemId: catalogItem.id })
+      .returning();
+    cleanupMaterialRequests.push(request.id);
+
+    const result = await generateInvoiceFromProject(ownerSession(owner), project.id);
+    cleanupInvoices.push(result.invoice.id);
+
+    const detail = await getInvoice(ownerSession(owner), result.invoice.id);
+    const materialLines = detail.lineItems.filter((l) => l.sourceMaterialId !== null);
+    expect(materialLines).toHaveLength(1);
+    expect(materialLines[0].costPricePerUnit).toBe(200);
+    expect(materialLines[0].sellPricePerUnit).toBe(220);
+    expect(result.skippedMaterials).toEqual([]);
+  });
+
+  it("skips (does not zero-price) a material with no recorded cost, returning it in skippedMaterials", async () => {
+    const { owner, project } = await setupProject();
+    await updateBillingRates(ownerSession(owner), { defaultHourlyBillingRate: 450, defaultMaterialMarkupPercent: 10 });
+    const [request] = await db
+      .insert(materialRequests)
+      .values({ organizationId: owner.organizationId, projectId: project.id, requestedBy: owner.id, item: "Ukendt materiale", quantity: "5 stk", status: "fulfilled" })
+      .returning();
+    cleanupMaterialRequests.push(request.id);
+
+    const result = await generateInvoiceFromProject(ownerSession(owner), project.id);
+    cleanupInvoices.push(result.invoice.id);
+
+    const detail = await getInvoice(ownerSession(owner), result.invoice.id);
+    expect(detail.lineItems.filter((l) => l.sourceMaterialId !== null)).toHaveLength(0);
+    expect(result.skippedMaterials).toEqual(["Ukendt materiale"]);
+  });
+
+  it("excludes an hours entry already invoiced on a prior generateInvoiceFromProject call", async () => {
+    const { owner, project } = await setupProject();
+    await updateBillingRates(ownerSession(owner), { defaultHourlyBillingRate: 450, defaultMaterialMarkupPercent: 10 });
+    const carpenter = await createTestUser({ role: "carpenter", organizationId: owner.organizationId });
+    cleanupUsers.push(carpenter.id);
+    const today = copenhagenDateString(new Date());
+    const firstStart = copenhagenDateTimeToUTC(today, "07:00");
+    await db.insert(timeEntries).values({ organizationId: owner.organizationId, userId: carpenter.id, projectId: project.id, type: "work", startedAt: firstStart, endedAt: new Date(firstStart.getTime() + 4 * 3600000) });
+
+    const firstResult = await generateInvoiceFromProject(ownerSession(owner), project.id);
+    cleanupInvoices.push(firstResult.invoice.id);
+    const firstDetail = await getInvoice(ownerSession(owner), firstResult.invoice.id);
+    expect(firstDetail.lineItems.filter((l) => l.sourceHoursEntryId !== null)).toHaveLength(1);
+
+    const secondStart = copenhagenDateTimeToUTC(today, "13:00");
+    await db.insert(timeEntries).values({ organizationId: owner.organizationId, userId: carpenter.id, projectId: project.id, type: "work", startedAt: secondStart, endedAt: new Date(secondStart.getTime() + 2 * 3600000) });
+
+    const secondResult = await generateInvoiceFromProject(ownerSession(owner), project.id);
+    cleanupInvoices.push(secondResult.invoice.id);
+    const secondDetail = await getInvoice(ownerSession(owner), secondResult.invoice.id);
+    const secondHoursLines = secondDetail.lineItems.filter((l) => l.sourceHoursEntryId !== null);
+    expect(secondHoursLines).toHaveLength(1);
+    expect(secondHoursLines[0].quantity).toBe(2);
+  });
+
+  it("rejects a non-owner session", async () => {
+    const { owner, project } = await setupProject();
+    await updateBillingRates(ownerSession(owner), { defaultHourlyBillingRate: 450, defaultMaterialMarkupPercent: 10 });
+    await expect(generateInvoiceFromProject(carpenterSession(owner), project.id)).rejects.toThrow("Not authorized");
+  });
+});
+
+/**
+ * Shared by describe("sendInvoice") and describe("public token-based
+ * access") below - both need the real sendInvoice with email mocked out.
+ * Same vi.resetModules()+vi.doMock pattern as lib/data/quotes.test.ts's own
+ * importMockedSendQuote.
+ */
+async function importMockedSendInvoice(result: { ok: true; providerMessageId: string } | { ok: false; error: string }) {
+  vi.resetModules();
+  const sendEmailMock = vi.fn().mockImplementation(async () => result);
+  vi.doMock("@/lib/email", () => ({ sendEmail: sendEmailMock }));
+  const mod = await import("./invoices");
+  return {
+    sendEmailMock,
+    sendInvoice: mod.sendInvoice,
+    getInvoiceByToken: mod.getInvoiceByToken,
+    recordInvoiceView: mod.recordInvoiceView,
+    getInvoicePdfData: mod.getInvoicePdfData,
+  };
+}
+
+async function setupSendableInvoice() {
+  const { owner, customer } = await setup();
+  await db.update(customers).set({ email: `kunde-${Math.random().toString(36).slice(2, 8)}@example.dk` }).where(eq(customers.id, customer.id));
+  const invoice = await insertTestInvoice({ organizationId: owner.organizationId, customerId: customer.id, status: "draft" });
+  cleanupInvoices.push(invoice.id);
+  await db.insert(invoiceLineItems).values({ organizationId: owner.organizationId, invoiceId: invoice.id, position: 1, description: "Arbejde", quantity: 1, costPricePerUnit: 100, sellPricePerUnit: 150 });
+  return { owner, customer, invoice };
+}
+
+describe("sendInvoice", () => {
+  it("sends a draft invoice, setting issuedAt/dueAt/accessToken/status", async () => {
+    const { owner, invoice } = await setupSendableInvoice();
+    const { sendInvoice } = await importMockedSendInvoice({ ok: true, providerMessageId: "msg-1" });
+
+    const updated = await sendInvoice(ownerSession(owner), invoice.id);
+
+    expect(updated.status).toBe("sent");
+    expect(updated.issuedAt).not.toBeNull();
+    expect(updated.dueAt).not.toBeNull();
+    expect(updated.accessToken).not.toBeNull();
+  });
+
+  it("rejects sending an invoice with no line items", async () => {
+    const { owner, customer } = await setup();
+    await db.update(customers).set({ email: "kunde@example.dk" }).where(eq(customers.id, customer.id));
+    const invoice = await insertTestInvoice({ organizationId: owner.organizationId, customerId: customer.id, status: "draft" });
+    cleanupInvoices.push(invoice.id);
+    const { sendInvoice } = await importMockedSendInvoice({ ok: true, providerMessageId: "msg-2" });
+
+    await expect(sendInvoice(ownerSession(owner), invoice.id)).rejects.toThrow();
+  });
+
+  it("rejects sending an already-sent invoice", async () => {
+    const { owner, invoice } = await setupSendableInvoice();
+    const { sendInvoice } = await importMockedSendInvoice({ ok: true, providerMessageId: "msg-3" });
+    await sendInvoice(ownerSession(owner), invoice.id);
+
+    await expect(sendInvoice(ownerSession(owner), invoice.id)).rejects.toThrow();
+  });
+
+  it("rejects when the customer has no email on record", async () => {
+    const { owner, customer } = await setup();
+    const invoice = await insertTestInvoice({ organizationId: owner.organizationId, customerId: customer.id, status: "draft" });
+    cleanupInvoices.push(invoice.id);
+    await db.insert(invoiceLineItems).values({ organizationId: owner.organizationId, invoiceId: invoice.id, position: 1, description: "Arbejde", quantity: 1, costPricePerUnit: 100, sellPricePerUnit: 150 });
+    const { sendInvoice } = await importMockedSendInvoice({ ok: true, providerMessageId: "msg-4" });
+
+    await expect(sendInvoice(ownerSession(owner), invoice.id)).rejects.toThrow();
+  });
+
+  it("rejects a non-owner session", async () => {
+    const { owner, invoice } = await setupSendableInvoice();
+    const { sendInvoice } = await importMockedSendInvoice({ ok: true, providerMessageId: "msg-5" });
+    await expect(sendInvoice(carpenterSession(owner), invoice.id)).rejects.toThrow("Not authorized");
+  });
+});
+
+describe("public token-based access", () => {
+  it("returns a sent invoice by its accessToken with no session", async () => {
+    const { owner, customer, invoice } = await setupSendableInvoice();
+    const { sendInvoice, getInvoiceByToken } = await importMockedSendInvoice({ ok: true, providerMessageId: "msg-6" });
+    const sent = await sendInvoice(ownerSession(owner), invoice.id);
+
+    const byToken = await getInvoiceByToken(sent.accessToken!);
+    expect(byToken).not.toBeNull();
+    expect(byToken!.id).toBe(invoice.id);
+    expect(byToken!.customerName).toBe(customer.name);
+    expect(byToken!.lineItems).toHaveLength(1);
+  });
+
+  it("returns null for an unknown token", async () => {
+    const { getInvoiceByToken } = await importMockedSendInvoice({ ok: true, providerMessageId: "msg-7" });
+    expect(await getInvoiceByToken("no-such-token")).toBeNull();
+  });
+
+  it("recordInvoiceView increments viewCount and sets lastViewedAt", async () => {
+    const { owner, invoice } = await setupSendableInvoice();
+    const { sendInvoice, recordInvoiceView, getInvoiceByToken } = await importMockedSendInvoice({ ok: true, providerMessageId: "msg-8" });
+    const sent = await sendInvoice(ownerSession(owner), invoice.id);
+
+    await recordInvoiceView(sent.accessToken!);
+    const byToken = await getInvoiceByToken(sent.accessToken!);
+    expect(byToken!.viewCount).toBe(1);
+    expect(byToken!.lastViewedAt).not.toBeNull();
+  });
+
+  it("recordInvoiceView never throws for an unknown token", async () => {
+    const { recordInvoiceView } = await importMockedSendInvoice({ ok: true, providerMessageId: "msg-9" });
+    await expect(recordInvoiceView("no-such-token")).resolves.toBeUndefined();
+  });
+});
+
+describe("getInvoicePdfData", () => {
+  it("returns everything renderInvoicePdf needs", async () => {
+    const { owner, customer, invoice } = await setupSendableInvoice();
+    const { getInvoicePdfData } = await importMockedSendInvoice({ ok: true, providerMessageId: "msg-10" });
+
+    const data = await getInvoicePdfData(ownerSession(owner), invoice.id);
+    expect(data.customerName).toBe(customer.name);
+    expect(data.invoice.invoiceNumber).toBe(invoice.invoiceNumber);
+    expect(data.lineItems).toHaveLength(1);
   });
 });
