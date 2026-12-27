@@ -543,3 +543,114 @@ export async function recordInvoiceView(token: string): Promise<void> {
     .set({ viewCount: sql`${invoices.viewCount} + 1`, lastViewedAt: new Date() })
     .where(eq(invoices.accessToken, token));
 }
+
+/**
+ * Fixed, non-configurable escalation thresholds (YAGNI, per the plan's own
+ * stated stance): a first reminder once an invoice is at least 7 days past
+ * dueAt with no prior reminder, a firmer second one once it's at least 21
+ * days past dueAt and the first reminder is itself at least 14 days old -
+ * so at most two reminders ever. dueAt is a plain "YYYY-MM-DD" date-string
+ * column (see db/schema.ts); "N days before today" is computed by adding N
+ * calendar days to the date string and comparing strings (ISO date strings
+ * sort correctly as plain strings), not by subtracting milliseconds between
+ * Date instants - the latter is the exact UTC-vs-Copenhagen-local bug class
+ * CLAUDE.md's Timezone Convention section warns about (see sendInvoice's own
+ * dueAt computation above). lastReminderAt is a timestamp rather than a date
+ * string, so it's first reduced to its own Copenhagen calendar date via
+ * copenhagenDateString before the same string-based day math is applied to
+ * it, for the same DST-safety reason.
+ */
+export async function getInvoicesNeedingReminder(session: AppSession): Promise<Invoice[]> {
+  requireOwner(session);
+  const organizationId = session.user.organizationId;
+  const today = copenhagenDateString(new Date());
+
+  const candidates = await db
+    .select()
+    .from(invoices)
+    .where(
+      and(
+        eq(invoices.organizationId, organizationId),
+        inArray(invoices.status, ["sent", "overdue"]),
+        isNotNull(invoices.dueAt)
+      )
+    );
+
+  return candidates.filter((invoice) => {
+    const dueAt = invoice.dueAt!;
+    if (dueAt >= today) return false;
+
+    if (invoice.lastReminderAt === null) {
+      return addDays(dueAt, 7) <= today;
+    }
+
+    const lastReminderDate = copenhagenDateString(invoice.lastReminderAt);
+    const reminderIsOldEnough = addDays(lastReminderDate, 14) <= today;
+    return reminderIsOldEnough && addDays(dueAt, 21) <= today;
+  });
+}
+
+/**
+ * Emails a reminder for an already-sent/overdue invoice - not a re-send: it
+ * reuses the invoice's existing accessToken (the original link is still
+ * valid) rather than minting a new one or calling sendInvoice again. Same
+ * shape as lib/data/quotes.ts's own sendQuoteFollowUp, with
+ * lastReminderAt/reminderCount escalation in place of followUpAt, and the
+ * same db.batch optimistic-concurrency pattern as sendInvoice above (this
+ * driver's neon-http db has no db.transaction; db.batch is its atomic
+ * mechanism) - a failed send leaves the invoice row untouched and writes no
+ * log row.
+ */
+export async function sendInvoiceReminder(session: AppSession, id: number): Promise<Invoice> {
+  requireOwner(session);
+  const organizationId = session.user.organizationId;
+
+  const invoice = await requireInvoiceInOrg(session, id);
+  if (invoice.status !== "sent" && invoice.status !== "overdue") {
+    throw new Error("Kan kun sende en påmindelse for en faktura, der er sendt eller forfalden");
+  }
+  if (invoice.accessToken === null) throw new Error("Fakturaen har intet gyldigt link");
+
+  const [customer] = await db
+    .select({ name: customers.name, email: customers.email })
+    .from(customers)
+    .where(and(eq(customers.id, invoice.customerId), eq(customers.organizationId, organizationId)))
+    .limit(1);
+  const to = await resolveInvoiceRecipientEmail(invoice.customerId, customer?.email ?? null, organizationId);
+  if (!to) throw new Error("Kunden har ingen e-mailadresse");
+
+  const organizationName = await resolveOrganizationName(organizationId);
+
+  // Same corrected public path as sendInvoice's own link above.
+  const link = `${APP_URL}/faktura-svar/${invoice.accessToken}`;
+  const subject = `Påmindelse: Faktura ${invoice.invoiceNumber}`;
+  const body =
+    `Hej,\n\n` +
+    `Vi har endnu ikke modtaget betaling for faktura ${invoice.invoiceNumber}, som forfaldt ${invoice.dueAt}.\n\n` +
+    `Du kan se fakturaen her: ${link}\n\n` +
+    `Med venlig hilsen\n${organizationName}`;
+
+  const result = await sendEmail(to, subject, body);
+  if (!result.ok) throw new Error(result.error);
+
+  const now = new Date();
+  const [updatedRows] = await db.batch([
+    db
+      .update(invoices)
+      .set({ status: "overdue", lastReminderAt: now, reminderCount: sql`${invoices.reminderCount} + 1` })
+      .where(unchangedSinceRead(invoice))
+      .returning(),
+    db.insert(customerCommunications).values({
+      organizationId,
+      customerId: invoice.customerId,
+      channel: "email",
+      subject,
+      body,
+      status: "sent",
+      providerMessageId: result.providerMessageId,
+      sentByUserId: session.user.id,
+    }),
+  ]);
+  if (updatedRows.length === 0) throw new Error("Fakturaen blev ændret, mens påmindelsen blev sendt");
+  return updatedRows[0];
+}

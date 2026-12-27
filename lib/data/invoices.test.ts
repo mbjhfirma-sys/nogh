@@ -3,10 +3,11 @@ import { db } from "@/db";
 import { invoices, invoiceLineItems, quotes, quoteLineItems, projects, timeEntries, materialRequests, supplierCatalogItems, organizations, customers, customerCommunications, userCostRates } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { createTestUser, createTestProject, createTestCustomer, deleteTestUser, deleteTestProject, deleteTestCustomer } from "@/db/test-helpers";
-import { listInvoices, getInvoice, markInvoicePaid, voidInvoice, generateInvoiceFromQuote, generateInvoiceFromProject } from "./invoices";
+import { listInvoices, getInvoice, markInvoicePaid, voidInvoice, generateInvoiceFromQuote, generateInvoiceFromProject, getInvoicesNeedingReminder } from "./invoices";
 import { updateBillingRates } from "./settings";
 import { createSupplier, deleteSupplier } from "./suppliers";
 import { copenhagenDateTimeToUTC, copenhagenDateString } from "@/lib/time";
+import { addDays } from "@/lib/calendar-week";
 import type { AppSession } from "./session";
 
 const cleanupUsers: number[] = [];
@@ -90,6 +91,9 @@ async function insertTestInvoice(overrides: {
   status?: "draft" | "sent" | "paid" | "overdue" | "void";
   issuedAt?: string;
   dueAt?: string;
+  accessToken?: string;
+  lastReminderAt?: Date | null;
+  reminderCount?: number;
 }) {
   const [invoice] = await db
     .insert(invoices)
@@ -100,6 +104,9 @@ async function insertTestInvoice(overrides: {
       status: overrides.status ?? "draft",
       issuedAt: overrides.issuedAt,
       dueAt: overrides.dueAt,
+      accessToken: overrides.accessToken,
+      lastReminderAt: overrides.lastReminderAt,
+      reminderCount: overrides.reminderCount,
     })
     .returning();
   return invoice;
@@ -552,6 +559,7 @@ async function importMockedSendInvoice(result: { ok: true; providerMessageId: st
   return {
     sendEmailMock,
     sendInvoice: mod.sendInvoice,
+    sendInvoiceReminder: mod.sendInvoiceReminder,
     getInvoiceByToken: mod.getInvoiceByToken,
     recordInvoiceView: mod.recordInvoiceView,
     getInvoicePdfData: mod.getInvoicePdfData,
@@ -694,5 +702,135 @@ describe("getInvoicePdfData", () => {
     expect(data.customerName).toBe(customer.name);
     expect(data.invoice.invoiceNumber).toBe(invoice.invoiceNumber);
     expect(data.lineItems).toHaveLength(1);
+  });
+});
+
+describe("getInvoicesNeedingReminder", () => {
+  it("returns a sent invoice 7 days past its due date with no prior reminder", async () => {
+    const { owner, customer } = await setup();
+    const today = copenhagenDateString(new Date());
+    const invoice = await insertTestInvoice({
+      organizationId: owner.organizationId,
+      customerId: customer.id,
+      status: "sent",
+      dueAt: addDays(today, -7),
+    });
+    cleanupInvoices.push(invoice.id);
+
+    const result = await getInvoicesNeedingReminder(ownerSession(owner));
+    expect(result.map((i) => i.id)).toContain(invoice.id);
+  });
+
+  it("does not return a sent invoice only 3 days past its due date", async () => {
+    const { owner, customer } = await setup();
+    const today = copenhagenDateString(new Date());
+    const invoice = await insertTestInvoice({
+      organizationId: owner.organizationId,
+      customerId: customer.id,
+      status: "sent",
+      dueAt: addDays(today, -3),
+    });
+    cleanupInvoices.push(invoice.id);
+
+    const result = await getInvoicesNeedingReminder(ownerSession(owner));
+    expect(result.map((i) => i.id)).not.toContain(invoice.id);
+  });
+
+  it("does not return an invoice reminded 5 days ago even if 21 days overdue", async () => {
+    const { owner, customer } = await setup();
+    const today = copenhagenDateString(new Date());
+    const invoice = await insertTestInvoice({
+      organizationId: owner.organizationId,
+      customerId: customer.id,
+      status: "overdue",
+      dueAt: addDays(today, -25),
+      lastReminderAt: new Date(Date.now() - 5 * 24 * 60 * 60 * 1000),
+    });
+    cleanupInvoices.push(invoice.id);
+
+    const result = await getInvoicesNeedingReminder(ownerSession(owner));
+    expect(result.map((i) => i.id)).not.toContain(invoice.id);
+  });
+
+  it("returns an invoice reminded 15 days ago and 21+ days overdue, for the second/firmer reminder", async () => {
+    const { owner, customer } = await setup();
+    const today = copenhagenDateString(new Date());
+    const invoice = await insertTestInvoice({
+      organizationId: owner.organizationId,
+      customerId: customer.id,
+      status: "overdue",
+      dueAt: addDays(today, -25),
+      lastReminderAt: new Date(Date.now() - 15 * 24 * 60 * 60 * 1000),
+    });
+    cleanupInvoices.push(invoice.id);
+
+    const result = await getInvoicesNeedingReminder(ownerSession(owner));
+    expect(result.map((i) => i.id)).toContain(invoice.id);
+  });
+
+  it("does not return a paid or void invoice regardless of how overdue its dueAt is", async () => {
+    const { owner, customer } = await setup();
+    const today = copenhagenDateString(new Date());
+    const dueAt = addDays(today, -60);
+    const paid = await insertTestInvoice({ organizationId: owner.organizationId, customerId: customer.id, status: "paid", dueAt });
+    cleanupInvoices.push(paid.id);
+    const voided = await insertTestInvoice({ organizationId: owner.organizationId, customerId: customer.id, status: "void", dueAt });
+    cleanupInvoices.push(voided.id);
+
+    const result = await getInvoicesNeedingReminder(ownerSession(owner));
+    const ids = result.map((i) => i.id);
+    expect(ids).not.toContain(paid.id);
+    expect(ids).not.toContain(voided.id);
+  });
+
+  it("rejects a non-owner session", async () => {
+    const { owner } = await setup();
+    await expect(getInvoicesNeedingReminder(carpenterSession(owner))).rejects.toThrow("Not authorized");
+  });
+});
+
+describe("sendInvoiceReminder", () => {
+  async function setupOverdueInvoice(statusOverride: "sent" | "overdue" = "sent") {
+    const { owner, customer } = await setup();
+    await db.update(customers).set({ email: `kunde-${Math.random().toString(36).slice(2, 8)}@example.dk` }).where(eq(customers.id, customer.id));
+    const today = copenhagenDateString(new Date());
+    const invoice = await insertTestInvoice({
+      organizationId: owner.organizationId,
+      customerId: customer.id,
+      status: statusOverride,
+      dueAt: addDays(today, -7),
+      accessToken: `test-token-${Math.random().toString(36).slice(2, 10)}`,
+    });
+    cleanupInvoices.push(invoice.id);
+    return { owner, customer, invoice };
+  }
+
+  it("sets status to overdue and bumps lastReminderAt/reminderCount", async () => {
+    const { owner, invoice } = await setupOverdueInvoice("sent");
+    const { sendInvoiceReminder, sendEmailMock } = await importMockedSendInvoice({ ok: true, providerMessageId: "msg-reminder-1" });
+
+    const updated = await sendInvoiceReminder(ownerSession(owner), invoice.id);
+
+    expect(updated.status).toBe("overdue");
+    expect(updated.lastReminderAt).not.toBeNull();
+    expect(updated.reminderCount).toBe(1);
+    expect(sendEmailMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("reuses the invoice's existing accessToken rather than minting a new one", async () => {
+    const { owner, invoice } = await setupOverdueInvoice("overdue");
+    const { sendInvoiceReminder, sendEmailMock } = await importMockedSendInvoice({ ok: true, providerMessageId: "msg-reminder-2" });
+
+    const updated = await sendInvoiceReminder(ownerSession(owner), invoice.id);
+
+    expect(updated.accessToken).toBe(invoice.accessToken);
+    const [, , body] = sendEmailMock.mock.calls[0];
+    expect(body).toContain(invoice.accessToken);
+  });
+
+  it("rejects a non-owner session", async () => {
+    const { owner, invoice } = await setupOverdueInvoice("sent");
+    const { sendInvoiceReminder } = await importMockedSendInvoice({ ok: true, providerMessageId: "msg-reminder-3" });
+    await expect(sendInvoiceReminder(carpenterSession(owner), invoice.id)).rejects.toThrow("Not authorized");
   });
 });
