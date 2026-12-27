@@ -36,7 +36,16 @@ export async function GET(request: Request): Promise<Response> {
 
     const session: AppSession = { user: { id: owner.id, role: "owner", organizationId: org.id } };
 
-    const dueReminders = await getInvoicesNeedingReminder(session);
+    let dueReminders: Awaited<ReturnType<typeof getInvoicesNeedingReminder>> = [];
+    try {
+      dueReminders = await getInvoicesNeedingReminder(session);
+    } catch (err) {
+      // Same reasoning as the per-invoice catch below: one organization's
+      // lookup failure must not abort every other organization's sweep.
+      console.error(`invoice-reminders cron: failed to look up due reminders for organization ${org.id}`, err);
+      continue;
+    }
+
     for (const invoice of dueReminders) {
       try {
         await sendInvoiceReminder(session, invoice.id);
