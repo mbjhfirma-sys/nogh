@@ -164,7 +164,11 @@ async function drainQueueOnce(handlers: Record<string, (payload: unknown) => Pro
       // Persist the incremented attempt count in place (same key, so this
       // overwrites rather than duplicates the record) so getQueueStatus can
       // later tell this entry apart from one still on its first attempt.
-      await db.put(STORE_NAME, { ...entry, attempts: entry.attempts + 1 }, key);
+      // `?? 0` guards a pre-upgrade entry with no `attempts` field at all:
+      // `undefined + 1` is `NaN`, which would stay `NaN` forever and get
+      // read back by getQueueStatus's own `?? 0` fallback as pending, not
+      // failing - the exact miscategorization this field exists to avoid.
+      await db.put(STORE_NAME, { ...entry, attempts: (entry.attempts ?? 0) + 1 }, key);
     }
   }
 

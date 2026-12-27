@@ -386,6 +386,30 @@ describe("attempts tracking and getQueueStatus (Task 6 ruling)", () => {
 
     expect(await getQueueStatus()).toEqual({ pending: 1, failing: 1 });
   });
+
+  it("categorizes a pre-upgrade entry (no attempts field at all) as failing, not pending, once it fails - not NaN-miscategorized as pending forever", async () => {
+    // Bypasses queueAction (which always sets attempts: 0) to simulate a
+    // record a client stored before this field existed - a realistic case,
+    // since this whole plan's premise is actions staying queued across
+    // sessions/days while offline.
+    const raw = await openDB(RAW_DB_NAME, 1);
+    try {
+      await raw.add(RAW_STORE_NAME, { id: "pre-upgrade", type: "saveMyDayEntries", payload: { items: [] }, queuedAt: Date.now() });
+    } finally {
+      raw.close();
+    }
+
+    await drainQueue({
+      saveMyDayEntries: async () => {
+        throw new Error("rejected by server");
+      },
+    });
+
+    // Without the `?? 0` guard on the write side, `undefined + 1` is `NaN`,
+    // which the read side's own `?? 0` fallback (only intercepts null/
+    // undefined, not NaN) would then read back as pending.
+    expect(await getQueueStatus()).toEqual({ pending: 0, failing: 1 });
+  });
 });
 
 describe("callOrQueue", () => {
