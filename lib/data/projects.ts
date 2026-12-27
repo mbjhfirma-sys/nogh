@@ -19,6 +19,7 @@ import {
 } from "@/db/schema";
 import { copenhagenDateString, copenhagenDateTimeToUTC, formatCopenhagenTime } from "@/lib/time";
 import { addWeeks, addDays } from "@/lib/calendar-week";
+import { scheduleWebhookEvent } from "./webhooks";
 import type { AppSession } from "./session";
 
 function requireOwner(session: AppSession) {
@@ -884,6 +885,15 @@ export async function createProject(
       customerAddressId: data.customerAddressId,
     })
     .returning();
+
+  // Scheduled right after the insert commits - from inside createProject
+  // itself rather than at a call-site layer, since this function has two
+  // call sites (app/(owner)/projekter/actions.ts's createProjectAction, and
+  // lib/data/quotes.ts's own acceptQuoteByToken, which creates a project
+  // internally on quote acceptance). Emitting here covers both uniformly;
+  // project already equals ApiProject's shape (lib/data/public-api.ts), so
+  // it needs no further shaping.
+  scheduleWebhookEvent(session.user.organizationId, "project.created", project);
 
   // Default team: a top-level project starts with every active carpenter; an
   // Etape/Blok inherits its immediate parent's current team exactly (not a

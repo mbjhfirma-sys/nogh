@@ -71,6 +71,15 @@ was still asserting on.
   (deliberately no `NEXT_PUBLIC_` prefix, unlike the Pusher pair above) and falls
   back to `http://localhost:3000` when unset, so dev/tests work unconfigured. Must
   be set to the real production origin on the production host.
+- `WEBHOOK_SECRET_ENCRYPTION_KEY` — 32-byte hex key (`openssl rand -hex 32`) for
+  AES-256-GCM encryption of outbound webhook subscription secrets, read by
+  `lib/webhook-delivery.ts`'s `encryptWebhookSecret`/`decryptWebhookSecret`
+  (Phase K). Unlike the optional integrations above, there is no silent
+  degradation here: `createWebhookSubscription` and `deliverWebhook` both throw
+  `WEBHOOK_ENCRYPTION_NOT_CONFIGURED` while it's unset. Must be set on the
+  production Vercel deployment too, not just `.env.local` — and once set in
+  production, never rotated without re-encrypting existing subscriptions'
+  secrets first, or every existing delivery starts failing to decrypt.
 
 ## Architecture
 
@@ -96,6 +105,17 @@ A third shape covers self-scoped carpenter functions (`getMyStatus`, `clockIn`/
 from `session.user.id`, so there is no call site that could pass an arbitrary
 user's id. `clockIn` additionally checks `project_assignments` before opening
 a work entry, since the project id *is* caller-supplied there.
+
+Phase K (Integrations & Public API) adds a fourth, no-session-at-all shape:
+`resolveApiKey` (`lib/data/api-keys.ts`) resolves a request's `Authorization:
+Bearer <key>` to a bare `{ organizationId }` — there is no session until
+*after* the key resolves. `lib/data/public-api.ts`'s `list*ForApi` functions
+take that `organizationId` directly rather than a session, by design (see the
+Phase K design doc's Authentication section) — never the existing
+owner-scoped `lib/data` functions reused as-is. `emitWebhookEvent`
+(`lib/data/webhooks.ts`) likewise takes `organizationId` directly: an
+internal fire-and-forget helper, never called from a route or action
+directly, only from `createProject`/`acceptQuoteByToken`.
 
 ### Routing and auth
 

@@ -12,6 +12,8 @@ import { IntegrationsPanel } from "./integrations-panel";
 import { ExternalContactsPanel } from "./external-contacts-panel";
 import { RolesPanel } from "./roles-panel";
 import { EmbedFormPanel } from "./embed-form-panel";
+import { ApiKeysPanel } from "./api-keys-panel";
+import { WebhookSubscriptionsPanel } from "./webhook-subscriptions-panel";
 import { updatePasswordAction } from "@/app/(owner)/indstillinger/actions";
 
 type Section = "firma" | "konto" | "sikkerhed" | "arbejdstid" | "bonus" | "fakturering" | "roller" | "kontakter" | "formular" | "integrationer";
@@ -62,7 +64,13 @@ const SECTIONS: { key: Section; label: string; icon: string; title: string; desc
     title: "Indlejret kontaktformular",
     description: "Modtag henvendelser direkte fra jeres egen hjemmeside.",
   },
-  { key: "integrationer", label: "Integrationer", icon: "cable", title: "Integrationer", description: "Status på tilkoblede tjenester." },
+  {
+    key: "integrationer",
+    label: "Integrationer",
+    icon: "cable",
+    title: "Integrationer",
+    description: "API-nøgler, webhooks og status på tilkoblede tjenester.",
+  },
 ];
 
 interface CompanySettings {
@@ -88,6 +96,20 @@ interface Role {
   name: string;
   grants: { key: string; scope: string | null }[];
 }
+interface ApiKey {
+  id: number;
+  name: string;
+  keyPrefix: string;
+  createdAt: Date;
+  revokedAt: Date | null;
+}
+interface WebhookSubscription {
+  id: number;
+  url: string;
+  eventTypes: string[];
+  createdAt: Date;
+  disabledAt: Date | null;
+}
 
 export function SettingsNavigator({
   companySettings,
@@ -100,6 +122,8 @@ export function SettingsNavigator({
   roles,
   publicFormKey,
   appUrl,
+  apiKeys,
+  webhookSubscriptions,
 }: {
   companySettings: CompanySettings | null;
   weeklyHoursTarget: number;
@@ -111,6 +135,8 @@ export function SettingsNavigator({
   roles: Role[];
   publicFormKey: string | null;
   appUrl: string;
+  apiKeys: ApiKey[];
+  webhookSubscriptions: WebhookSubscription[];
 }) {
   const [active, setActive] = useState<Section>("firma");
   const activeSection = SECTIONS.find((s) => s.key === active)!;
@@ -179,7 +205,16 @@ export function SettingsNavigator({
         {active === "roller" && <RolesPanel roles={roles} />}
         {active === "kontakter" && <ExternalContactsPanel contacts={externalContacts} />}
         {active === "formular" && <EmbedFormPanel initialKey={publicFormKey} appUrl={appUrl} />}
-        {active === "integrationer" && <IntegrationsPanel />}
+        {active === "integrationer" && (
+          <div className="space-y-8">
+            <div className="space-y-2">
+              <p className="font-label-md text-label-md text-on-surface-variant uppercase">Tilkoblede tjenester</p>
+              <IntegrationsPanel />
+            </div>
+            <ApiKeysPanel apiKeys={apiKeys} />
+            <WebhookSubscriptionsPanel subscriptions={webhookSubscriptions} />
+          </div>
+        )}
       </Card>
     </div>
   );
