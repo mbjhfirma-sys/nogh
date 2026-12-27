@@ -57,6 +57,41 @@ export type ApiQuote = {
 };
 
 /**
+ * Shapes a full quotes row down to the ApiQuote shape - the same shaping
+ * listQuotesForApi's own explicit column list below performs at the query
+ * level, available here for a caller (lib/data/quotes.ts's
+ * acceptQuoteByToken, building a quote.accepted webhook payload) that
+ * already has a full row in hand and isn't itself querying this table.
+ * Never pass a raw quotes row to a webhook payload instead of this - it
+ * still carries accessToken, a live unauthenticated bearer credential for
+ * the customer accept/reject link.
+ */
+export function toApiQuote(row: typeof quotes.$inferSelect): ApiQuote {
+  return {
+    id: row.id,
+    organizationId: row.organizationId,
+    customerId: row.customerId,
+    customerAddressId: row.customerAddressId,
+    quoteNumber: row.quoteNumber,
+    version: row.version,
+    title: row.title,
+    status: row.status,
+    discountPercent: row.discountPercent,
+    sentAt: row.sentAt,
+    respondedAt: row.respondedAt,
+    respondedByName: row.respondedByName,
+    rejectionReason: row.rejectionReason,
+    followUpAt: row.followUpAt,
+    projectId: row.projectId,
+    viewCount: row.viewCount,
+    lastViewedAt: row.lastViewedAt,
+    template: row.template,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  };
+}
+
+/**
  * Every column of listQuotes(session)'s own quotes row (lib/data/quotes.ts)
  * except accessToken and respondedByIp. accessToken is a bearer credential
  * for the anonymous customer-facing accept/reject link (set by sendQuote) -

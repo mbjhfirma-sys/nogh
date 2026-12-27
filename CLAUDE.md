@@ -71,6 +71,15 @@ was still asserting on.
   (deliberately no `NEXT_PUBLIC_` prefix, unlike the Pusher pair above) and falls
   back to `http://localhost:3000` when unset, so dev/tests work unconfigured. Must
   be set to the real production origin on the production host.
+- `WEBHOOK_SECRET_ENCRYPTION_KEY` — 32-byte hex key (`openssl rand -hex 32`) for
+  AES-256-GCM encryption of outbound webhook subscription secrets, read by
+  `lib/webhook-delivery.ts`'s `encryptWebhookSecret`/`decryptWebhookSecret`
+  (Phase K). Unlike the optional integrations above, there is no silent
+  degradation here: `createWebhookSubscription` and `deliverWebhook` both throw
+  `WEBHOOK_ENCRYPTION_NOT_CONFIGURED` while it's unset. Must be set on the
+  production Vercel deployment too, not just `.env.local` — and once set in
+  production, never rotated without re-encrypting existing subscriptions'
+  secrets first, or every existing delivery starts failing to decrypt.
 
 ## Architecture
 

@@ -24,6 +24,7 @@ import {
   supplierInvoices,
   supplierInvoiceLineItems,
   apiKeys,
+  webhookSubscriptions,
 } from "./schema";
 import { hashPassword } from "@/lib/password";
 
@@ -183,6 +184,10 @@ export async function deleteTestOrganization(id: number) {
   // apiKeys.organizationId has no onDelete cascade (see db/schema.ts), so a
   // leftover key for this org would otherwise block the organizations delete below.
   await db.delete(apiKeys).where(eq(apiKeys.organizationId, id));
+  // Same reasoning for webhookSubscriptions.organizationId - its own
+  // deliveries cascade from this delete, so no separate webhookDeliveries
+  // cleanup is needed here.
+  await db.delete(webhookSubscriptions).where(eq(webhookSubscriptions.organizationId, id));
   await db.delete(users).where(eq(users.organizationId, id));
   await db.delete(roles).where(eq(roles.organizationId, id));
   // Supplier invoice line items, then invoices (clearing self-referencing
@@ -211,6 +216,12 @@ export async function deleteTestOrganization(id: number) {
 
 export async function deleteTestApiKey(id: number) {
   await db.delete(apiKeys).where(eq(apiKeys.id, id));
+}
+
+// webhookDeliveries.webhookSubscriptionId cascades (see db/schema.ts), so
+// deleting the subscription is enough to clean up its deliveries too.
+export async function deleteTestWebhookSubscription(id: number) {
+  await db.delete(webhookSubscriptions).where(eq(webhookSubscriptions.id, id));
 }
 
 export async function deleteTestCustomer(id: number) {

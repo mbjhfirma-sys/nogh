@@ -8,6 +8,7 @@ import {
   integer,
   real,
   boolean,
+  jsonb,
   index,
   pgEnum,
   unique,
@@ -797,4 +798,37 @@ export const apiKeys = pgTable("api_keys", {
   keyPrefix: text("key_prefix").notNull(),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   revokedAt: timestamp("revoked_at"),
+});
+
+export const webhookDeliveryStatusEnum = pgEnum("webhook_delivery_status", ["pending", "delivered", "failed"]);
+
+// An owner-registered subscription to outbound event notifications (Phase K).
+// Unlike apiKeys.keyHash, the secret is encrypted (AES-256-GCM, see
+// lib/webhook-delivery.ts), not hashed one-way - it must be decryptable to
+// sign each outbound delivery's HMAC. Still shown to the owner only once, at
+// creation (lib/data/webhooks.ts never selects secretEncrypted back out for
+// listing).
+export const webhookSubscriptions = pgTable("webhook_subscriptions", {
+  id: serial("id").primaryKey(),
+  organizationId: integer("organization_id").notNull().references(() => organizations.id),
+  url: text("url").notNull(),
+  secretEncrypted: text("secret_encrypted").notNull(),
+  eventTypes: text("event_types").array().notNull(),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  disabledAt: timestamp("disabled_at"),
+});
+
+// Join-table convention (see purchaseOrderLineItems): scoped through
+// webhookSubscriptionId only, no denormalized organizationId of its own.
+export const webhookDeliveries = pgTable("webhook_deliveries", {
+  id: serial("id").primaryKey(),
+  webhookSubscriptionId: integer("webhook_subscription_id")
+    .notNull()
+    .references(() => webhookSubscriptions.id, { onDelete: "cascade" }),
+  eventType: text("event_type").notNull(),
+  payload: jsonb("payload").notNull(),
+  status: webhookDeliveryStatusEnum("status").notNull().default("pending"),
+  attempts: integer("attempts").notNull().default(0),
+  lastAttemptAt: timestamp("last_attempt_at"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
 });

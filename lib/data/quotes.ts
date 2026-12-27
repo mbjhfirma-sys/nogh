@@ -15,6 +15,8 @@ import { sendEmail } from "@/lib/email";
 import { renderQuotePdf, type QuotePdfData } from "@/lib/quote-pdf";
 import { copenhagenDateString } from "@/lib/time";
 import { createProject } from "./projects";
+import { emitWebhookEvent } from "./webhooks";
+import { toApiQuote } from "./public-api";
 import type { AppSession } from "./session";
 
 function requireOwner(session: AppSession) {
@@ -895,6 +897,12 @@ export async function acceptQuoteByToken(
     .set({ projectId: project.id, updatedAt: new Date() })
     .where(eq(quotes.id, accepted.id))
     .returning();
+
+  // toApiQuote, not the raw withProject row - withProject still carries
+  // accessToken, a live unauthenticated bearer credential for this quote's
+  // own customer-facing accept/reject link, which a webhook payload must
+  // never leak (see lib/data/public-api.ts's ApiQuote/toApiQuote).
+  void emitWebhookEvent(withProject.organizationId, "quote.accepted", toApiQuote(withProject));
 
   return { quote: withProject, project: { id: project.id } };
 }

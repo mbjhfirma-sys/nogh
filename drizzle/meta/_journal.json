@@ -288,6 +288,13 @@
       "when": 1798324744135,
       "tag": "0040_serious_bromley",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1798357233810,
+      "tag": "0041_lethal_starfox",
+      "breakpoints": true
     }
   ]
 }
