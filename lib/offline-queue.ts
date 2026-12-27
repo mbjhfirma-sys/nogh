@@ -22,6 +22,13 @@ export interface QueuedAction {
   type: string;
   payload: unknown;
   queuedAt: number;
+  // 0 until the first failed drain attempt; incremented (never reset) each
+  // time a handler call for this entry throws. Lets a reader distinguish
+  // "never attempted yet" from "has failed at least once" - see
+  // getQueueStatus below, added so the sync-status UI can tell a healthy
+  // first-attempt-pending queue apart from a permanently-failing one
+  // instead of showing identical text for both forever.
+  attempts: number;
 }
 
 interface OfflineQueueSchema extends DBSchema {
@@ -71,6 +78,7 @@ export async function queueAction(type: string, payload: unknown): Promise<strin
     type,
     payload,
     queuedAt: Date.now(),
+    attempts: 0,
   };
   await db.add(STORE_NAME, entry);
   await requestBackgroundSync();
@@ -80,6 +88,26 @@ export async function queueAction(type: string, payload: unknown): Promise<strin
 export async function getQueueLength(): Promise<number> {
   const db = await getDb();
   return db.count(STORE_NAME);
+}
+
+// For the sync-status badge (components/pwa/sync-status-badge.tsx): splits
+// the queue into entries still on their first attempt versus ones that have
+// failed at least once, so the UI can show a distinct "sync error" state
+// instead of the same "pending" text forever for an entry the server keeps
+// rejecting.
+export async function getQueueStatus(): Promise<{ pending: number; failing: number }> {
+  const db = await getDb();
+  let pending = 0;
+  let failing = 0;
+  let cursor = await db.transaction(STORE_NAME, "readonly").store.openCursor();
+  while (cursor) {
+    // `attempts` defaults to undefined for an entry queued before this field
+    // existed (an install mid-upgrade) - treat that as pending, not failing.
+    if ((cursor.value.attempts ?? 0) > 0) failing += 1;
+    else pending += 1;
+    cursor = await cursor.continue();
+  }
+  return { pending, failing };
 }
 
 type DrainResult = { succeeded: string[]; failed: { id: string; error: string }[] };
@@ -133,6 +161,10 @@ async function drainQueueOnce(handlers: Record<string, (payload: unknown) => Pro
       succeeded.push(entry.id);
     } catch (error) {
       failed.push({ id: entry.id, error: error instanceof Error ? error.message : String(error) });
+      // Persist the incremented attempt count in place (same key, so this
+      // overwrites rather than duplicates the record) so getQueueStatus can
+      // later tell this entry apart from one still on its first attempt.
+      await db.put(STORE_NAME, { ...entry, attempts: entry.attempts + 1 }, key);
     }
   }
 

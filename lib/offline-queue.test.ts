@@ -5,7 +5,7 @@
 import "fake-indexeddb/auto";
 import { openDB } from "idb";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { callOrQueue, drainQueue, getQueueLength, queueAction } from "./offline-queue";
+import { callOrQueue, drainQueue, getQueueLength, getQueueStatus, queueAction } from "./offline-queue";
 // fake-indexeddb clones stored values with the global `structuredClone`
 // (see node_modules/fake-indexeddb/build/esm/lib/cloneValueForInsertion.js).
 // Verified empirically: jsdom's own `File`/`Blob` globals (this project's
@@ -327,6 +327,64 @@ describe("notes and photo uploads (Task 4)", () => {
     expect(capturedFile!.type).toBe("image/jpeg");
     expect(capturedFile!.size).toBe(originalBytes.length);
     expect(await capturedFile!.text()).toBe(originalBytes);
+  });
+});
+
+describe("attempts tracking and getQueueStatus (Task 6 ruling)", () => {
+  it("a freshly queued entry counts as pending, not failing", async () => {
+    await queueAction("saveMyDayEntries", { items: [] });
+
+    expect(await getQueueStatus()).toEqual({ pending: 1, failing: 0 });
+  });
+
+  it("an entry that failed once counts as failing, not pending", async () => {
+    await queueAction("saveMyDayEntries", { items: [] });
+
+    await drainQueue({
+      saveMyDayEntries: async () => {
+        throw new Error("rejected by server");
+      },
+    });
+
+    expect(await getQueueStatus()).toEqual({ pending: 0, failing: 1 });
+  });
+
+  it("persists the incremented attempt count across multiple failed drain passes, not resetting it", async () => {
+    await queueAction("saveMyDayEntries", { items: [] });
+    const failing = async () => {
+      throw new Error("still rejected");
+    };
+
+    await drainQueue({ saveMyDayEntries: failing });
+    await drainQueue({ saveMyDayEntries: failing });
+    await drainQueue({ saveMyDayEntries: failing });
+
+    const raw = await openDB(RAW_DB_NAME, 1);
+    try {
+      const [entry] = await raw.getAll(RAW_STORE_NAME);
+      expect(entry.attempts).toBe(3);
+    } finally {
+      raw.close();
+    }
+  });
+
+  it("counts a mix of a pending and a failing entry correctly, independent of each other", async () => {
+    await queueAction("saveMyDayEntries", { order: 1 });
+    await queueAction("saveMyDayEntries", { order: 2 });
+
+    let callCount = 0;
+    await drainQueue({
+      saveMyDayEntries: async () => {
+        callCount += 1;
+        if (callCount === 1) throw new Error("first fails");
+      },
+    });
+    // The first entry failed (attempts -> 1, still queued); the second
+    // succeeded and was removed. Queue a fresh pending one back in so the
+    // queue now holds exactly one failing and one pending entry.
+    await queueAction("saveMyDayEntries", { order: 3 });
+
+    expect(await getQueueStatus()).toEqual({ pending: 1, failing: 1 });
   });
 });
 
