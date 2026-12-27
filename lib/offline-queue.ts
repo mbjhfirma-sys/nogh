@@ -240,6 +240,68 @@ export function drainQueue(handlers: Record<string, (payload: unknown) => Promis
   return drainInFlight;
 }
 
+// Every queued entry, for the manual retry/discard panel
+// (components/pwa/sync-status-badge.tsx) to render.
+export async function listQueueEntries(): Promise<QueuedAction[]> {
+  const db = await getDb();
+  return db.getAll(STORE_NAME);
+}
+
+// Finds the one entry whose `id` matches `id` - a cursor scan, not a
+// separate getAll()/getAllKeys() pair, for the same reason drainQueueOnce's
+// own comment gives: a cursor's key and value always come from the same
+// step, so they can never be mismatched by a concurrent connection's write
+// landing in between two independent reads.
+async function findEntryById(
+  db: IDBPDatabase<OfflineQueueSchema>,
+  id: string
+): Promise<{ key: number; entry: QueuedAction } | null> {
+  const tx = db.transaction(STORE_NAME, "readonly");
+  let cursor = await tx.store.openCursor();
+  while (cursor) {
+    if (cursor.value.id === id) return { key: cursor.key, entry: cursor.value };
+    cursor = await cursor.continue();
+  }
+  await tx.done;
+  return null;
+}
+
+// Deletes exactly the one entry the carpenter chose to discard from the
+// retry/discard panel - a no-op (not an error) if it's already gone, e.g.
+// another tab's drain already succeeded on it moments earlier.
+export async function discardQueueEntry(id: string): Promise<void> {
+  const db = await getDb();
+  const found = await findEntryById(db, id);
+  if (!found) return;
+  await db.delete(STORE_NAME, found.key);
+}
+
+// Replays exactly the one entry the carpenter chose to retry - same
+// per-entry success/failure handling as drainQueueOnce (delete on success,
+// persist an incremented `attempts` on failure), but scoped to a single id
+// instead of the whole store, so retrying one stuck entry never re-sends
+// any sibling entry that's unrelated to it.
+export async function retryQueueEntry(
+  id: string,
+  handlers: Record<string, (payload: unknown) => Promise<void>>
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const db = await getDb();
+  const found = await findEntryById(db, id);
+  if (!found) return { ok: false, error: `Queued entry "${id}" not found` };
+  const { key, entry } = found;
+  const handler = handlers[entry.type];
+  if (!handler) return { ok: false, error: `No handler registered for queued action type "${entry.type}"` };
+  try {
+    await handler(entry.payload);
+    await db.delete(STORE_NAME, key);
+    return { ok: true };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    await db.put(STORE_NAME, { ...entry, attempts: (entry.attempts ?? 0) + 1 }, key);
+    return { ok: false, error: message };
+  }
+}
+
 export async function callOrQueue<T>(
   type: string,
   payload: T,

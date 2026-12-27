@@ -8,11 +8,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   callOrQueue,
   clearQueue,
+  discardQueueEntry,
   drainQueue,
   getQueueLength,
   getQueuedPayloadBySupersedeKey,
   getQueueStatus,
+  listQueueEntries,
   queueAction,
+  retryQueueEntry,
 } from "./offline-queue";
 // fake-indexeddb clones stored values with the global `structuredClone`
 // (see node_modules/fake-indexeddb/build/esm/lib/cloneValueForInsertion.js).
@@ -553,6 +556,75 @@ describe("getQueuedPayloadBySupersedeKey", () => {
     await queueAction("saveMyDayEntries", { items: [] }, { supersedeKey: "saveMyDayEntries:2026-12-26" });
 
     expect(await getQueuedPayloadBySupersedeKey("saveMyDayEntries:2026-12-27")).toBeNull();
+  });
+});
+
+describe("listQueueEntries / discardQueueEntry / retryQueueEntry (Task 1 of the followups plan)", () => {
+  it("listQueueEntries returns every queued entry with its id, type, payload, attempts", async () => {
+    await queueAction("saveMyDayEntries", { items: [{ hours: 2 }] });
+    await queueAction("addNote", { projectId: 1, body: "x" });
+
+    const entries = await listQueueEntries();
+
+    expect(entries.length).toBe(2);
+    expect(entries[0]).toMatchObject({ type: "saveMyDayEntries", payload: { items: [{ hours: 2 }] }, attempts: 0 });
+    expect(entries[1]).toMatchObject({ type: "addNote", payload: { projectId: 1, body: "x" }, attempts: 0 });
+    expect(typeof entries[0].id).toBe("string");
+  });
+
+  it("discardQueueEntry removes exactly the matching entry, leaving others untouched", async () => {
+    const keptId = await queueAction("saveMyDayEntries", { order: 1 });
+    const discardedId = await queueAction("saveMyDayEntries", { order: 2 });
+
+    await discardQueueEntry(discardedId);
+
+    const entries = await listQueueEntries();
+    expect(entries.map((e) => e.id)).toEqual([keptId]);
+  });
+
+  it("discardQueueEntry is a no-op when the id is not found", async () => {
+    await queueAction("saveMyDayEntries", { order: 1 });
+
+    await expect(discardQueueEntry("does-not-exist")).resolves.toBeUndefined();
+    expect(await getQueueLength()).toBe(1);
+  });
+
+  it("retryQueueEntry succeeds and removes the entry when its handler succeeds", async () => {
+    const id = await queueAction("saveMyDayEntries", { items: [] });
+    const handler = vi.fn().mockResolvedValue(undefined);
+
+    const result = await retryQueueEntry(id, { saveMyDayEntries: handler });
+
+    expect(result).toEqual({ ok: true });
+    expect(handler).toHaveBeenCalledWith({ items: [] });
+    expect(await getQueueLength()).toBe(0);
+  });
+
+  it("retryQueueEntry leaves the entry queued with attempts incremented when its handler throws, and reports the error", async () => {
+    const id = await queueAction("saveMyDayEntries", { items: [] });
+
+    const result = await retryQueueEntry(id, {
+      saveMyDayEntries: async () => {
+        throw new Error("still rejected");
+      },
+    });
+
+    expect(result).toEqual({ ok: false, error: "still rejected" });
+    const [entry] = await listQueueEntries();
+    expect(entry.attempts).toBe(1);
+  });
+
+  it("retryQueueEntry only replays the targeted entry, not any other queued entry", async () => {
+    const targetId = await queueAction("saveMyDayEntries", { order: 1 });
+    await queueAction("saveMyDayEntries", { order: 2 });
+    const handler = vi.fn().mockResolvedValue(undefined);
+
+    await retryQueueEntry(targetId, { saveMyDayEntries: handler });
+
+    expect(handler).toHaveBeenCalledTimes(1);
+    expect(handler).toHaveBeenCalledWith({ order: 1 });
+    const remaining = await listQueueEntries();
+    expect(remaining.map((e) => e.payload)).toEqual([{ order: 2 }]);
   });
 });
 
