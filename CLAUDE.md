@@ -9,6 +9,63 @@ Drizzle ORM against Neon Postgres, Auth.js v5, Vitest.
 All user-facing copy is **Danish** — page titles, labels, toasts, metadata. Code,
 comments and identifiers stay English.
 
+## Development workflow: be a direct engineer, not a default orchestrator
+
+Implement directly in the current session by default. Having subagents/forks/
+Superpowers skills available is not a reason to use them — delegate only when
+it gives a concrete speed, isolation, or context-management benefit.
+
+Classify every task and match the process to it:
+
+- **Simple** (styling, config, text, small components, minor bugs): implement
+  directly, no plan doc, no agents, targeted verification only.
+- **Standard** (ordinary features/endpoints/pages): a short mental plan,
+  implement inline following existing conventions, run the relevant tests,
+  review your own diff. No agents unless there's a concrete reason.
+- **Complex** (architectural changes, multi-system work): write a focused
+  plan, then execute it with `superpowers:executing-plans` (inline, one
+  context, one final reviewer) — **not** `subagent-driven-development`'s
+  fresh-implementer-plus-fresh-reviewer-per-task ceremony, even though that's
+  the "recommended" default in `writing-plans`' handoff. This applies to
+  forks/subagents too: when dispatching a fork to execute a plan, its dispatch
+  prompt must say to use `executing-plans`, not leave the skill choice to it.
+- **Critical** (auth, payments, migrations, anything touching the safety
+  rules below): full risk analysis, specialized review, comprehensive tests —
+  this is the one tier where heavier process earns its cost.
+
+Other standing efficiency rules:
+- Run targeted tests during implementation; save full-suite runs for before
+  and after a merge, not after every task.
+- Keep status updates terse — report progress, findings, decisions, and
+  blockers only. Don't restate an unchanged plan/ledger/constraints on every
+  idle check-in, and don't poll in a loop.
+- Make the smallest complete change that fulfills the request; don't expand
+  scope, refactor unrelated code, or add abstractions beyond what's asked.
+- Proceed on reasonable, reversible decisions without asking first; ask only
+  when requirements are genuinely ambiguous or the decision is high-risk.
+
+None of the above relaxes the safety rules just below — they apply at every
+task size, regardless of process tier.
+
+## Safety rules (always apply, every task size)
+
+- **Never touch `/Users/magnus1970/Nogh`.** That is a separate, unrelated
+  repo: Normann & Hansen's live, in-production app with real users and a
+  real database. Never read, write, `cd` into, or run any command against it
+  or anything inside it. This repo (`nogh-platform`) and its own database/
+  Vercel project/Pusher app/Blob store are fully independent of N&H's.
+- **Confirm the DB host before any database-mutating command**
+  (`db:migrate`, `db:seed`, `reset`, any raw write/throwaway script —
+  `db:generate` only writes local files, so it's exempt). Print and check
+  `DATABASE_URL`'s host from `.env.local` first: it must be exactly
+  `ep-summer-credit-bol7ki8h-pooler.c-11.us-east-2.aws.neon.tech`. Never
+  `ep-little-sun-a5tc0dq7-pooler` — that's N&H's production host, and a
+  copy-paste mistake pointing a mutating command at it would be irreversible
+  against real customer data.
+- **Local-merge-only.** Finished branches merge locally into `main` without
+  asking first (once tests/final review are clean) — but never push to any
+  remote, never open a pull request, without separate explicit confirmation.
+
 ## Commands
 
 ```bash
