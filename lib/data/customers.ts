@@ -69,6 +69,8 @@ export type CustomerAddress = {
   address: string;
   isBilling: boolean;
   ean: string | null;
+  latitude: number | null;
+  longitude: number | null;
   createdAt: Date;
 };
 
@@ -223,7 +225,7 @@ export async function updateCustomerContact(
 export async function createCustomerAddress(
   session: AppSession,
   customerId: number,
-  data: { label?: string; address: string; isBilling?: boolean; ean?: string }
+  data: { label?: string; address: string; isBilling?: boolean; ean?: string; latitude?: number; longitude?: number }
 ): Promise<CustomerAddress> {
   requireOwner(session);
   await requireCustomerInOrganization(customerId, session.user.organizationId);
@@ -237,6 +239,8 @@ export async function createCustomerAddress(
       address: data.address,
       isBilling: data.isBilling ?? false,
       ean: data.ean,
+      latitude: data.latitude,
+      longitude: data.longitude,
     })
     .returning();
   return created;
@@ -245,7 +249,14 @@ export async function createCustomerAddress(
 export async function updateCustomerAddress(
   session: AppSession,
   addressId: number,
-  data: Partial<{ label: string | null; address: string; isBilling: boolean; ean: string | null }>
+  data: Partial<{
+    label: string | null;
+    address: string;
+    isBilling: boolean;
+    ean: string | null;
+    latitude: number | null;
+    longitude: number | null;
+  }>
 ): Promise<CustomerAddress> {
   requireOwner(session);
   const [updated] = await db

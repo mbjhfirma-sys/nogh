@@ -73,7 +73,23 @@ describe("updateAddressAction", () => {
       label: null,
       ean: null,
       isBilling: true,
+      latitude: null,
+      longitude: null,
     });
+  });
+
+  it("saves parsed latitude/longitude when provided", async () => {
+    const result = await updateAddressAction(
+      3,
+      9,
+      formDataFrom({ address: "Vej 1", latitude: "55.6761", longitude: "12.5683" })
+    );
+    expect(result).toEqual({});
+    expect(updateCustomerAddress).toHaveBeenCalledWith(
+      expect.anything(),
+      9,
+      expect.objectContaining({ latitude: 55.6761, longitude: 12.5683 })
+    );
   });
 
   it("rejects a blank address", async () => {

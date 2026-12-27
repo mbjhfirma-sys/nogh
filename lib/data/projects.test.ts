@@ -38,6 +38,7 @@ import {
   getProjectPhaseSummaries,
   getBlokHoursSummaries,
   listMyProjects,
+  listMyProjectCheckinCandidates,
   getProjectsOverview,
   getProjectActivity,
   updateProjectStatus,
@@ -413,6 +414,119 @@ describe("listMyProjects", () => {
     const result = await listMyProjects(sessionFor(carpenter));
     expect(result.some((p) => p.name === "Assigned To Me")).toBe(true);
     expect(result.some((p) => p.name === "Not Mine")).toBe(false);
+  });
+});
+
+describe("listMyProjectCheckinCandidates", () => {
+  it("returns only assigned, non-removed projects whose address has both coordinates set", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const ownerSession = sessionFor(owner);
+    const carpenter = await createTestUser({ role: "carpenter", organizationId: owner.organizationId });
+    cleanupUsers.push(carpenter.id);
+
+    const customer = await createTestCustomer({ organizationId: owner.organizationId });
+    cleanupCustomers.push(customer.id);
+    const addressWithCoords = await createCustomerAddress(ownerSession, customer.id, {
+      address: "Med koordinater",
+      latitude: 55.6761,
+      longitude: 12.5683,
+    });
+    const addressWithoutCoords = await createCustomerAddress(ownerSession, customer.id, { address: "Uden koordinater" });
+
+    const withCoords = await createTestProject({ organizationId: owner.organizationId, name: "Med GPS" });
+    cleanupProjects.push(withCoords.id);
+    await updateProject(ownerSession, withCoords.id, {
+      name: withCoords.name,
+      address: withCoords.address,
+      customerId: customer.id,
+      customerAddressId: addressWithCoords.id,
+    });
+
+    const withoutCoords = await createTestProject({ organizationId: owner.organizationId, name: "Uden GPS" });
+    cleanupProjects.push(withoutCoords.id);
+    await updateProject(ownerSession, withoutCoords.id, {
+      name: withoutCoords.name,
+      address: withoutCoords.address,
+      customerId: customer.id,
+      customerAddressId: addressWithoutCoords.id,
+    });
+
+    const removedAssignment = await createTestProject({ organizationId: owner.organizationId, name: "Fjernet tildeling" });
+    cleanupProjects.push(removedAssignment.id);
+    await updateProject(ownerSession, removedAssignment.id, {
+      name: removedAssignment.name,
+      address: removedAssignment.address,
+      customerId: customer.id,
+      customerAddressId: addressWithCoords.id,
+    });
+
+    const unassigned = await createTestProject({ organizationId: owner.organizationId, name: "Ikke tildelt" });
+    cleanupProjects.push(unassigned.id);
+    await updateProject(ownerSession, unassigned.id, {
+      name: unassigned.name,
+      address: unassigned.address,
+      customerId: customer.id,
+      customerAddressId: addressWithCoords.id,
+    });
+
+    await db.insert(projectAssignments).values([
+      { projectId: withCoords.id, userId: carpenter.id, organizationId: owner.organizationId },
+      { projectId: withoutCoords.id, userId: carpenter.id, organizationId: owner.organizationId },
+      { projectId: removedAssignment.id, userId: carpenter.id, organizationId: owner.organizationId, removedAt: new Date() },
+    ]);
+
+    const result = await listMyProjectCheckinCandidates(sessionFor(carpenter));
+
+    expect(result).toEqual([{ projectId: withCoords.id, projectName: "Med GPS", lat: 55.6761, lng: 12.5683 }]);
+  });
+
+  it("excludes a parent/grouping project (one with a child Etape) even when it has coordinates itself - a carpenter can only ever log time on the leaf", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const ownerSession = sessionFor(owner);
+    const carpenter = await createTestUser({ role: "carpenter", organizationId: owner.organizationId });
+    cleanupUsers.push(carpenter.id);
+
+    const customer = await createTestCustomer({ organizationId: owner.organizationId });
+    cleanupCustomers.push(customer.id);
+    const addressWithCoords = await createCustomerAddress(ownerSession, customer.id, {
+      address: "Med koordinater",
+      latitude: 55.6761,
+      longitude: 12.5683,
+    });
+
+    const parent = await createTestProject({ organizationId: owner.organizationId, name: "Overordnet projekt" });
+    await updateProject(ownerSession, parent.id, {
+      name: parent.name,
+      address: parent.address,
+      customerId: customer.id,
+      customerAddressId: addressWithCoords.id,
+    });
+    const child = await createTestProject({ organizationId: owner.organizationId, name: "Etape 1", parentProjectId: parent.id });
+    await updateProject(ownerSession, child.id, {
+      name: child.name,
+      address: child.address,
+      customerId: customer.id,
+      customerAddressId: addressWithCoords.id,
+    });
+
+    try {
+      await db.insert(projectAssignments).values([
+        { projectId: parent.id, userId: carpenter.id, organizationId: owner.organizationId },
+        { projectId: child.id, userId: carpenter.id, organizationId: owner.organizationId },
+      ]);
+
+      const result = await listMyProjectCheckinCandidates(sessionFor(carpenter));
+
+      expect(result).toEqual([{ projectId: child.id, projectName: "Etape 1", lat: 55.6761, lng: 12.5683 }]);
+    } finally {
+      await deleteAllAssignmentsForProject(parent.id);
+      await deleteAllAssignmentsForProject(child.id);
+      // Child before parent: child.parentProjectId still references parent.id.
+      await deleteTestProject(child.id);
+      await deleteTestProject(parent.id);
+    }
   });
 });
 

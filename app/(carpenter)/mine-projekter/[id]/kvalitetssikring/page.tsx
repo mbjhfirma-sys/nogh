@@ -2,8 +2,7 @@ import { requireSession } from "@/lib/data/session";
 import { listProjectPhotos } from "@/lib/data/photos";
 import { listTasks } from "@/lib/data/tasks";
 import { listExtraWorkCasesForProject } from "@/lib/data/extra-work";
-import { PhotoGallery } from "@/components/projects/photo-gallery";
-import { uploadPhotoAction } from "./actions";
+import { OfflinePhotoGallery } from "@/components/carpenter/offline-photo-gallery";
 
 export default async function CarpenterProjectPhotosPage({
   params,
@@ -26,13 +25,12 @@ export default async function CarpenterProjectPhotosPage({
   const defaultTag = taskId ? `task:${taskId}` : extraWorkCaseId ? `extra:${extraWorkCaseId}` : undefined;
 
   return (
-    <PhotoGallery
+    <OfflinePhotoGallery
       projectId={projectId}
       photos={photos}
       tasks={tasks}
       extraWorkCases={extraWorkCases}
       defaultTag={defaultTag}
-      onUpload={uploadPhotoAction}
     />
   );
 }

@@ -1,6 +1,6 @@
 import { requireSession } from "@/lib/data/session";
 import { getMyDayStatus } from "@/lib/data/time-entries";
-import { listMyProjects, getProjectAssignees, getProjectTimeTargetSplit } from "@/lib/data/projects";
+import { listMyProjects, listMyProjectCheckinCandidates, getProjectAssignees, getProjectTimeTargetSplit } from "@/lib/data/projects";
 import { getMyWeekSchedule } from "@/lib/data/schedule";
 import { getMyWeekHours } from "@/lib/data/users";
 import { getWeeklyHoursTarget, getBonusRatePerHour } from "@/lib/data/settings";
@@ -13,6 +13,7 @@ import { getMondayOf } from "@/lib/calendar-week";
 import { copenhagenDateString, formatCopenhagenDayLabel, copenhagenGreeting } from "@/lib/time";
 import { resolveActiveProjectId, resolveDefaultDayEntry } from "@/lib/carpenter-home";
 import { TallyCard } from "@/components/carpenter/tally-card";
+import { ArrivalCheckinToast } from "@/components/carpenter/arrival-checkin-toast";
 import { TodayWorkCard } from "@/components/carpenter/today-work-card";
 import { TodaysTasks } from "@/components/carpenter/todays-tasks";
 import { GlanceStats } from "@/components/carpenter/glance-stats";
@@ -25,22 +26,35 @@ export default async function CarpenterHomePage() {
   const today = copenhagenDateString(new Date());
   const weekStart = getMondayOf(new Date());
 
-  const [status, myProjects, weekSchedule, weekHours, weeklyHoursTarget, bonusRatePerHour, unread, forecast, ownerContact, openExtraWorkCases, broadcastMessages] =
-    await Promise.all([
-      getMyDayStatus(session),
-      listMyProjects(session),
-      getMyWeekSchedule(session, weekStart),
-      getMyWeekHours(session, weekStart),
-      getWeeklyHoursTarget(session),
-      getBonusRatePerHour(session),
-      getUnreadSummary(session),
-      getCopenhagenWeekdayForecast(),
-      getOwnerContact(session),
-      listMyOpenExtraWorkCases(session),
-      // getBroadcastMessages doesn't depend on anything else here - only
-      // getDirectMessages (below) genuinely needs ownerContact's id.
-      getBroadcastMessages(session),
-    ]);
+  const [
+    status,
+    myProjects,
+    weekSchedule,
+    weekHours,
+    weeklyHoursTarget,
+    bonusRatePerHour,
+    unread,
+    forecast,
+    ownerContact,
+    openExtraWorkCases,
+    broadcastMessages,
+    checkinCandidates,
+  ] = await Promise.all([
+    getMyDayStatus(session),
+    listMyProjects(session),
+    getMyWeekSchedule(session, weekStart),
+    getMyWeekHours(session, weekStart),
+    getWeeklyHoursTarget(session),
+    getBonusRatePerHour(session),
+    getUnreadSummary(session),
+    getCopenhagenWeekdayForecast(),
+    getOwnerContact(session),
+    listMyOpenExtraWorkCases(session),
+    // getBroadcastMessages doesn't depend on anything else here - only
+    // getDirectMessages (below) genuinely needs ownerContact's id.
+    getBroadcastMessages(session),
+    listMyProjectCheckinCandidates(session),
+  ]);
 
   const todaySchedule = weekSchedule
     .filter((entry) => entry.date === today)
@@ -181,6 +195,8 @@ export default async function CarpenterHomePage() {
       )}
 
       {activeProjectId && <QuickActions projectId={activeProjectId} />}
+
+      <ArrivalCheckinToast candidates={checkinCandidates} savedEntries={status.entries} date={today} />
     </div>
   );
 }

@@ -977,6 +977,59 @@ export async function listMyProjects(session: AppSession) {
   return assigned.filter((p) => !parentsWithChildren.has(p.id));
 }
 
+/**
+ * Candidates for GPS-triggered arrival check-in: assigned projects whose
+ * linked customer address has owner-entered coordinates. Returns only the
+ * four fields `findArrivalMatch` needs - never the rest of the address row.
+ */
+export async function listMyProjectCheckinCandidates(
+  session: AppSession
+): Promise<{ projectId: number; projectName: string; lat: number; lng: number }[]> {
+  const rows = await db
+    .select({
+      projectId: projects.id,
+      projectName: projects.name,
+      lat: customerAddresses.latitude,
+      lng: customerAddresses.longitude,
+    })
+    .from(projectAssignments)
+    .innerJoin(projects, eq(projectAssignments.projectId, projects.id))
+    .innerJoin(customerAddresses, eq(projects.customerAddressId, customerAddresses.id))
+    .where(
+      and(
+        eq(projectAssignments.userId, session.user.id),
+        isNull(projectAssignments.removedAt),
+        eq(projects.organizationId, session.user.organizationId),
+        isNotNull(customerAddresses.latitude),
+        isNotNull(customerAddresses.longitude)
+      )
+    );
+
+  if (rows.length === 0) return [];
+
+  // A parent/grouping node (has its own Etaper/Bloks underneath) is never
+  // somewhere hours can actually be logged - same filter listMyProjects
+  // applies above, mirrored here so GPS check-in never offers one.
+  const parentIds = await db
+    .selectDistinct({ parentProjectId: projects.parentProjectId })
+    .from(projects)
+    .where(
+      and(
+        isNotNull(projects.parentProjectId),
+        inArray(
+          projects.parentProjectId,
+          rows.map((r) => r.projectId)
+        ),
+        eq(projects.organizationId, session.user.organizationId)
+      )
+    );
+  const parentsWithChildren = new Set(parentIds.map((p) => p.parentProjectId));
+
+  return rows
+    .filter((r) => !parentsWithChildren.has(r.projectId))
+    .map((r) => ({ projectId: r.projectId, projectName: r.projectName, lat: r.lat as number, lng: r.lng as number }));
+}
+
 /** Currently-assigned team only (excludes soft-removed rows) - what Overblik's team list/stat card shows. */
 export async function getProjectAssignees(session: AppSession, projectId: number) {
   await getProjectDetail(session, projectId);

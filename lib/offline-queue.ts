@@ -1,0 +1,266 @@
+import { openDB, type DBSchema, type IDBPDatabase } from "idb";
+
+const DB_NAME = "offline-queue";
+const STORE_NAME = "offline-queue";
+const DB_VERSION = 1;
+// Matches the tag public/sw.js's "sync" listener checks for - keep these in sync.
+const SYNC_TAG = "sync-offline-queue";
+
+// Background Sync (https://w3c.github.io/ServiceWorker/#sync-manager) isn't
+// part of TypeScript's lib.dom.d.ts (Safari/Firefox never shipped it), so
+// it needs the same local ambient-type treatment components/pwa/install-prompt.tsx
+// gives BeforeInstallPromptEvent for the same reason.
+interface SyncManager {
+  register(tag: string): Promise<void>;
+}
+interface ServiceWorkerRegistrationWithSync extends ServiceWorkerRegistration {
+  sync: SyncManager;
+}
+
+export interface QueuedAction {
+  id: string;
+  type: string;
+  payload: unknown;
+  queuedAt: number;
+  // 0 until the first failed drain attempt; incremented (never reset) each
+  // time a handler call for this entry throws. Lets a reader distinguish
+  // "never attempted yet" from "has failed at least once" - see
+  // getQueueStatus below, added so the sync-status UI can tell a healthy
+  // first-attempt-pending queue apart from a permanently-failing one
+  // instead of showing identical text for both forever.
+  attempts: number;
+  // Set only when the caller passed `supersedeKey` to queueAction/callOrQueue
+  // (e.g. "saveMyDayEntries:2026-12-27"). Lets a later same-key call find and
+  // delete this entry before it can replay stale, out-of-order data - see
+  // queueAction/callOrQueue below.
+  supersedeKey?: string;
+}
+
+interface OfflineQueueSchema extends DBSchema {
+  [STORE_NAME]: {
+    // Autoincrement, not `id` (a random uuid), as the primary key: a cursor
+    // (drainQueue's read, below) iterates in primary-key order, and
+    // insertion order is what drainQueue needs to preserve - a uuid keyPath
+    // would sort lexically instead.
+    key: number;
+    value: QueuedAction;
+  };
+}
+
+let dbPromise: Promise<IDBPDatabase<OfflineQueueSchema>> | null = null;
+
+function getDb(): Promise<IDBPDatabase<OfflineQueueSchema>> {
+  if (!dbPromise) {
+    dbPromise = openDB<OfflineQueueSchema>(DB_NAME, DB_VERSION, {
+      upgrade(db) {
+        db.createObjectStore(STORE_NAME, { autoIncrement: true });
+      },
+    });
+  }
+  return dbPromise;
+}
+
+// Best-effort only: the `online` listener in components/pwa/offline-sync.tsx
+// is the primary drain path and works regardless of this. Registration is
+// skipped (not just caught) when the API is absent, and any failure within
+// it (unsupported browser quirks, a rejected `.ready` promise) is swallowed -
+// this must never be the reason queueAction itself throws.
+async function requestBackgroundSync(): Promise<void> {
+  if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return;
+  if (typeof window === "undefined" || !("SyncManager" in window)) return;
+  try {
+    const registration = (await navigator.serviceWorker.ready) as ServiceWorkerRegistrationWithSync;
+    await registration.sync.register(SYNC_TAG);
+  } catch {
+    // Unsupported or registration failed - no-op, see comment above.
+  }
+}
+
+// Deletes every queued entry whose supersedeKey matches - used by queueAction
+// and callOrQueue below so a fresh same-day save can never leave a stale,
+// conflicting entry sitting in the queue to replay out of order later.
+async function deleteEntriesBySupersedeKey(db: IDBPDatabase<OfflineQueueSchema>, supersedeKey: string): Promise<void> {
+  const tx = db.transaction(STORE_NAME, "readwrite");
+  let cursor = await tx.store.openCursor();
+  while (cursor) {
+    if (cursor.value.supersedeKey === supersedeKey) {
+      await cursor.delete();
+    }
+    cursor = await cursor.continue();
+  }
+  await tx.done;
+}
+
+export async function queueAction(type: string, payload: unknown, options?: { supersedeKey?: string }): Promise<string> {
+  const db = await getDb();
+  if (options?.supersedeKey) {
+    await deleteEntriesBySupersedeKey(db, options.supersedeKey);
+  }
+  const entry: QueuedAction = {
+    id: crypto.randomUUID(),
+    type,
+    payload,
+    queuedAt: Date.now(),
+    attempts: 0,
+    supersedeKey: options?.supersedeKey,
+  };
+  await db.add(STORE_NAME, entry);
+  // Fire-and-forget: requestBackgroundSync awaits navigator.serviceWorker.ready,
+  // which per spec can stay pending forever if registration silently failed.
+  // It already swallows its own errors internally - it must not be allowed to
+  // block every offline save on a broken service worker registration.
+  void requestBackgroundSync();
+  return entry.id;
+}
+
+export async function getQueueLength(): Promise<number> {
+  const db = await getDb();
+  return db.count(STORE_NAME);
+}
+
+// Deletes every entry in the queue, regardless of type or supersedeKey. Used
+// when a different carpenter logs in on the same browser (see
+// components/pwa/offline-sync.tsx) so one carpenter's not-yet-synced actions
+// can never silently replay under a different carpenter's session.
+export async function clearQueue(): Promise<void> {
+  const db = await getDb();
+  await db.clear(STORE_NAME);
+}
+
+// Reads the payload of the first queued entry matching supersedeKey, or null
+// if none is queued. Lets a caller (e.g. arrival-checkin-toast.tsx) merge
+// against "the latest not-yet-synced state" instead of a stale server snapshot.
+export async function getQueuedPayloadBySupersedeKey<T>(supersedeKey: string): Promise<T | null> {
+  const db = await getDb();
+  let cursor = await db.transaction(STORE_NAME, "readonly").store.openCursor();
+  while (cursor) {
+    if (cursor.value.supersedeKey === supersedeKey) {
+      return cursor.value.payload as T;
+    }
+    cursor = await cursor.continue();
+  }
+  return null;
+}
+
+// For the sync-status badge (components/pwa/sync-status-badge.tsx): splits
+// the queue into entries still on their first attempt versus ones that have
+// failed at least once, so the UI can show a distinct "sync error" state
+// instead of the same "pending" text forever for an entry the server keeps
+// rejecting.
+export async function getQueueStatus(): Promise<{ pending: number; failing: number }> {
+  const db = await getDb();
+  let pending = 0;
+  let failing = 0;
+  let cursor = await db.transaction(STORE_NAME, "readonly").store.openCursor();
+  while (cursor) {
+    // `attempts` defaults to undefined for an entry queued before this field
+    // existed (an install mid-upgrade) - treat that as pending, not failing.
+    if ((cursor.value.attempts ?? 0) > 0) failing += 1;
+    else pending += 1;
+    cursor = await cursor.continue();
+  }
+  return { pending, failing };
+}
+
+type DrainResult = { succeeded: string[]; failed: { id: string; error: string }[] };
+
+// Guards against two `drainQueue` calls running concurrently *within this
+// page* (components/pwa/offline-sync.tsx has both an `online` listener and
+// a service-worker `message` listener that can each call it independently,
+// moments apart). A second caller just awaits the first's in-flight result
+// instead of starting a redundant pass - both call sites pass the same
+// handler map, so sharing the outcome is equivalent to running twice.
+let drainInFlight: Promise<DrainResult> | null = null;
+
+async function drainQueueOnce(handlers: Record<string, (payload: unknown) => Promise<void>>): Promise<DrainResult> {
+  const db = await getDb();
+
+  // Read every {key, entry} pair from a single cursor pass so a key can
+  // never be mismatched to the wrong entry. The previous approach - a
+  // separate getAll() plus getAllKeys() - paired them by array index, which
+  // broke the instant a *different* connection (another open tab, since
+  // IndexedDB is shared per-origin, not per-tab) deleted a record between
+  // those two independent calls: one array would shift relative to the
+  // other, and the loop below would delete an unrelated, not-yet-processed
+  // entry's record under a stale key - silently dropping it without its
+  // handler ever running. A cursor's key and value always come from the
+  // same step, so this pairing can't drift regardless of what a concurrent
+  // drain (in this tab or another) does in between steps.
+  const pairs: { key: number; entry: QueuedAction }[] = [];
+  const readTx = db.transaction(STORE_NAME, "readonly");
+  let cursor = await readTx.store.openCursor();
+  while (cursor) {
+    pairs.push({ key: cursor.key, entry: cursor.value });
+    cursor = await cursor.continue();
+  }
+  await readTx.done;
+
+  const succeeded: string[] = [];
+  const failed: { id: string; error: string }[] = [];
+
+  for (const { key, entry } of pairs) {
+    const handler = handlers[entry.type];
+    if (!handler) {
+      failed.push({ id: entry.id, error: `No handler registered for queued action type "${entry.type}"` });
+      // Without this, an unrecognized-type entry's attempts never increments,
+      // so getQueueStatus reads it back as "pending" forever instead of
+      // "failing" - the same miscategorization the catch branch below guards
+      // against for a handler that throws.
+      await db.put(STORE_NAME, { ...entry, attempts: (entry.attempts ?? 0) + 1 }, key);
+      continue;
+    }
+    try {
+      await handler(entry.payload);
+      // A no-op if another connection's drain already deleted this exact
+      // key (same entry, raced from another tab) - never a different record,
+      // since `key` came from this entry's own cursor step above.
+      await db.delete(STORE_NAME, key);
+      succeeded.push(entry.id);
+    } catch (error) {
+      failed.push({ id: entry.id, error: error instanceof Error ? error.message : String(error) });
+      // Persist the incremented attempt count in place (same key, so this
+      // overwrites rather than duplicates the record) so getQueueStatus can
+      // later tell this entry apart from one still on its first attempt.
+      // `?? 0` guards a pre-upgrade entry with no `attempts` field at all:
+      // `undefined + 1` is `NaN`, which would stay `NaN` forever and get
+      // read back by getQueueStatus's own `?? 0` fallback as pending, not
+      // failing - the exact miscategorization this field exists to avoid.
+      await db.put(STORE_NAME, { ...entry, attempts: (entry.attempts ?? 0) + 1 }, key);
+    }
+  }
+
+  return { succeeded, failed };
+}
+
+export function drainQueue(handlers: Record<string, (payload: unknown) => Promise<void>>): Promise<DrainResult> {
+  if (drainInFlight) return drainInFlight;
+  drainInFlight = drainQueueOnce(handlers).finally(() => {
+    drainInFlight = null;
+  });
+  return drainInFlight;
+}
+
+export async function callOrQueue<T>(
+  type: string,
+  payload: T,
+  liveCall: (payload: T) => Promise<void>,
+  options?: { supersedeKey?: string }
+): Promise<void> {
+  if (navigator.onLine) {
+    await liveCall(payload);
+    // Only clear a stale queued entry for this key once the live save has
+    // actually succeeded: navigator.onLine is a coarse, unreliable signal
+    // on the flaky job-site networks this app targets (it can be true
+    // while the request itself still fails), so clearing *before* the
+    // call - as this used to do - could delete a previously-queued,
+    // legitimately-unsynced save and then lose the new attempt too if
+    // liveCall throws, with nothing left queued for either. queueAction's
+    // own offline path (below) already supersedes correctly on its own.
+    if (options?.supersedeKey) {
+      const db = await getDb();
+      await deleteEntriesBySupersedeKey(db, options.supersedeKey);
+    }
+    return;
+  }
+  await queueAction(type, payload, options);
+}

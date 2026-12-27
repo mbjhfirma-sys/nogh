@@ -29,6 +29,13 @@ function optionalTrimmed(value: FormDataEntryValue | null): string | undefined {
   return s || undefined;
 }
 
+function optionalNumber(value: FormDataEntryValue | null): number | undefined {
+  const s = typeof value === "string" ? value.trim() : "";
+  if (!s) return undefined;
+  const n = Number(s);
+  return Number.isFinite(n) ? n : undefined;
+}
+
 export type CreateCustomerResult = { error?: string };
 
 export async function createCustomerAction(formData: FormData): Promise<CreateCustomerResult> {
@@ -139,6 +146,8 @@ export async function createAddressAction(customerId: number, formData: FormData
       label: optionalTrimmed(formData.get("label")),
       isBilling: formData.get("isBilling") === "on",
       ean: optionalTrimmed(formData.get("ean")),
+      latitude: optionalNumber(formData.get("latitude")),
+      longitude: optionalNumber(formData.get("longitude")),
     });
   } catch (err) {
     return { error: err instanceof Error ? err.message : "Kunne ikke oprette adresse" };
@@ -162,6 +171,8 @@ export async function updateAddressAction(
       label: optionalTrimmed(formData.get("label")) ?? null,
       isBilling: formData.get("isBilling") === "on",
       ean: optionalTrimmed(formData.get("ean")) ?? null,
+      latitude: optionalNumber(formData.get("latitude")) ?? null,
+      longitude: optionalNumber(formData.get("longitude")) ?? null,
     });
   } catch (err) {
     return { error: err instanceof Error ? err.message : "Kunne ikke opdatere adresse" };
