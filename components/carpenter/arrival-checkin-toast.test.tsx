@@ -1,0 +1,124 @@
+import { describe, it, expect, vi, afterEach } from "vitest";
+import { render, screen, fireEvent, cleanup, act } from "@testing-library/react";
+import { ToastProvider } from "@/components/ui/toast";
+import { ArrivalCheckinToast } from "./arrival-checkin-toast";
+import { saveMyDayEntriesAction } from "@/app/(carpenter)/hjem/actions";
+
+const refresh = vi.fn();
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ refresh }),
+}));
+
+vi.mock("@/app/(carpenter)/hjem/actions", () => ({
+  saveMyDayEntriesAction: vi.fn().mockResolvedValue(undefined),
+}));
+
+const candidate = { projectId: 1, projectName: "Villavej 12", lat: 55.6761, lng: 12.5683 };
+const farAway = { lat: 0, lng: 0 };
+
+function renderToast(overrides: Partial<React.ComponentProps<typeof ArrivalCheckinToast>> = {}) {
+  return render(
+    <ToastProvider>
+      <ArrivalCheckinToast candidates={[candidate]} savedEntries={[]} date="2026-12-27" {...overrides} />
+    </ToastProvider>
+  );
+}
+
+function makePosition(point: { lat: number; lng: number }): GeolocationPosition {
+  return { coords: { latitude: point.lat, longitude: point.lng } } as GeolocationPosition;
+}
+
+let successCallback: PositionCallback;
+let watchPositionMock: ReturnType<typeof vi.fn>;
+let clearWatchMock: ReturnType<typeof vi.fn>;
+
+function stubGeolocation() {
+  watchPositionMock = vi.fn((success: PositionCallback) => {
+    successCallback = success;
+    return 1;
+  });
+  clearWatchMock = vi.fn();
+  Object.defineProperty(window.navigator, "geolocation", {
+    configurable: true,
+    value: { watchPosition: watchPositionMock, clearWatch: clearWatchMock },
+  });
+}
+
+afterEach(() => {
+  cleanup();
+  vi.clearAllMocks();
+  // @ts-expect-error - cleaning up the test-only stub between tests.
+  delete window.navigator.geolocation;
+});
+
+describe("ArrivalCheckinToast", () => {
+  it("renders the toast when a watchPosition update matches a candidate within range", () => {
+    stubGeolocation();
+    renderToast();
+
+    expect(screen.queryByText(/Jeg er ankommet til/)).not.toBeInTheDocument();
+
+    act(() => successCallback(makePosition(candidate)));
+
+    expect(screen.getByText(/Jeg er ankommet til Villavej 12/)).toBeInTheDocument();
+  });
+
+  it("does not render when no candidate is within range", () => {
+    stubGeolocation();
+    renderToast();
+
+    act(() => successCallback(makePosition(farAway)));
+
+    expect(screen.queryByText(/Jeg er ankommet til/)).not.toBeInTheDocument();
+  });
+
+  it("dismissing hides the toast without calling watchPosition again for the same match", () => {
+    stubGeolocation();
+    renderToast();
+
+    act(() => successCallback(makePosition(candidate)));
+    expect(screen.getByText(/Jeg er ankommet til Villavej 12/)).toBeInTheDocument();
+    expect(watchPositionMock).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByLabelText("Luk"));
+    expect(screen.queryByText(/Jeg er ankommet til/)).not.toBeInTheDocument();
+
+    // A further GPS update reporting the same match must not bring the
+    // toast back, and must not re-subscribe to watchPosition to achieve that.
+    act(() => successCallback(makePosition(candidate)));
+    expect(screen.queryByText(/Jeg er ankommet til/)).not.toBeInTheDocument();
+    expect(watchPositionMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("accepting merges a new entry for the matched project alongside today's existing saved entries", async () => {
+    stubGeolocation();
+    renderToast({ savedEntries: [{ projectId: 2, extraWorkCaseId: null, name: "Skolegade 4", hours: 3 }] });
+
+    act(() => successCallback(makePosition(candidate)));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Tilføj/ }));
+    });
+
+    expect(saveMyDayEntriesAction).toHaveBeenCalledWith(
+      [
+        { projectId: 2, hours: 3 },
+        { projectId: 1, hours: 1 },
+      ],
+      "2026-12-27"
+    );
+    expect(refresh).toHaveBeenCalled();
+  });
+
+  it("accepting a project already among today's saved entries just dismisses, without re-saving", async () => {
+    stubGeolocation();
+    renderToast({ savedEntries: [{ projectId: 1, extraWorkCaseId: null, name: "Villavej 12", hours: 2 }] });
+
+    act(() => successCallback(makePosition(candidate)));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Tilføj/ }));
+    });
+
+    expect(saveMyDayEntriesAction).not.toHaveBeenCalled();
+    expect(screen.queryByText(/Jeg er ankommet til/)).not.toBeInTheDocument();
+  });
+});
