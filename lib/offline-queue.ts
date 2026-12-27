@@ -246,16 +246,20 @@ export async function callOrQueue<T>(
   liveCall: (payload: T) => Promise<void>,
   options?: { supersedeKey?: string }
 ): Promise<void> {
-  if (options?.supersedeKey) {
-    // Clear first, before branching on online/offline: even a successful
-    // *live* save must invalidate a stale entry still sitting in the queue
-    // from an earlier offline attempt for the same key, not just have a
-    // second offline save supersede a first one.
-    const db = await getDb();
-    await deleteEntriesBySupersedeKey(db, options.supersedeKey);
-  }
   if (navigator.onLine) {
     await liveCall(payload);
+    // Only clear a stale queued entry for this key once the live save has
+    // actually succeeded: navigator.onLine is a coarse, unreliable signal
+    // on the flaky job-site networks this app targets (it can be true
+    // while the request itself still fails), so clearing *before* the
+    // call - as this used to do - could delete a previously-queued,
+    // legitimately-unsynced save and then lose the new attempt too if
+    // liveCall throws, with nothing left queued for either. queueAction's
+    // own offline path (below) already supersedes correctly on its own.
+    if (options?.supersedeKey) {
+      const db = await getDb();
+      await deleteEntriesBySupersedeKey(db, options.supersedeKey);
+    }
     return;
   }
   await queueAction(type, payload, options);

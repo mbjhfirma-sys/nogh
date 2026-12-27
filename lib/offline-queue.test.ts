@@ -482,6 +482,34 @@ describe("callOrQueue", () => {
     expect(liveCall).toHaveBeenCalledWith({ items: [{ hours: 3 }], date: "2026-12-27" });
     expect(await getQueueLength()).toBe(0);
   });
+
+  it("online: a failed live save does not clear a stale same-key queued entry (nothing is lost)", async () => {
+    // navigator.onLine is unreliable on flaky job-site networks - it can be
+    // true while the request itself still fails. If the stale entry were
+    // cleared before attempting the call (the original, buggy ordering),
+    // a failed retry here would silently lose both the earlier legitimate
+    // save and the new attempt. Clearing only after a successful call
+    // means a failure leaves the earlier save queued and recoverable.
+    vi.stubGlobal("navigator", { onLine: false });
+    const liveCall = vi.fn().mockResolvedValue(undefined);
+    await callOrQueue("saveMyDayEntries", { items: [{ hours: 1 }], date: "2026-12-27" }, liveCall, {
+      supersedeKey: "saveMyDayEntries:2026-12-27",
+    });
+    expect(await getQueueLength()).toBe(1);
+
+    vi.unstubAllGlobals();
+    vi.stubGlobal("navigator", { onLine: true });
+    const failingLiveCall = vi.fn().mockRejectedValue(new Error("network error"));
+
+    await expect(
+      callOrQueue("saveMyDayEntries", { items: [{ hours: 3 }], date: "2026-12-27" }, failingLiveCall, {
+        supersedeKey: "saveMyDayEntries:2026-12-27",
+      })
+    ).rejects.toThrow("network error");
+
+    expect(await getQueueLength()).toBe(1);
+    expect(await getQueuedPayloadBySupersedeKey("saveMyDayEntries:2026-12-27")).toEqual({ items: [{ hours: 1 }], date: "2026-12-27" });
+  });
 });
 
 describe("clearQueue", () => {
