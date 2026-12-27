@@ -4,6 +4,7 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { useToast } from "@/components/ui/toast";
 import { saveMyDayEntriesAction } from "@/app/(carpenter)/hjem/actions";
+import { callOrQueue } from "@/lib/offline-queue";
 import { copenhagenDateString } from "@/lib/time";
 
 type SavedEntry = { projectId: number | null; extraWorkCaseId: number | null; name: string; hours: number };
@@ -157,15 +158,24 @@ export function TallyCard({
       .map((r) => (r.extraWorkCaseId != null ? { extraWorkCaseId: r.extraWorkCaseId, hours: r.hours } : { projectId: r.projectId!, hours: r.hours }));
 
     startTransition(async () => {
+      // Captured before the call: callOrQueue resolves the same way whether
+      // it queued or called live, so this is the only way to tell which
+      // happened - and thus which toast is honest about whether anything
+      // actually reached the server.
+      const wasOffline = !navigator.onLine;
       try {
-        await saveMyDayEntriesAction(items, date);
+        await callOrQueue("saveMyDayEntries", { items, date }, (p) => saveMyDayEntriesAction(p.items, p.date));
         const kept = rows.filter((r) => r.hours > 0);
         setSavedRows(kept);
         // Stay on the (now empty) edit view instead of a "Gemt: 0,0t i dag"
         // summary, which would read as if 0 hours were deliberately logged
         // rather than everything having just been removed.
         setEditing(kept.length === 0);
-        showToast(kept.length === 0 ? "Timer fjernet" : "Timer gemt");
+        if (wasOffline) {
+          showToast("Timer gemt lokalt - synkroniseres når du er online igen");
+        } else {
+          showToast(kept.length === 0 ? "Timer fjernet" : "Timer gemt");
+        }
         router.refresh();
       } catch {
         showToast("Kunne ikke gemme timer", "error");
