@@ -1,3 +1,9 @@
+// jsdom has no native IndexedDB - the offline branch below goes through the
+// real lib/offline-queue.ts (not mocked, so this test exercises the actual
+// callOrQueue/queueAction contract rather than a reimplementation of it),
+// which needs this to run under test. See lib/offline-queue.test.ts's own
+// top-of-file comment for why this is file-local rather than in vitest.setup.ts.
+import "fake-indexeddb/auto";
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, fireEvent, cleanup, waitFor } from "@testing-library/react";
 import { ToastProvider } from "@/components/ui/toast";
@@ -139,6 +145,25 @@ describe("TallyCard", () => {
     await waitFor(() => expect(saveMyDayEntriesAction).toHaveBeenCalledWith([{ projectId: 1, hours: 4 }], undefined));
     await waitFor(() => expect(screen.getByText(/Gemt: 4,0t i dag/)).toBeInTheDocument());
     expect(screen.getByRole("button", { name: "Rediger timer" })).toBeInTheDocument();
+    // The live/online save path is the one case that has a new server state
+    // worth refreshing toward.
+    expect(refresh).toHaveBeenCalled();
+  });
+
+  it("queues the save and skips router.refresh when offline, showing the local-save toast instead", async () => {
+    const onLineSpy = vi.spyOn(window.navigator, "onLine", "get").mockReturnValue(false);
+    try {
+      renderCard({ defaultEntry: { projectId: 1, hours: 4 } });
+      fireEvent.click(screen.getByRole("button", { name: "Gem timer for i dag" }));
+
+      await waitFor(() => expect(screen.getByText(/Timer gemt lokalt/)).toBeInTheDocument());
+      // Nothing reached the server, so neither the action nor a refresh
+      // toward new server state should fire.
+      expect(saveMyDayEntriesAction).not.toHaveBeenCalled();
+      expect(refresh).not.toHaveBeenCalled();
+    } finally {
+      onLineSpy.mockRestore();
+    }
   });
 
   it("labels a past date instead of 'i dag', and passes that date through on save", async () => {

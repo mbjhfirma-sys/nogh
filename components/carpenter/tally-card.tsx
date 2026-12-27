@@ -173,10 +173,12 @@ export function TallyCard({
         setEditing(kept.length === 0);
         if (wasOffline) {
           showToast("Timer gemt lokalt - synkroniseres når du er online igen");
+          // Nothing reached the server yet, so there's no new server state
+          // to refresh toward - only the live-save path below does that.
         } else {
           showToast(kept.length === 0 ? "Timer fjernet" : "Timer gemt");
+          router.refresh();
         }
-        router.refresh();
       } catch {
         showToast("Kunne ikke gemme timer", "error");
       }
