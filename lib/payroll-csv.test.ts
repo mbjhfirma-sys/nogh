@@ -47,4 +47,23 @@ describe("buildPayrollCsv", () => {
   it("returns just the header row for an empty rows array", () => {
     expect(buildPayrollCsv([])).toBe("Navn;Normaltimer;Overtimer;Timeløn;Overhead %;Samlet pris;Udbetalt");
   });
+
+  it("quotes a name containing a semicolon so it isn't mistaken for an extra column", () => {
+    const csv = buildPayrollCsv([row({ name: "Jensen; Søn" })]);
+    const dataLine = csv.split("\n")[1];
+
+    // Wrapped in quotes and immediately followed by the real column
+    // delimiter - any RFC 4180-aware parser reads this as one field, not
+    // two. (A plain .split(";") can't prove this either way, since it
+    // doesn't understand quoting at all - quoted or not, it breaks on
+    // every ";" - so the check has to be on the literal quoted form.)
+    expect(dataLine.startsWith('"Jensen; Søn";')).toBe(true);
+  });
+
+  it("doubles embedded double-quote characters when quoting a field", () => {
+    const csv = buildPayrollCsv([row({ name: 'Jens "Store" Hansen' })]);
+    const dataLine = csv.split("\n")[1];
+
+    expect(dataLine.startsWith('"Jens ""Store"" Hansen";')).toBe(true);
+  });
 });
