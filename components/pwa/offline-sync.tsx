@@ -25,8 +25,8 @@ export const offlineQueueHandlers: Record<string, (payload: unknown) => Promise<
     await saveMyDayEntriesAction(items, date);
   },
   addNote: async (payload) => {
-    const { projectId, body } = payload as { projectId: number; body: string };
-    await addNoteAction(projectId, body);
+    const { projectId, body, idempotencyKey } = payload as { projectId: number; body: string; idempotencyKey?: string };
+    await addNoteAction(projectId, body, idempotencyKey);
   },
   uploadPhoto: async (payload) => {
     const { projectId, file, note, tag } = payload as QueuedUploadPhotoPayload;

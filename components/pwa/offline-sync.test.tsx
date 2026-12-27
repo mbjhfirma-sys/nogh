@@ -40,7 +40,7 @@ describe("OfflineSync", () => {
 
     render(<OfflineSync userId="42" />);
 
-    await waitFor(() => expect(addNoteAction).toHaveBeenCalledWith(1, "Husk skruer"));
+    await waitFor(() => expect(addNoteAction).toHaveBeenCalledWith(1, "Husk skruer", undefined));
     await waitFor(async () => expect(await getQueueLength()).toBe(0));
   });
 

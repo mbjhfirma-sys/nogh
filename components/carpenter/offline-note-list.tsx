@@ -1,7 +1,7 @@
 "use client";
 
 import { addNoteAction } from "@/app/(carpenter)/mine-projekter/[id]/noter/actions";
-import { callOrQueue } from "@/lib/offline-queue";
+import { queueAction } from "@/lib/offline-queue";
 import { NoteList } from "@/components/projects/note-list";
 
 interface Note {
@@ -13,8 +13,13 @@ interface Note {
 
 /**
  * Carpenter-only wrapper around the shared NoteList (also used by the owner
- * side, which has no offline queue) - routes a note's submission through
- * callOrQueue so it's queued instead of lost when added offline.
+ * side, which has no offline queue) - queues a note's submission instead of
+ * losing it when added offline, or when added while reportedly online but
+ * the live save still fails (navigator.onLine is an unreliable signal on
+ * flaky job-site networks - NoteList itself has no catch around its own
+ * onAdd call, so an uncaught failure here would otherwise throw inside its
+ * startTransition with no toast, no queueing, and the typed text already
+ * cleared).
  */
 export function OfflineNoteList({
   projectId,
@@ -26,14 +31,22 @@ export function OfflineNoteList({
   userName: string;
 }) {
   async function handleAdd(projectId: number, body: string): Promise<Note> {
-    // Decided up front, same as components/carpenter/tally-card.tsx's
-    // wasOffline capture: this is the only way to tell which path actually
-    // ran, and thus what to return - callOrQueue itself resolves the same
-    // way (void) regardless of which branch it took.
+    // Generated once per submission, reused for both a live attempt and its
+    // queued fallback below, so a retry of the queued entry can never create
+    // a second note for this one attempt even if the live call's insert
+    // actually succeeded server-side before the client saw it fail.
+    const idempotencyKey = crypto.randomUUID();
+
     if (navigator.onLine) {
-      return addNoteAction(projectId, body);
+      try {
+        return await addNoteAction(projectId, body, idempotencyKey);
+      } catch {
+        // Falls through to the same queued fallback as being offline from
+        // the start - never rethrows up into NoteList's uncaught transition.
+      }
     }
-    await callOrQueue("addNote", { projectId, body }, (p) => addNoteAction(p.projectId, p.body).then(() => undefined));
+
+    await queueAction("addNote", { projectId, body, idempotencyKey });
     // Nothing reached the server yet, so there's no real note to return -
     // this is a client-only, this-session-only optimistic row (negative id
     // so it can never collide with a real server-assigned one) purely so
