@@ -1,8 +1,13 @@
+// jsdom has no native IndexedDB - getQueuedPayloadBySupersedeKey/callOrQueue
+// below go through the real lib/offline-queue.ts (not mocked), same reasoning
+// as components/carpenter/tally-card.test.tsx.
+import "fake-indexeddb/auto";
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { render, screen, fireEvent, cleanup, act } from "@testing-library/react";
+import { render, screen, fireEvent, cleanup, act, waitFor } from "@testing-library/react";
 import { ToastProvider } from "@/components/ui/toast";
 import { ArrivalCheckinToast } from "./arrival-checkin-toast";
 import { saveMyDayEntriesAction } from "@/app/(carpenter)/hjem/actions";
+import { clearQueue, queueAction } from "@/lib/offline-queue";
 
 const refresh = vi.fn();
 vi.mock("next/navigation", () => ({
@@ -44,11 +49,12 @@ function stubGeolocation() {
   });
 }
 
-afterEach(() => {
+afterEach(async () => {
   cleanup();
   vi.clearAllMocks();
   // @ts-expect-error - cleaning up the test-only stub between tests.
   delete window.navigator.geolocation;
+  await clearQueue();
 });
 
 describe("ArrivalCheckinToast", () => {
@@ -95,16 +101,22 @@ describe("ArrivalCheckinToast", () => {
     renderToast({ savedEntries: [{ projectId: 2, extraWorkCaseId: null, name: "Skolegade 4", hours: 3 }] });
 
     act(() => successCallback(makePosition(candidate)));
-    await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: /Tilføj/ }));
-    });
+    // getQueuedPayloadBySupersedeKey/callOrQueue now chain two real
+    // IndexedDB round trips (via fake-indexeddb) before saveMyDayEntriesAction
+    // runs - fake-indexeddb's continuations don't reliably settle within a
+    // single `await act(async () => {...})` microtask flush, so this polls
+    // instead (same pattern tally-card.test.tsx already uses for its own
+    // real-offline-queue assertions).
+    fireEvent.click(screen.getByRole("button", { name: /Tilføj/ }));
 
-    expect(saveMyDayEntriesAction).toHaveBeenCalledWith(
-      [
-        { projectId: 2, hours: 3 },
-        { projectId: 1, hours: 1 },
-      ],
-      "2026-12-27"
+    await waitFor(() =>
+      expect(saveMyDayEntriesAction).toHaveBeenCalledWith(
+        [
+          { projectId: 2, hours: 3 },
+          { projectId: 1, hours: 1 },
+        ],
+        "2026-12-27"
+      )
     );
     expect(refresh).toHaveBeenCalled();
   });
@@ -114,11 +126,46 @@ describe("ArrivalCheckinToast", () => {
     renderToast({ savedEntries: [{ projectId: 1, extraWorkCaseId: null, name: "Villavej 12", hours: 2 }] });
 
     act(() => successCallback(makePosition(candidate)));
+    fireEvent.click(screen.getByRole("button", { name: /Tilføj/ }));
+
+    await waitFor(() => expect(screen.queryByText(/Jeg er ankommet til/)).not.toBeInTheDocument());
+    expect(saveMyDayEntriesAction).not.toHaveBeenCalled();
+  });
+
+  it("merges into a still-queued same-day save instead of the stale savedEntries prop, when one exists", async () => {
+    await queueAction(
+      "saveMyDayEntries",
+      { items: [{ projectId: 5, hours: 2 }], date: "2026-12-27" },
+      { supersedeKey: "saveMyDayEntries:2026-12-27" }
+    );
+    stubGeolocation();
+    // The stale prop still claims projectId 2 - the queued state (projectId
+    // 5) must win, since that's what will actually land on the server.
+    renderToast({ savedEntries: [{ projectId: 2, extraWorkCaseId: null, name: "Skolegade 4", hours: 3 }] });
+
+    act(() => successCallback(makePosition(candidate)));
+    fireEvent.click(screen.getByRole("button", { name: /Tilføj/ }));
+
+    await waitFor(() =>
+      expect(saveMyDayEntriesAction).toHaveBeenCalledWith(
+        [
+          { projectId: 5, hours: 2 },
+          { projectId: 1, hours: 1 },
+        ],
+        "2026-12-27"
+      )
+    );
+  });
+
+  it("shows a success confirmation after accepting, so the carpenter knows the tap registered", async () => {
+    stubGeolocation();
+    renderToast();
+
+    act(() => successCallback(makePosition(candidate)));
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: /Tilføj/ }));
     });
 
-    expect(saveMyDayEntriesAction).not.toHaveBeenCalled();
-    expect(screen.queryByText(/Jeg er ankommet til/)).not.toBeInTheDocument();
+    expect(await screen.findByText(/1 time registreret på Villavej 12/)).toBeInTheDocument();
   });
 });

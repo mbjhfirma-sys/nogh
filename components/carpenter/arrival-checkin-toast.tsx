@@ -4,8 +4,9 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useToast } from "@/components/ui/toast";
 import { saveMyDayEntriesAction } from "@/app/(carpenter)/hjem/actions";
-import { callOrQueue } from "@/lib/offline-queue";
+import { callOrQueue, getQueuedPayloadBySupersedeKey } from "@/lib/offline-queue";
 import { findArrivalMatch, type CheckinCandidate } from "@/lib/geolocation-checkin";
+import type { DayEntryInput } from "@/lib/data/time-entries";
 
 type SavedEntry = { projectId: number | null; extraWorkCaseId: number | null; name: string; hours: number };
 type Match = { projectId: number; projectName: string };
@@ -60,17 +61,25 @@ export function ArrivalCheckinToast({ candidates, savedEntries, date }: ArrivalC
 
   async function handleAccept() {
     const current = match!;
-    const alreadyToday = savedEntries.some((e) => e.projectId === current.projectId);
+    const supersedeKey = `saveMyDayEntries:${date}`;
+    // Merge against the latest not-yet-synced state if one is queued, not the
+    // stale server snapshot `savedEntries` was loaded with - otherwise an
+    // earlier offline save (to a different project, still queued) would be
+    // overwritten when it eventually replays, since saveMyDayEntries does a
+    // whole-day replace.
+    const queued = await getQueuedPayloadBySupersedeKey<{ items: DayEntryInput[]; date?: string }>(supersedeKey);
+    const baseItems: DayEntryInput[] =
+      queued?.items ??
+      savedEntries.map((e) =>
+        e.extraWorkCaseId != null ? { extraWorkCaseId: e.extraWorkCaseId, hours: e.hours } : { projectId: e.projectId!, hours: e.hours }
+      );
+    const alreadyToday = baseItems.some((item) => item.projectId === current.projectId);
     if (!alreadyToday) {
-      const items = [
-        ...savedEntries.map((e) =>
-          e.extraWorkCaseId != null ? { extraWorkCaseId: e.extraWorkCaseId, hours: e.hours } : { projectId: e.projectId!, hours: e.hours }
-        ),
-        { projectId: current.projectId, hours: 1 },
-      ];
+      const items: DayEntryInput[] = [...baseItems, { projectId: current.projectId, hours: 1 }];
       try {
-        await callOrQueue("saveMyDayEntries", { items, date }, (p) => saveMyDayEntriesAction(p.items, p.date));
+        await callOrQueue("saveMyDayEntries", { items, date }, (p) => saveMyDayEntriesAction(p.items, p.date), { supersedeKey });
         router.refresh();
+        showToast(`1 time registreret på ${current.projectName}`);
       } catch {
         showToast("Kunne ikke tilføje projektet automatisk - tilføj det manuelt i stedet", "error");
       }

@@ -424,6 +424,54 @@ describe("listMyProjectCheckinCandidates", () => {
 
     expect(result).toEqual([{ projectId: withCoords.id, projectName: "Med GPS", lat: 55.6761, lng: 12.5683 }]);
   });
+
+  it("excludes a parent/grouping project (one with a child Etape) even when it has coordinates itself - a carpenter can only ever log time on the leaf", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const ownerSession = sessionFor(owner);
+    const carpenter = await createTestUser({ role: "carpenter", organizationId: owner.organizationId });
+    cleanupUsers.push(carpenter.id);
+
+    const customer = await createTestCustomer({ organizationId: owner.organizationId });
+    cleanupCustomers.push(customer.id);
+    const addressWithCoords = await createCustomerAddress(ownerSession, customer.id, {
+      address: "Med koordinater",
+      latitude: 55.6761,
+      longitude: 12.5683,
+    });
+
+    const parent = await createTestProject({ organizationId: owner.organizationId, name: "Overordnet projekt" });
+    await updateProject(ownerSession, parent.id, {
+      name: parent.name,
+      address: parent.address,
+      customerId: customer.id,
+      customerAddressId: addressWithCoords.id,
+    });
+    const child = await createTestProject({ organizationId: owner.organizationId, name: "Etape 1", parentProjectId: parent.id });
+    await updateProject(ownerSession, child.id, {
+      name: child.name,
+      address: child.address,
+      customerId: customer.id,
+      customerAddressId: addressWithCoords.id,
+    });
+
+    try {
+      await db.insert(projectAssignments).values([
+        { projectId: parent.id, userId: carpenter.id, organizationId: owner.organizationId },
+        { projectId: child.id, userId: carpenter.id, organizationId: owner.organizationId },
+      ]);
+
+      const result = await listMyProjectCheckinCandidates(sessionFor(carpenter));
+
+      expect(result).toEqual([{ projectId: child.id, projectName: "Etape 1", lat: 55.6761, lng: 12.5683 }]);
+    } finally {
+      await deleteAllAssignmentsForProject(parent.id);
+      await deleteAllAssignmentsForProject(child.id);
+      // Child before parent: child.parentProjectId still references parent.id.
+      await deleteTestProject(child.id);
+      await deleteTestProject(parent.id);
+    }
+  });
 });
 
 describe("getProjectsOverview", () => {

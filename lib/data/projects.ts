@@ -995,7 +995,29 @@ export async function listMyProjectCheckinCandidates(
       )
     );
 
-  return rows.map((r) => ({ projectId: r.projectId, projectName: r.projectName, lat: r.lat as number, lng: r.lng as number }));
+  if (rows.length === 0) return [];
+
+  // A parent/grouping node (has its own Etaper/Bloks underneath) is never
+  // somewhere hours can actually be logged - same filter listMyProjects
+  // applies above, mirrored here so GPS check-in never offers one.
+  const parentIds = await db
+    .selectDistinct({ parentProjectId: projects.parentProjectId })
+    .from(projects)
+    .where(
+      and(
+        isNotNull(projects.parentProjectId),
+        inArray(
+          projects.parentProjectId,
+          rows.map((r) => r.projectId)
+        ),
+        eq(projects.organizationId, session.user.organizationId)
+      )
+    );
+  const parentsWithChildren = new Set(parentIds.map((p) => p.parentProjectId));
+
+  return rows
+    .filter((r) => !parentsWithChildren.has(r.projectId))
+    .map((r) => ({ projectId: r.projectId, projectName: r.projectName, lat: r.lat as number, lng: r.lng as number }));
 }
 
 /** Currently-assigned team only (excludes soft-removed rows) - what Overblik's team list/stat card shows. */

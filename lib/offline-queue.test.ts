@@ -5,7 +5,15 @@
 import "fake-indexeddb/auto";
 import { openDB } from "idb";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { callOrQueue, drainQueue, getQueueLength, getQueueStatus, queueAction } from "./offline-queue";
+import {
+  callOrQueue,
+  clearQueue,
+  drainQueue,
+  getQueueLength,
+  getQueuedPayloadBySupersedeKey,
+  getQueueStatus,
+  queueAction,
+} from "./offline-queue";
 // fake-indexeddb clones stored values with the global `structuredClone`
 // (see node_modules/fake-indexeddb/build/esm/lib/cloneValueForInsertion.js).
 // Verified empirically: jsdom's own `File`/`Blob` globals (this project's
@@ -50,6 +58,11 @@ const RAW_STORE_NAME = "offline-queue";
 // test deliberately left behind) through the same connection instead.
 afterEach(async () => {
   await drainQueue({ saveMyDayEntries: async () => {} });
+  // Some tests below queue types no handler above drains (e.g. an
+  // unrecognized type, or addNote/uploadPhoto entries left deliberately
+  // undrained to test supersession/clearQueue) - clearQueue empties the
+  // store unconditionally so nothing leaks into the next test.
+  await clearQueue();
 });
 
 describe("queueAction / drainQueue / getQueueLength", () => {
@@ -435,5 +448,93 @@ describe("callOrQueue", () => {
 
     expect(liveCall).not.toHaveBeenCalled();
     expect(await getQueueLength()).toBe(1);
+  });
+
+  it("offline: a second save for the same supersedeKey replaces the first, leaving only the latest payload queued", async () => {
+    vi.stubGlobal("navigator", { onLine: false });
+    const liveCall = vi.fn().mockResolvedValue(undefined);
+
+    await callOrQueue("saveMyDayEntries", { items: [{ hours: 1 }], date: "2026-12-27" }, liveCall, {
+      supersedeKey: "saveMyDayEntries:2026-12-27",
+    });
+    await callOrQueue("saveMyDayEntries", { items: [{ hours: 2 }], date: "2026-12-27" }, liveCall, {
+      supersedeKey: "saveMyDayEntries:2026-12-27",
+    });
+
+    expect(await getQueueLength()).toBe(1);
+    expect(await getQueuedPayloadBySupersedeKey("saveMyDayEntries:2026-12-27")).toEqual({ items: [{ hours: 2 }], date: "2026-12-27" });
+  });
+
+  it("online: a successful live save still clears a stale same-key entry left over from an earlier offline attempt", async () => {
+    vi.stubGlobal("navigator", { onLine: false });
+    const liveCall = vi.fn().mockResolvedValue(undefined);
+    await callOrQueue("saveMyDayEntries", { items: [{ hours: 1 }], date: "2026-12-27" }, liveCall, {
+      supersedeKey: "saveMyDayEntries:2026-12-27",
+    });
+    expect(await getQueueLength()).toBe(1);
+
+    vi.unstubAllGlobals();
+    vi.stubGlobal("navigator", { onLine: true });
+    await callOrQueue("saveMyDayEntries", { items: [{ hours: 3 }], date: "2026-12-27" }, liveCall, {
+      supersedeKey: "saveMyDayEntries:2026-12-27",
+    });
+
+    expect(liveCall).toHaveBeenCalledWith({ items: [{ hours: 3 }], date: "2026-12-27" });
+    expect(await getQueueLength()).toBe(0);
+  });
+});
+
+describe("clearQueue", () => {
+  it("deletes every queued entry regardless of type", async () => {
+    await queueAction("saveMyDayEntries", { items: [] });
+    await queueAction("addNote", { projectId: 1, body: "x" });
+    expect(await getQueueLength()).toBe(2);
+
+    await clearQueue();
+
+    expect(await getQueueLength()).toBe(0);
+  });
+});
+
+describe("supersedeKey on queueAction", () => {
+  it("deletes an existing entry with a matching supersedeKey before adding the new one", async () => {
+    await queueAction("saveMyDayEntries", { items: [{ hours: 1 }] }, { supersedeKey: "saveMyDayEntries:2026-12-27" });
+    await queueAction("saveMyDayEntries", { items: [{ hours: 5 }] }, { supersedeKey: "saveMyDayEntries:2026-12-27" });
+
+    expect(await getQueueLength()).toBe(1);
+    expect(await getQueuedPayloadBySupersedeKey("saveMyDayEntries:2026-12-27")).toEqual({ items: [{ hours: 5 }] });
+  });
+
+  it("leaves entries under a different supersedeKey untouched", async () => {
+    await queueAction("saveMyDayEntries", { items: [] }, { supersedeKey: "saveMyDayEntries:2026-12-26" });
+    await queueAction("saveMyDayEntries", { items: [] }, { supersedeKey: "saveMyDayEntries:2026-12-27" });
+
+    expect(await getQueueLength()).toBe(2);
+  });
+
+  it("leaves entries queued with no supersedeKey untouched when a keyed entry is added", async () => {
+    await queueAction("addNote", { projectId: 1, body: "x" });
+    await queueAction("saveMyDayEntries", { items: [] }, { supersedeKey: "saveMyDayEntries:2026-12-27" });
+
+    expect(await getQueueLength()).toBe(2);
+  });
+});
+
+describe("getQueuedPayloadBySupersedeKey", () => {
+  it("returns null when no entry matches", async () => {
+    await queueAction("saveMyDayEntries", { items: [] }, { supersedeKey: "saveMyDayEntries:2026-12-26" });
+
+    expect(await getQueuedPayloadBySupersedeKey("saveMyDayEntries:2026-12-27")).toBeNull();
+  });
+});
+
+describe("drainQueueOnce with an unrecognized action type", () => {
+  it("persists an attempts increment for an unhandled type so getQueueStatus reports it as failing, not pending forever", async () => {
+    await queueAction("someFutureActionType", { foo: "bar" });
+
+    const result = await drainQueue({ saveMyDayEntries: async () => {} });
+
+    expect(result.failed.length).toBe(1);
+    expect(await getQueueStatus()).toEqual({ pending: 0, failing: 1 });
   });
 });

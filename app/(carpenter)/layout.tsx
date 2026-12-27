@@ -33,7 +33,7 @@ export default async function CarpenterLayout({ children }: { children: React.Re
       <LiveUpdates />
       <ServiceWorkerRegistration />
       <InstallPrompt />
-      <OfflineSync />
+      <OfflineSync userId={String(session.user.id)} />
       <SyncStatusBadge />
       <CarpenterShell
         userName={session.user.name ?? ""}

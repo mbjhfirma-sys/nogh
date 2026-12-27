@@ -156,6 +156,11 @@ export function TallyCard({
     const items = rows
       .filter((r) => r.hours > 0)
       .map((r) => (r.extraWorkCaseId != null ? { extraWorkCaseId: r.extraWorkCaseId, hours: r.hours } : { projectId: r.projectId!, hours: r.hours }));
+    // Resolved once, here, rather than left undefined for saveMyDayEntriesAction
+    // to resolve itself at replay time - which could be a different calendar
+    // day than when the carpenter actually worked if this save sits queued
+    // offline overnight. Also gives the supersede mechanism a stable per-day key.
+    const resolvedDate = date ?? copenhagenDateString(new Date());
 
     startTransition(async () => {
       // Captured before the call: callOrQueue resolves the same way whether
@@ -164,7 +169,12 @@ export function TallyCard({
       // actually reached the server.
       const wasOffline = !navigator.onLine;
       try {
-        await callOrQueue("saveMyDayEntries", { items, date }, (p) => saveMyDayEntriesAction(p.items, p.date));
+        await callOrQueue(
+          "saveMyDayEntries",
+          { items, date: resolvedDate },
+          (p) => saveMyDayEntriesAction(p.items, p.date),
+          { supersedeKey: `saveMyDayEntries:${resolvedDate}` }
+        );
         const kept = rows.filter((r) => r.hours > 0);
         setSavedRows(kept);
         // Stay on the (now empty) edit view instead of a "Gemt: 0,0t i dag"

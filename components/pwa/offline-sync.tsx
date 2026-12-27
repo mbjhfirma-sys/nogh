@@ -5,7 +5,13 @@ import { saveMyDayEntriesAction } from "@/app/(carpenter)/hjem/actions";
 import { addNoteAction } from "@/app/(carpenter)/mine-projekter/[id]/noter/actions";
 import { uploadPhotoAction } from "@/app/(carpenter)/mine-projekter/[id]/kvalitetssikring/actions";
 import { buildPhotoFormData, type QueuedUploadPhotoPayload } from "@/components/carpenter/offline-photo-gallery";
-import { drainQueue } from "@/lib/offline-queue";
+import { clearQueue, drainQueue } from "@/lib/offline-queue";
+
+// IndexedDB persists per-browser-origin across logout/login. On a shared
+// device, a second carpenter logging in must never have the first
+// carpenter's still-queued, not-yet-synced actions silently replay under
+// their own session - see the user-switch check in OfflineSync below.
+const LAST_USER_ID_KEY = "offline-queue-last-user-id";
 
 /**
  * The one shared handler map for every queued action type across the app.
@@ -28,6 +34,10 @@ export const offlineQueueHandlers: Record<string, (payload: unknown) => Promise<
   },
 };
 
+interface OfflineSyncProps {
+  userId: string;
+}
+
 /**
  * Owns the single `window` `online` listener that drains the offline queue
  * the moment connectivity returns. Mounted once in the carpenter layout
@@ -35,7 +45,7 @@ export const offlineQueueHandlers: Record<string, (payload: unknown) => Promise<
  * than per-page, so it's never missed just because the user is looking at a
  * different tab than the one that originally queued the action.
  */
-export function OfflineSync() {
+export function OfflineSync({ userId }: OfflineSyncProps) {
   useEffect(() => {
     function drain() {
       drainQueue(offlineQueueHandlers).then(({ failed }) => {
@@ -49,6 +59,25 @@ export function OfflineSync() {
       if (event.data?.type === "offline-queue-sync") drain();
     }
 
+    // Deliberately cheap: this does NOT track per-entry ownership, it just
+    // refuses to carry any queue across a detected user switch. Must
+    // complete before the mount-time drain below runs.
+    async function clearQueueOnUserSwitchThenDrain() {
+      const lastUserId = localStorage.getItem(LAST_USER_ID_KEY);
+      if (lastUserId !== null && lastUserId !== userId) {
+        await clearQueue();
+      }
+      localStorage.setItem(LAST_USER_ID_KEY, userId);
+
+      // Today, the queue only ever drains on an `online` *transition* event
+      // or an SW message - if a carpenter closes the app offline and
+      // reopens it later already online, no transition occurs (the browser
+      // was already online when the page loaded), so nothing would drain it
+      // until the next genuine online/offline flip, which could be never.
+      if (navigator.onLine) drain();
+    }
+    clearQueueOnUserSwitchThenDrain();
+
     window.addEventListener("online", drain);
     // public/sw.js's "sync" listener (Background Sync API) can't reach this
     // page's IndexedDB-backed queue directly, so it posts this message to
@@ -60,7 +89,7 @@ export function OfflineSync() {
       window.removeEventListener("online", drain);
       navigator.serviceWorker?.removeEventListener("message", handleServiceWorkerMessage);
     };
-  }, []);
+  }, [userId]);
 
   return null;
 }

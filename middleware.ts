@@ -122,5 +122,12 @@ export default auth(async (req) => {
 });
 
 export const config = {
-  matcher: ["/((?!api|_next/static|_next/image|favicon.ico|icon.svg|logo.svg).*)"],
+  // manifest.json and sw.js must be excluded too: a browser fetches
+  // <link rel="manifest"> and registers the service worker via plain,
+  // unauthenticated-by-default requests even on the same origin. Without
+  // this, both got redirected to /login (login-page HTML instead of the
+  // real manifest JSON / SW script), so beforeinstallprompt could never
+  // fire and the SW never registered - the whole PWA-installability
+  // feature was silently non-functional.
+  matcher: ["/((?!api|_next/static|_next/image|favicon.ico|icon.svg|logo.svg|manifest.json|sw.js).*)"],
 };
