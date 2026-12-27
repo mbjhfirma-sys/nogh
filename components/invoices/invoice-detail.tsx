@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/ui/toast";
 import { QuoteViewCountBadge } from "@/components/quotes/quote-view-count-badge";
 import { computeQuoteTotals } from "@/lib/quote-calculations";
+import { copenhagenDateString } from "@/lib/time";
 import {
   sendInvoiceAction,
   markInvoicePaidAction,
@@ -90,7 +91,12 @@ export function InvoiceDetail({
 
   const canSend = invoice.status === "draft";
   const canMarkPaid = invoice.status === "sent" || invoice.status === "overdue";
-  const canRemind = invoice.status === "sent" || invoice.status === "overdue";
+  // Mirrors invoice-list-rows.ts's isPastDue: sendInvoiceReminder itself now
+  // refuses a not-yet-due invoice (see lib/data/invoices.ts), so this just
+  // keeps the button from rendering and erroring on click rather than not
+  // rendering at all.
+  const isPastDue = invoice.dueAt !== null && invoice.dueAt < copenhagenDateString(new Date());
+  const canRemind = (invoice.status === "sent" || invoice.status === "overdue") && isPastDue;
   const canVoid = invoice.status !== "void";
 
   return (

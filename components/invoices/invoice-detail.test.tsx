@@ -88,13 +88,29 @@ describe("InvoiceDetail", () => {
     expect(screen.getByText("Annullér")).toBeInTheDocument();
   });
 
-  it("shows 'Markér som betalt' and 'Send påmindelse' for a sent invoice, not 'Send faktura'", () => {
-    const invoice = { ...makeInvoice({ status: "sent" }), lineItems: [] };
+  it("shows 'Markér som betalt' and 'Send påmindelse' for a sent, past-due invoice, not 'Send faktura'", () => {
+    const invoice = { ...makeInvoice({ status: "sent", dueAt: "2020-01-01" }), lineItems: [] };
     render(<InvoiceDetail invoice={invoice} customerName="Hansen Tømrer ApS" customerEmail="hansen@example.com" />);
 
     expect(screen.queryByText("Send faktura")).not.toBeInTheDocument();
     expect(screen.getByText("Markér som betalt")).toBeInTheDocument();
     expect(screen.getByText("Send påmindelse")).toBeInTheDocument();
+  });
+
+  it("shows 'Markér som betalt' but not 'Send påmindelse', for an overdue-status, past-due invoice", () => {
+    const invoice = { ...makeInvoice({ status: "overdue", dueAt: "2020-01-01" }), lineItems: [] };
+    render(<InvoiceDetail invoice={invoice} customerName="Hansen Tømrer ApS" customerEmail="hansen@example.com" />);
+
+    expect(screen.getByText("Markér som betalt")).toBeInTheDocument();
+    expect(screen.getByText("Send påmindelse")).toBeInTheDocument();
+  });
+
+  it("hides 'Send påmindelse' for a sent invoice not yet past its due date, even though 'Markér som betalt' still shows", () => {
+    const invoice = { ...makeInvoice({ status: "sent", dueAt: "2099-01-01" }), lineItems: [] };
+    render(<InvoiceDetail invoice={invoice} customerName="Hansen Tømrer ApS" customerEmail="hansen@example.com" />);
+
+    expect(screen.queryByText("Send påmindelse")).not.toBeInTheDocument();
+    expect(screen.getByText("Markér som betalt")).toBeInTheDocument();
   });
 
   it("shows no action buttons at all except Annullér being hidden too, for a void invoice", () => {

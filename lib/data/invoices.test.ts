@@ -833,4 +833,28 @@ describe("sendInvoiceReminder", () => {
     const { sendInvoiceReminder } = await importMockedSendInvoice({ ok: true, providerMessageId: "msg-reminder-3" });
     await expect(sendInvoiceReminder(carpenterSession(owner), invoice.id)).rejects.toThrow("Not authorized");
   });
+
+  // Previously unreachable in practice: only the cron route called this
+  // function, and getInvoicesNeedingReminder already date-gates its
+  // candidates. Task 6 added a manual "Send påmindelse" button reachable the
+  // moment an invoice is sent, before dueAt has passed - this guards the
+  // data layer itself rather than relying on every caller to check first.
+  it("refuses a reminder for a sent invoice whose due date hasn't passed yet", async () => {
+    const { owner, customer } = await setup();
+    const today = copenhagenDateString(new Date());
+    const invoice = await insertTestInvoice({
+      organizationId: owner.organizationId,
+      customerId: customer.id,
+      status: "sent",
+      dueAt: addDays(today, 7),
+      accessToken: `test-token-${Math.random().toString(36).slice(2, 10)}`,
+    });
+    cleanupInvoices.push(invoice.id);
+    const { sendInvoiceReminder, sendEmailMock } = await importMockedSendInvoice({ ok: true, providerMessageId: "msg-reminder-4" });
+
+    await expect(sendInvoiceReminder(ownerSession(owner), invoice.id)).rejects.toThrow(
+      "Kan kun sende en påmindelse, når fakturaens forfaldsdato er overskredet"
+    );
+    expect(sendEmailMock).not.toHaveBeenCalled();
+  });
 });

@@ -609,6 +609,18 @@ export async function sendInvoiceReminder(session: AppSession, id: number): Prom
   if (invoice.status !== "sent" && invoice.status !== "overdue") {
     throw new Error("Kan kun sende en påmindelse for en faktura, der er sendt eller forfalden");
   }
+  // This was previously safe-by-construction: only the cron route could ever
+  // reach this function, and getInvoicesNeedingReminder already date-gates
+  // its candidates (at least 7 days past dueAt). Task 6 added a manual
+  // "Send påmindelse" button reachable the moment an invoice is sent, before
+  // dueAt has passed - without this check, the email below would claim the
+  // invoice "forfaldt {dueAt}" (fell due) for a date still in the future, and
+  // status would flip to "overdue" prematurely. String comparison on the
+  // already-resolved "YYYY-MM-DD" dueAt, same convention as this file's own
+  // getInvoicesNeedingReminder threshold logic above.
+  if (invoice.dueAt === null || invoice.dueAt >= copenhagenDateString(new Date())) {
+    throw new Error("Kan kun sende en påmindelse, når fakturaens forfaldsdato er overskredet");
+  }
   if (invoice.accessToken === null) throw new Error("Fakturaen har intet gyldigt link");
 
   const [customer] = await db
