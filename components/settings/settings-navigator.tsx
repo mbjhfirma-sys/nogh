@@ -7,13 +7,14 @@ import { AccountForm } from "./account-form";
 import { PasswordForm } from "./password-form";
 import { WorkHoursForm } from "./work-hours-form";
 import { BonusRateForm } from "./bonus-rate-form";
+import { BillingRatesForm } from "./billing-rates-form";
 import { IntegrationsPanel } from "./integrations-panel";
 import { ExternalContactsPanel } from "./external-contacts-panel";
 import { RolesPanel } from "./roles-panel";
 import { EmbedFormPanel } from "./embed-form-panel";
 import { updatePasswordAction } from "@/app/(owner)/indstillinger/actions";
 
-type Section = "firma" | "konto" | "sikkerhed" | "arbejdstid" | "bonus" | "roller" | "kontakter" | "formular" | "integrationer";
+type Section = "firma" | "konto" | "sikkerhed" | "arbejdstid" | "bonus" | "fakturering" | "roller" | "kontakter" | "formular" | "integrationer";
 
 const SECTIONS: { key: Section; label: string; icon: string; title: string; description: string }[] = [
   { key: "firma", label: "Firma", icon: "domain", title: "Firmaoplysninger", description: "Vises på fakturaer og i appens header." },
@@ -32,6 +33,13 @@ const SECTIONS: { key: Section; label: string; icon: string; title: string; desc
     icon: "payments",
     title: "Bonusrate",
     description: "Kronebeløbet pr. potentiel bonustime på tidsmål-visningen.",
+  },
+  {
+    key: "fakturering",
+    label: "Fakturering",
+    icon: "request_quote",
+    title: "Fakturering",
+    description: "Standardrater der bruges, når en faktura oprettes direkte fra et projekt.",
   },
   {
     key: "roller",
@@ -85,6 +93,8 @@ export function SettingsNavigator({
   companySettings,
   weeklyHoursTarget,
   bonusRatePerHour,
+  defaultHourlyBillingRate,
+  defaultMaterialMarkupPercent,
   profile,
   externalContacts,
   roles,
@@ -94,6 +104,8 @@ export function SettingsNavigator({
   companySettings: CompanySettings | null;
   weeklyHoursTarget: number;
   bonusRatePerHour: number;
+  defaultHourlyBillingRate: number | null;
+  defaultMaterialMarkupPercent: number | null;
   profile: OwnProfile;
   externalContacts: ExternalContact[];
   roles: Role[];
@@ -158,6 +170,12 @@ export function SettingsNavigator({
         {active === "sikkerhed" && <PasswordForm action={updatePasswordAction} />}
         {active === "arbejdstid" && <WorkHoursForm weeklyHoursTarget={weeklyHoursTarget} />}
         {active === "bonus" && <BonusRateForm bonusRatePerHour={bonusRatePerHour} />}
+        {active === "fakturering" && (
+          <BillingRatesForm
+            defaultHourlyBillingRate={defaultHourlyBillingRate}
+            defaultMaterialMarkupPercent={defaultMaterialMarkupPercent}
+          />
+        )}
         {active === "roller" && <RolesPanel roles={roles} />}
         {active === "kontakter" && <ExternalContactsPanel contacts={externalContacts} />}
         {active === "formular" && <EmbedFormPanel initialKey={publicFormKey} appUrl={appUrl} />}

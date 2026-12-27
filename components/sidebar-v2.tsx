@@ -23,6 +23,7 @@ const NAV_GROUPS: NavGroup[] = [
       { href: "/kunder", label: "Kunder", icon: "contacts" },
       { href: "/henvendelser", label: "Henvendelser", icon: "contact_mail" },
       { href: "/tilbud", label: "Tilbud", icon: "request_quote" },
+      { href: "/fakturaer", label: "Fakturaer", icon: "receipt_long" },
       { href: "/timer", label: "Timer", icon: "schedule" },
       { href: "/materialer", label: "Materialer", icon: "inventory_2" },
     ],

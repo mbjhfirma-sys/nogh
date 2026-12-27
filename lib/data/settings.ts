@@ -101,6 +101,38 @@ export async function getOrganizationBranding(
   return org ?? { name: "Simpledesk", logoUrl: null };
 }
 
+/**
+ * Customer-facing billing rates for lib/data/invoices.ts's
+ * generateInvoiceFromProject - both null until the owner sets them here.
+ * Unlike getWeeklyHoursTarget/getBonusRatePerHour, owner-only on the read
+ * side too: a customer's billing rate isn't shared, non-sensitive company
+ * data a carpenter needs to see.
+ */
+export async function getBillingRates(
+  session: AppSession
+): Promise<{ defaultHourlyBillingRate: number | null; defaultMaterialMarkupPercent: number | null }> {
+  requireOwner(session);
+  const [settings] = await db
+    .select({ defaultHourlyBillingRate: organizations.defaultHourlyBillingRate, defaultMaterialMarkupPercent: organizations.defaultMaterialMarkupPercent })
+    .from(organizations)
+    .where(eq(organizations.id, session.user.organizationId))
+    .limit(1);
+  return settings ?? { defaultHourlyBillingRate: null, defaultMaterialMarkupPercent: null };
+}
+
+export async function updateBillingRates(
+  session: AppSession,
+  data: { defaultHourlyBillingRate: number; defaultMaterialMarkupPercent: number }
+) {
+  requireOwner(session);
+  const [updated] = await db
+    .update(organizations)
+    .set(data)
+    .where(eq(organizations.id, session.user.organizationId))
+    .returning();
+  return updated;
+}
+
 export async function getOwnProfile(session: AppSession) {
   const [user] = await db
     .select({ id: users.id, name: users.name, username: users.username, email: users.email, phone: users.phone })

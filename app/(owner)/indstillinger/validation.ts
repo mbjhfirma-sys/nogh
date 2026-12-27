@@ -40,6 +40,18 @@ export function parseBonusRateInput(formData: FormData) {
   });
 }
 
+export const billingRatesSchema = z.object({
+  defaultHourlyBillingRate: z.coerce.number().min(0, "Skal være mindst 0 kr").max(10000, "Skal være højst 10.000 kr"),
+  defaultMaterialMarkupPercent: z.coerce.number().min(0, "Skal være mindst 0%").max(500, "Skal være højst 500%"),
+});
+
+export function parseBillingRatesInput(formData: FormData) {
+  return billingRatesSchema.safeParse({
+    defaultHourlyBillingRate: formData.get("defaultHourlyBillingRate"),
+    defaultMaterialMarkupPercent: formData.get("defaultMaterialMarkupPercent"),
+  });
+}
+
 export const ownProfileSchema = z.object({
   name: z.string().min(1, "Navn er påkrævet"),
   username: z.string().min(1, "Brugernavn er påkrævet"),

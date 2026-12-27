@@ -17,6 +17,8 @@ import {
   getOrganizationBranding,
   getPublicFormKey,
   regeneratePublicFormKey,
+  getBillingRates,
+  updateBillingRates,
 } from "./settings";
 import type { AppSession } from "./session";
 
@@ -457,5 +459,43 @@ describe("public form key", () => {
     const second = await regeneratePublicFormKey(session);
     expect(second).not.toBe(first);
     expect(await getPublicFormKey(session)).toBe(second);
+  });
+});
+
+describe("billing rates", () => {
+  it("defaults to both null for a freshly created organization", async () => {
+    const org = await createOrg("Billing Rate Org A");
+    const owner = await createTestUser({ role: "owner", organizationId: org.id });
+    cleanupUsers.push(owner.id);
+
+    const rates = await getBillingRates(ownerSession(owner));
+    expect(rates.defaultHourlyBillingRate).toBeNull();
+    expect(rates.defaultMaterialMarkupPercent).toBeNull();
+  });
+
+  it("updates both rates together, without touching other fields", async () => {
+    const org = await createOrg("Billing Rate Org B");
+    const owner = await createTestUser({ role: "owner", organizationId: org.id });
+    cleanupUsers.push(owner.id);
+    const session = ownerSession(owner);
+
+    await updateCompanySettings(session, { name: "Billing Rate Org B ApS" });
+    await updateBillingRates(session, { defaultHourlyBillingRate: 450, defaultMaterialMarkupPercent: 15 });
+
+    const rates = await getBillingRates(session);
+    expect(rates.defaultHourlyBillingRate).toBe(450);
+    expect(rates.defaultMaterialMarkupPercent).toBe(15);
+    const settings = await getCompanySettings(session);
+    expect(settings?.name).toBe("Billing Rate Org B ApS");
+  });
+
+  it("rejects a carpenter session on both get and update", async () => {
+    const org = await createOrg("Billing Rate Org C");
+    const carpenter = await createTestUser({ role: "carpenter", organizationId: org.id });
+    cleanupUsers.push(carpenter.id);
+    const session = carpenterSession(carpenter);
+
+    await expect(getBillingRates(session)).rejects.toThrow("Not authorized");
+    await expect(updateBillingRates(session, { defaultHourlyBillingRate: 100, defaultMaterialMarkupPercent: 10 })).rejects.toThrow("Not authorized");
   });
 });
