@@ -287,6 +287,122 @@ describe("getPayrollReport", () => {
     expect(row?.totalNormalMinutes).toBe(480);
   });
 
+  it("reports hourlyCostRate/overheadPercent/totalCost as null (not zero) when no userCostRates row exists for the carpenter", async () => {
+    const org = await createOrg("Payroll Test Org - no rate configured");
+    const owner = await createTestUser({ role: "owner", organizationId: org.id });
+    cleanupUsers.push(owner.id);
+    const carpenter = await createTestUser({ role: "carpenter", organizationId: org.id });
+    cleanupUsers.push(carpenter.id);
+    const project = await createTestProject({ organizationId: org.id });
+    cleanupProjects.push(project.id);
+
+    // Deliberately no setUserCostRate call for this carpenter.
+    await insertEntry({
+      organizationId: org.id,
+      userId: carpenter.id,
+      projectId: project.id,
+      startedAt: new Date("2026-12-07T07:00:00Z"),
+      endedAt: new Date("2026-12-07T15:00:00Z"),
+    });
+
+    const report = await getPayrollReport(ownerSession(owner), "2026-12-07", "2026-12-13");
+    const row = report.find((r) => r.userId === carpenter.id)!;
+    expect(row.totalNormalMinutes).toBe(480);
+    expect(row.hourlyCostRate).toBeNull();
+    expect(row.overheadPercent).toBeNull();
+    expect(row.totalCost).toBeNull();
+  });
+
+  it("marks partiallyPaid true (and alreadyPaid false) when only some of a carpenter's in-range entries are paid", async () => {
+    const org = await createOrg("Payroll Test Org - partially paid");
+    const owner = await createTestUser({ role: "owner", organizationId: org.id });
+    cleanupUsers.push(owner.id);
+    const carpenter = await createTestUser({ role: "carpenter", organizationId: org.id });
+    cleanupUsers.push(carpenter.id);
+    const project = await createTestProject({ organizationId: org.id });
+    cleanupProjects.push(project.id);
+
+    const entry1 = await insertEntry({
+      organizationId: org.id,
+      userId: carpenter.id,
+      projectId: project.id,
+      startedAt: new Date("2026-12-07T07:00:00Z"),
+      endedAt: new Date("2026-12-07T11:00:00Z"),
+    });
+    await insertEntry({
+      organizationId: org.id,
+      userId: carpenter.id,
+      projectId: project.id,
+      startedAt: new Date("2026-12-08T07:00:00Z"),
+      endedAt: new Date("2026-12-08T11:00:00Z"),
+    });
+
+    const [exportRow] = await db
+      .insert(payrollExports)
+      .values({ organizationId: org.id, periodStart: "2026-12-07", periodEnd: "2026-12-13", exportedBy: owner.id })
+      .returning();
+    cleanupExports.push(exportRow.id);
+    await db.insert(payrollExportEntries).values({ payrollExportId: exportRow.id, timeEntryId: entry1.id });
+
+    const report = await getPayrollReport(ownerSession(owner), "2026-12-07", "2026-12-13");
+    const row = report.find((r) => r.userId === carpenter.id)!;
+    expect(row.alreadyPaid).toBe(false);
+    expect(row.partiallyPaid).toBe(true);
+  });
+
+  it("marks partiallyPaid false (and alreadyPaid false) when none of a carpenter's in-range entries are paid", async () => {
+    const org = await createOrg("Payroll Test Org - none paid");
+    const owner = await createTestUser({ role: "owner", organizationId: org.id });
+    cleanupUsers.push(owner.id);
+    const carpenter = await createTestUser({ role: "carpenter", organizationId: org.id });
+    cleanupUsers.push(carpenter.id);
+    const project = await createTestProject({ organizationId: org.id });
+    cleanupProjects.push(project.id);
+
+    await insertEntry({
+      organizationId: org.id,
+      userId: carpenter.id,
+      projectId: project.id,
+      startedAt: new Date("2026-12-07T07:00:00Z"),
+      endedAt: new Date("2026-12-07T11:00:00Z"),
+    });
+
+    const report = await getPayrollReport(ownerSession(owner), "2026-12-07", "2026-12-13");
+    const row = report.find((r) => r.userId === carpenter.id)!;
+    expect(row.alreadyPaid).toBe(false);
+    expect(row.partiallyPaid).toBe(false);
+  });
+
+  it("marks partiallyPaid false when alreadyPaid is true (all entries paid)", async () => {
+    const org = await createOrg("Payroll Test Org - all paid, no regression");
+    const owner = await createTestUser({ role: "owner", organizationId: org.id });
+    cleanupUsers.push(owner.id);
+    const carpenter = await createTestUser({ role: "carpenter", organizationId: org.id });
+    cleanupUsers.push(carpenter.id);
+    const project = await createTestProject({ organizationId: org.id });
+    cleanupProjects.push(project.id);
+
+    const entry1 = await insertEntry({
+      organizationId: org.id,
+      userId: carpenter.id,
+      projectId: project.id,
+      startedAt: new Date("2026-12-07T07:00:00Z"),
+      endedAt: new Date("2026-12-07T11:00:00Z"),
+    });
+
+    const [exportRow] = await db
+      .insert(payrollExports)
+      .values({ organizationId: org.id, periodStart: "2026-12-07", periodEnd: "2026-12-13", exportedBy: owner.id })
+      .returning();
+    cleanupExports.push(exportRow.id);
+    await db.insert(payrollExportEntries).values({ payrollExportId: exportRow.id, timeEntryId: entry1.id });
+
+    const report = await getPayrollReport(ownerSession(owner), "2026-12-07", "2026-12-13");
+    const row = report.find((r) => r.userId === carpenter.id)!;
+    expect(row.alreadyPaid).toBe(true);
+    expect(row.partiallyPaid).toBe(false);
+  });
+
   it("omits a carpenter entirely (archived or not) when they have no approved entries inside the requested range, rather than showing a zero-hour row", async () => {
     const org = await createOrg("Payroll Test Org - no entries");
     const owner = await createTestUser({ role: "owner", organizationId: org.id });
@@ -466,5 +582,16 @@ describe("markPeriodAsPaid", () => {
     const carpenter = await createTestUser({ role: "carpenter" });
     cleanupUsers.push(carpenter.id);
     await expect(markPeriodAsPaid(carpenterSession(carpenter), "2026-12-07", "2026-12-13")).rejects.toThrow("Not authorized");
+  });
+
+  it("rejects a reversed periodStart > periodEnd instead of writing a nonsensical payrollExports row", async () => {
+    const org = await createOrg("Payroll Test Org - reversed period");
+    const owner = await createTestUser({ role: "owner", organizationId: org.id });
+    cleanupUsers.push(owner.id);
+
+    await expect(markPeriodAsPaid(ownerSession(owner), "2026-12-13", "2026-12-07")).rejects.toThrow();
+
+    const exportRows = await db.select().from(payrollExports).where(eq(payrollExports.organizationId, org.id));
+    expect(exportRows).toHaveLength(0);
   });
 });

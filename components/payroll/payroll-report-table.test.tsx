@@ -23,6 +23,7 @@ const paidRow: PayrollReportRow = {
   overheadPercent: 20,
   totalCost: 9500,
   alreadyPaid: true,
+  partiallyPaid: false,
 };
 
 const unpaidRow: PayrollReportRow = {
@@ -35,6 +36,33 @@ const unpaidRow: PayrollReportRow = {
   overheadPercent: 20,
   totalCost: 9250,
   alreadyPaid: false,
+  partiallyPaid: false,
+};
+
+const partiallyPaidRow: PayrollReportRow = {
+  userId: 3,
+  name: "Lars Olsen",
+  weeks: [],
+  totalNormalMinutes: 2220,
+  totalOvertimeMinutes: 0,
+  hourlyCostRate: 250,
+  overheadPercent: 20,
+  totalCost: 9250,
+  alreadyPaid: false,
+  partiallyPaid: true,
+};
+
+const missingRateRow: PayrollReportRow = {
+  userId: 4,
+  name: "Bo Uden Takst",
+  weeks: [],
+  totalNormalMinutes: 2220,
+  totalOvertimeMinutes: 0,
+  hourlyCostRate: null,
+  overheadPercent: null,
+  totalCost: null,
+  alreadyPaid: false,
+  partiallyPaid: false,
 };
 
 function renderTable(rows: PayrollReportRow[]) {
@@ -55,12 +83,12 @@ describe("PayrollReportTable", () => {
     expect(screen.getByText("Ikke udbetalt")).toBeInTheDocument();
   });
 
-  it("formats minutes as comma-decimal hours and cost as da-DK kroner", () => {
+  it("formats minutes as comma-decimal hours (2 decimal places) and cost as da-DK kroner", () => {
     renderTable([paidRow]);
 
-    // 2220 min = 37,0 t normal, 60 min = 1,0 t overtime, 9500 -> "9.500 kr."
-    expect(screen.getByText("37,0")).toBeInTheDocument();
-    expect(screen.getByText("1,0")).toBeInTheDocument();
+    // 2220 min = 37,00 t normal, 60 min = 1,00 t overtime, 9500 -> "9.500 kr."
+    expect(screen.getByText("37,00")).toBeInTheDocument();
+    expect(screen.getByText("1,00")).toBeInTheDocument();
     expect(screen.getByText("9.500 kr.")).toBeInTheDocument();
   });
 
@@ -69,8 +97,34 @@ describe("PayrollReportTable", () => {
     expect(screen.getByText("Ingen godkendte registreringer i den valgte periode.")).toBeInTheDocument();
   });
 
+  it("disables the Markér som udbetalt trigger button when the report has zero rows", () => {
+    renderTable([]);
+    expect(screen.getByRole("button", { name: "Markér som udbetalt" })).toBeDisabled();
+  });
+
+  it("shows Timepris mangler instead of a cost/rate figure when hourlyCostRate/totalCost are null", () => {
+    renderTable([missingRateRow]);
+    expect(screen.getByText("Timepris mangler")).toBeInTheDocument();
+    expect(screen.queryByText("0 kr.")).not.toBeInTheDocument();
+  });
+
+  it("renders a distinct Delvist udbetalt badge for a partiallyPaid row, separate from Udbetalt/Ikke udbetalt", () => {
+    renderTable([paidRow, unpaidRow, partiallyPaidRow]);
+
+    expect(screen.getByText("Udbetalt")).toBeInTheDocument();
+    expect(screen.getByText("Ikke udbetalt")).toBeInTheDocument();
+    expect(screen.getByText("Delvist udbetalt")).toBeInTheDocument();
+  });
+
   it("includes the non-blocking overlap note when a shown row is already paid, and omits it when none are", () => {
     renderTable([paidRow, unpaidRow]);
+    fireEvent.click(screen.getByRole("button", { name: "Markér som udbetalt" }));
+
+    expect(screen.getByText(/1 af 2 viste medarbejdere er allerede markeret som udbetalt/)).toBeInTheDocument();
+  });
+
+  it("also triggers the non-blocking overlap note when a shown row is only partiallyPaid (not alreadyPaid)", () => {
+    renderTable([unpaidRow, partiallyPaidRow]);
     fireEvent.click(screen.getByRole("button", { name: "Markér som udbetalt" }));
 
     expect(screen.getByText(/1 af 2 viste medarbejdere er allerede markeret som udbetalt/)).toBeInTheDocument();

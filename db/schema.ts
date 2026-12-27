@@ -785,9 +785,11 @@ export const supplierInvoiceLineItems = pgTable("supplier_invoice_line_items", {
   lineTotal: real("line_total").notNull(),
 });
 
-// A payroll export run for a date range - one row per "Download CSV"/
-// "Markér som udbetalt" action, not per person (see payrollExportEntries
-// for the per-entry join this drives the alreadyPaid check off of).
+// A payroll export run for a date range - one row per "Markér som
+// udbetalt" action, not per person (see payrollExportEntries for the
+// per-entry join this drives the alreadyPaid/partiallyPaid check off of).
+// Downloading the CSV never writes a row here - only marking a period paid
+// does.
 // organizationId/exportedBy have no onDelete (restrict) - deliberately,
 // same as purchaseOrders.supplierId above - so this record of what was
 // exported can't be silently destroyed by deleting the org or the owner

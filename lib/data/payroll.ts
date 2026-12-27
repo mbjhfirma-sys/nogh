@@ -1,10 +1,11 @@
-import { and, desc, eq, gte, inArray, lt, lte, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNotNull, lt, lte, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { organizations, timeEntries, users, userCostRates, payrollExports, payrollExportEntries } from "@/db/schema";
 import type { AppSession } from "./session";
 import { copenhagenDateTimeToUTC } from "@/lib/time";
 import { addDays, getMondayOf } from "@/lib/calendar-week";
 import { computeNormalOvertimeSplit } from "@/lib/payroll-split";
+import { isValidPeriod } from "@/lib/payroll-period";
 
 function requireOwner(session: AppSession) {
   if (session.user.role !== "owner") {
@@ -55,6 +56,7 @@ async function getApprovedWorkEntriesInRange(organizationId: number, periodStart
         eq(timeEntries.organizationId, organizationId),
         eq(timeEntries.type, "work"),
         eq(timeEntries.approvalStatus, "approved"),
+        isNotNull(timeEntries.endedAt),
         gte(timeEntries.startedAt, start),
         lt(timeEntries.startedAt, end)
       )
@@ -67,10 +69,17 @@ export type PayrollReportRow = {
   weeks: { weekStart: string; normalMinutes: number; overtimeMinutes: number }[];
   totalNormalMinutes: number;
   totalOvertimeMinutes: number;
-  hourlyCostRate: number;
-  overheadPercent: number;
-  totalCost: number;
+  // null (always all three together) when no userCostRates row exists at
+  // periodStart - distinct from a genuine zero rate, which must never be
+  // silently reported as if it were a real cost.
+  hourlyCostRate: number | null;
+  overheadPercent: number | null;
+  totalCost: number | null;
   alreadyPaid: boolean;
+  // true when some but not all of this person's in-range entries already
+  // have a payrollExportEntries row - alreadyPaid and partiallyPaid are
+  // never both true.
+  partiallyPaid: boolean;
 };
 
 /**
@@ -124,10 +133,12 @@ export async function getPayrollReport(session: AppSession, periodStart: string,
     const weeks = computeNormalOvertimeSplit(user.weekMinutes, weeklyTargetMinutes);
     const totalNormalMinutes = weeks.reduce((sum, w) => sum + w.normalMinutes, 0);
     const totalOvertimeMinutes = weeks.reduce((sum, w) => sum + w.overtimeMinutes, 0);
-    const rate = (await costRateForUserAt(userId, periodStart)) ?? { hourlyCostRate: 0, overheadPercent: 0 };
+    const rate = await costRateForUserAt(userId, periodStart);
     const totalHours = (totalNormalMinutes + totalOvertimeMinutes) / 60;
-    const totalCost = totalHours * rate.hourlyCostRate * (1 + rate.overheadPercent / 100);
-    const alreadyPaid = user.entryIds.every((id) => paidEntryIds.has(id));
+    const totalCost = rate ? totalHours * rate.hourlyCostRate * (1 + rate.overheadPercent / 100) : null;
+    const paidCount = user.entryIds.filter((id) => paidEntryIds.has(id)).length;
+    const alreadyPaid = paidCount === user.entryIds.length;
+    const partiallyPaid = !alreadyPaid && paidCount > 0;
 
     result.push({
       userId,
@@ -135,12 +146,14 @@ export async function getPayrollReport(session: AppSession, periodStart: string,
       weeks,
       totalNormalMinutes,
       totalOvertimeMinutes,
-      hourlyCostRate: rate.hourlyCostRate,
-      overheadPercent: rate.overheadPercent,
+      hourlyCostRate: rate?.hourlyCostRate ?? null,
+      overheadPercent: rate?.overheadPercent ?? null,
       totalCost,
       alreadyPaid,
+      partiallyPaid,
     });
   }
+  result.sort((a, b) => a.name.localeCompare(b.name, "da"));
   return result;
 }
 
@@ -162,6 +175,9 @@ export async function getPayrollReport(session: AppSession, periodStart: string,
  */
 export async function markPeriodAsPaid(session: AppSession, periodStart: string, periodEnd: string): Promise<void> {
   requireOwner(session);
+  if (!isValidPeriod(periodStart, periodEnd)) {
+    throw new Error("Ugyldig periode");
+  }
 
   const rows = await getApprovedWorkEntriesInRange(session.user.organizationId, periodStart, periodEnd);
 

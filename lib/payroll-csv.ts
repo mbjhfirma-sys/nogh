@@ -1,4 +1,5 @@
 import type { PayrollReportRow } from "@/lib/data/payroll";
+import { formatDecimalDaDK, formatHoursDaDK } from "@/lib/payroll-format";
 
 const HEADER = "Navn;Normaltimer;Overtimer;Timeløn;Overhead %;Samlet pris;Udbetalt";
 
@@ -16,12 +17,35 @@ function escapeCsvField(value: string): string {
   return value;
 }
 
+/**
+ * CSV/formula-injection mitigation: a field value starting with =, +, - or
+ * @ can be interpreted as a formula by Excel/Sheets on open. Only name needs
+ * this - it's the one field here that can contain arbitrary owner-entered
+ * text; every other field is a number or a fixed Ja/Delvist/Nej string that
+ * can't start with one of these characters.
+ */
+function neutralizeFormulaPrefix(value: string): string {
+  return /^[=+\-@]/.test(value) ? `'${value}` : value;
+}
+
+function formatNullableDecimal(value: number | null): string {
+  return value == null ? "" : formatDecimalDaDK(value);
+}
+
 export function buildPayrollCsv(rows: PayrollReportRow[]): string {
   const lines = rows.map((row) => {
-    const normalHours = (row.totalNormalMinutes / 60).toFixed(1);
-    const overtimeHours = (row.totalOvertimeMinutes / 60).toFixed(1);
-    const paid = row.alreadyPaid ? "Ja" : "Nej";
-    const fields = [row.name, normalHours, overtimeHours, String(row.hourlyCostRate), String(row.overheadPercent), row.totalCost.toFixed(2), paid];
+    const normalHours = formatHoursDaDK(row.totalNormalMinutes);
+    const overtimeHours = formatHoursDaDK(row.totalOvertimeMinutes);
+    const paid = row.alreadyPaid ? "Ja" : row.partiallyPaid ? "Delvist" : "Nej";
+    const fields = [
+      neutralizeFormulaPrefix(row.name),
+      normalHours,
+      overtimeHours,
+      formatNullableDecimal(row.hourlyCostRate),
+      formatNullableDecimal(row.overheadPercent),
+      formatNullableDecimal(row.totalCost),
+      paid,
+    ];
     return fields.map(escapeCsvField).join(";");
   });
 

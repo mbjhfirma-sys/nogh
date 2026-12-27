@@ -1,6 +1,6 @@
 import { requireOwnerSession } from "@/lib/data/session";
 import { getPayrollReport } from "@/lib/data/payroll";
-import { addDays, addWeeks, getMondayOf } from "@/lib/calendar-week";
+import { resolvePayrollPeriod } from "@/lib/payroll-period";
 import { DateRangePicker } from "@/components/payroll/date-range-picker";
 import { PayrollReportTable } from "@/components/payroll/payroll-report-table";
 
@@ -8,11 +8,11 @@ export default async function PayrollExportPage({ searchParams }: { searchParams
   const { from, to } = await searchParams;
   const session = await requireOwnerSession();
 
-  const thisMonday = getMondayOf(new Date());
-  const defaultFrom = addWeeks(thisMonday, -1);
-  const defaultTo = addDays(defaultFrom, 6);
-  const periodStart = from ?? defaultFrom;
-  const periodEnd = to ?? defaultTo;
+  // A cleared DateRangePicker input submits "?from=&to=..." - an empty
+  // string, not an absent param - so resolvePayrollPeriod falls back to the
+  // default range on missing, empty, malformed, or reversed input instead
+  // of passing it through to getPayrollReport, which throws on it.
+  const { periodStart, periodEnd } = resolvePayrollPeriod(from, to);
 
   const rows = await getPayrollReport(session, periodStart, periodEnd);
 

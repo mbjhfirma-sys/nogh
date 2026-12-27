@@ -7,15 +7,34 @@ import { Card } from "@/components/ui/card";
 import { useToast } from "@/components/ui/toast";
 import { markPeriodAsPaidAction } from "@/app/(owner)/loeneksport/actions";
 import type { PayrollReportRow } from "@/lib/data/payroll";
+import { formatHoursDaDK } from "@/lib/payroll-format";
+import { addDays, formatWeekLabel } from "@/lib/calendar-week";
 
 const KR_FORMAT = new Intl.NumberFormat("da-DK", { maximumFractionDigits: 0 });
+const RANGE_DATE_FORMAT = new Intl.DateTimeFormat("da-DK", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 
 function formatHours(minutes: number): string {
-  return (minutes / 60).toFixed(1).replace(".", ",");
+  return formatHoursDaDK(minutes);
 }
 
 function formatKr(amount: number): string {
   return `${KR_FORMAT.format(Math.round(amount))} kr.`;
+}
+
+function isMonday(dateStr: string): boolean {
+  return new Date(`${dateStr}T00:00:00Z`).getUTCDay() === 1;
+}
+
+/** A clean Mon-Sun week renders as "7.–13. dec", matching the rest of this
+ * app's weekly views - any other range renders as two full dates, never a
+ * raw ISO string. */
+function formatPeriodRange(periodStart: string, periodEnd: string): string {
+  if (isMonday(periodStart) && addDays(periodStart, 6) === periodEnd) {
+    return formatWeekLabel(periodStart);
+  }
+  const start = RANGE_DATE_FORMAT.format(new Date(`${periodStart}T00:00:00Z`));
+  const end = RANGE_DATE_FORMAT.format(new Date(`${periodEnd}T00:00:00Z`));
+  return `${start} – ${end}`;
 }
 
 export function PayrollReportTable({
@@ -31,7 +50,10 @@ export function PayrollReportTable({
   const [confirming, setConfirming] = useState(false);
   const [marking, setMarking] = useState(false);
 
-  const alreadyPaidCount = rows.filter((row) => row.alreadyPaid).length;
+  // Informational, never blocking (see Non-goals) - the confirm button below
+  // stays enabled regardless; "some/all already paid" is just surfaced so
+  // the owner isn't blindsided by a double-pay overlap.
+  const paidOrPartialCount = rows.filter((row) => row.alreadyPaid || row.partiallyPaid).length;
 
   async function handleMarkAsPaid() {
     setMarking(true);
@@ -55,7 +77,7 @@ export function PayrollReportTable({
         >
           Download CSV
         </a>
-        <Button type="button" variant="primary" onClick={() => setConfirming(true)}>
+        <Button type="button" variant="primary" onClick={() => setConfirming(true)} disabled={rows.length === 0}>
           Markér som udbetalt
         </Button>
       </div>
@@ -96,10 +118,18 @@ export function PayrollReportTable({
                     <td className="p-4">{row.name}</td>
                     <td className="p-4 text-right">{formatHours(row.totalNormalMinutes)}</td>
                     <td className="p-4 text-right">{formatHours(row.totalOvertimeMinutes)}</td>
-                    <td className="p-4 text-right font-medium">{formatKr(row.totalCost)}</td>
+                    <td className="p-4 text-right font-medium">
+                      {row.totalCost == null ? (
+                        <span className="italic text-on-surface-variant">Timepris mangler</span>
+                      ) : (
+                        formatKr(row.totalCost)
+                      )}
+                    </td>
                     <td className="p-4">
                       {row.alreadyPaid ? (
                         <Badge variant="success">Udbetalt</Badge>
+                      ) : row.partiallyPaid ? (
+                        <Badge variant="warning">Delvist udbetalt</Badge>
                       ) : (
                         <Badge variant="neutral">Ikke udbetalt</Badge>
                       )}
@@ -117,11 +147,12 @@ export function PayrollReportTable({
           <Card className="p-container-padding w-full max-w-md space-y-4">
             <h3 className="font-headline-md text-headline-md text-on-surface">Markér periode som udbetalt?</h3>
             <p className="font-body-md text-body-md text-on-surface-variant">
-              Dette markerer alle godkendte registreringer i perioden {periodStart} til {periodEnd} som udbetalt.
+              Dette markerer alle godkendte registreringer i perioden {formatPeriodRange(periodStart, periodEnd)} som
+              udbetalt.
             </p>
-            {alreadyPaidCount > 0 && (
+            {paidOrPartialCount > 0 && (
               <p className="font-body-md text-body-md text-on-surface-variant">
-                Bemærk: {alreadyPaidCount} af {rows.length} viste medarbejdere er allerede markeret som udbetalt for en
+                Bemærk: {paidOrPartialCount} af {rows.length} viste medarbejdere er allerede markeret som udbetalt for en
                 overlappende periode.
               </p>
             )}
