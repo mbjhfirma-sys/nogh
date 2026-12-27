@@ -199,9 +199,12 @@ function DeliveryHistory({ subscriptionId }: { subscriptionId: number }) {
 
   if (deliveries === null) {
     return (
-      <Button type="button" variant="secondary" disabled={isPending} onClick={handleLoad} className="shrink-0">
-        {isPending ? "Henter…" : "Vis leverancer"}
-      </Button>
+      <div className="flex flex-col items-start gap-1 shrink-0">
+        <Button type="button" variant="secondary" disabled={isPending} onClick={handleLoad} className="shrink-0">
+          {isPending ? "Henter…" : "Vis leverancer"}
+        </Button>
+        {error && <p className="font-label-md text-label-md text-error">{error}</p>}
+      </div>
     );
   }
 

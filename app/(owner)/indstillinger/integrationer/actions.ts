@@ -11,6 +11,14 @@ import {
   type WebhookSubscription,
   type WebhookDelivery,
 } from "@/lib/data/webhooks";
+import { ENCRYPTION_NOT_CONFIGURED } from "@/lib/webhook-delivery";
+
+// Same "not configured" disclosure style as lib/email.ts/lib/sms.ts's own
+// NOT_CONFIGURED results (see CLAUDE.md) - createWebhookSubscription throws
+// the raw ENCRYPTION_NOT_CONFIGURED constant rather than returning a typed
+// result, so it's mapped to Danish copy here instead, at the one place that
+// would otherwise show the owner that literal English string.
+const WEBHOOK_NOT_CONFIGURED_MESSAGE = "Webhooks er ikke konfigureret endnu. Kontakt en administrator.";
 
 export type CreateApiKeyResult = { apiKey?: ApiKey; rawKey?: string; error?: string };
 
@@ -50,6 +58,9 @@ export async function createWebhookSubscriptionAction(
     revalidatePath("/indstillinger");
     return { subscription, secret };
   } catch (err) {
+    if (err instanceof Error && err.message === ENCRYPTION_NOT_CONFIGURED) {
+      return { error: WEBHOOK_NOT_CONFIGURED_MESSAGE };
+    }
     return { error: err instanceof Error ? err.message : "Kunne ikke oprette webhook" };
   }
 }

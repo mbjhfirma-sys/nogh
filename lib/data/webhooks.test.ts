@@ -69,6 +69,67 @@ describe("webhooks data layer", () => {
     expect(subscription).not.toHaveProperty("secret");
   });
 
+  describe("createWebhookSubscription URL/event-type validation (I5, SSRF)", () => {
+    it("rejects a plain http:// URL", async () => {
+      const owner = await createTestUser({ role: "owner" });
+      cleanupUsers.push(owner.id);
+      await expect(
+        createWebhookSubscription(ownerSession(owner), { url: "http://example.com/hooks", eventTypes: ["quote.accepted"] })
+      ).rejects.toThrow("https");
+    });
+
+    it("rejects http://localhost/...", async () => {
+      const owner = await createTestUser({ role: "owner" });
+      cleanupUsers.push(owner.id);
+      await expect(
+        createWebhookSubscription(ownerSession(owner), { url: "http://localhost:3000/hooks", eventTypes: ["quote.accepted"] })
+      ).rejects.toThrow();
+    });
+
+    it("rejects https://192.168.1.1/... (a private IP literal, even over https)", async () => {
+      const owner = await createTestUser({ role: "owner" });
+      cleanupUsers.push(owner.id);
+      await expect(
+        createWebhookSubscription(ownerSession(owner), { url: "https://192.168.1.1/hooks", eventTypes: ["quote.accepted"] })
+      ).rejects.toThrow();
+    });
+
+    it("rejects an unparseable URL", async () => {
+      const owner = await createTestUser({ role: "owner" });
+      cleanupUsers.push(owner.id);
+      await expect(
+        createWebhookSubscription(ownerSession(owner), { url: "not-a-url", eventTypes: ["quote.accepted"] })
+      ).rejects.toThrow();
+    });
+
+    it("rejects an unknown event type", async () => {
+      const owner = await createTestUser({ role: "owner" });
+      cleanupUsers.push(owner.id);
+      await expect(
+        createWebhookSubscription(ownerSession(owner), { url: "https://example.com/hooks", eventTypes: ["invoice.paid"] })
+      ).rejects.toThrow("hændelsestype");
+    });
+
+    it("rejects an empty eventTypes list", async () => {
+      const owner = await createTestUser({ role: "owner" });
+      cleanupUsers.push(owner.id);
+      await expect(
+        createWebhookSubscription(ownerSession(owner), { url: "https://example.com/hooks", eventTypes: [] })
+      ).rejects.toThrow();
+    });
+
+    it("accepts a valid https URL with a known event type", async () => {
+      const owner = await createTestUser({ role: "owner" });
+      cleanupUsers.push(owner.id);
+      const { subscription } = await createWebhookSubscription(ownerSession(owner), {
+        url: "https://example.com/hooks/valid",
+        eventTypes: ["project.created"],
+      });
+      cleanupSubscriptions.push(subscription.id);
+      expect(subscription.url).toBe("https://example.com/hooks/valid");
+    });
+  });
+
   it("throws WEBHOOK_ENCRYPTION_NOT_CONFIGURED when WEBHOOK_SECRET_ENCRYPTION_KEY is unset", async () => {
     const owner = await createTestUser({ role: "owner" });
     cleanupUsers.push(owner.id);

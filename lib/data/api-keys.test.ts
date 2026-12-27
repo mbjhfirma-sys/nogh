@@ -87,6 +87,24 @@ describe("api-keys data layer", () => {
     expect(await resolveApiKey("not-a-real-key")).toBeNull();
   });
 
+  it("resolveApiKey returns null for an unknown key that happens to share a real key's 8-char prefix (I4)", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const { apiKey, rawKey } = await createApiKey(ownerSession(owner), "Zapier");
+    cleanupApiKeys.push(apiKey.id);
+
+    // Same prefix as the real key (resolveApiKey now narrows its candidate
+    // query by keyPrefix before bcrypt-comparing - see lib/data/api-keys.ts)
+    // but a completely different key overall, so it must still resolve to
+    // null rather than false-matching the real key's hash.
+    const sharingPrefix = rawKey.slice(0, 8) + "not-the-rest-of-the-real-key";
+    expect(sharingPrefix.slice(0, 8)).toBe(apiKey.keyPrefix);
+    expect(await resolveApiKey(sharingPrefix)).toBeNull();
+
+    // The real key must still resolve correctly after narrowing the query.
+    expect(await resolveApiKey(rawKey)).toEqual({ organizationId: owner.organizationId });
+  });
+
   it("rejects a non-owner session for create/list/revoke", async () => {
     const carpenter = await createTestUser({ role: "carpenter" });
     cleanupUsers.push(carpenter.id);

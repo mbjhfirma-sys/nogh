@@ -12,6 +12,7 @@ import {
   deleteTestCustomer,
   deleteAllAssignmentsForProject,
   deleteTestProject,
+  deleteTestWebhookSubscription,
 } from "@/db/test-helpers";
 import { quotes, quoteLineItems, organizations, customers, customerCommunications, projects } from "@/db/schema";
 import { db } from "@/db";
@@ -33,6 +34,7 @@ import {
 } from "./quotes";
 import { createCustomerAddress } from "./customers";
 import { deleteProject } from "./projects";
+import { createWebhookSubscription } from "./webhooks";
 import { copenhagenDateString } from "@/lib/time";
 import type { AppSession } from "./session";
 
@@ -45,6 +47,20 @@ const cleanupOrgs: number[] = [];
 // the project, so the quote row must go first) and before cleanupCustomers
 // (a project references customerId/customerAddressId).
 const cleanupProjects: number[] = [];
+const cleanupSubscriptions: number[] = [];
+
+// Same reasoning as lib/data/webhooks.test.ts: the Neon HTTP driver issues
+// every DB query via fetch() too, so acceptQuoteByToken's own DB work (and
+// the webhook delivery it now triggers) must bypass this mock for anything
+// bound for Neon's API.
+const realFetch = globalThis.fetch;
+const webhookFetchMock = vi.fn();
+function webhookFetchStub(url: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) {
+  if (typeof url === "string" && url.includes("neon.tech")) {
+    return realFetch(url, init);
+  }
+  return webhookFetchMock(url, init);
+}
 
 afterEach(async () => {
   for (const ids of [cleanupQuotes.splice(0)]) {
@@ -69,12 +85,15 @@ afterEach(async () => {
     await db.delete(customerCommunications).where(inArray(customerCommunications.customerId, customerIds));
   }
   for (const id of customerIds) await deleteTestCustomer(id);
+  for (const id of cleanupSubscriptions.splice(0)) await deleteTestWebhookSubscription(id);
   for (const id of cleanupUsers.splice(0)) await deleteTestUser(id);
   // Orgs last: users/customers above still reference their organization_id
   // row until their own deletes above have committed.
   for (const id of cleanupOrgs.splice(0)) await db.delete(organizations).where(eq(organizations.id, id));
 
   vi.doUnmock("@/lib/email");
+  vi.unstubAllGlobals();
+  webhookFetchMock.mockReset();
 });
 
 /**
@@ -1517,6 +1536,50 @@ describe("quotes data layer", () => {
       expect(createdProject.address).toBe("Accepttestvej 7");
       expect(createdProject.customerId).toBe(customer.id);
       expect(createdProject.customerAddressId).toBe(address.id);
+    });
+
+    it("I6: acceptQuoteByToken fires a quote.accepted webhook whose delivered payload never leaks accessToken/respondedByIp", async () => {
+      const owner = await createOwnerInNewOrg(cleanupOrgs, cleanupUsers, "Org (quotes.test I6 webhook)");
+      const customer = await createTestCustomer({ organizationId: owner.organizationId });
+      cleanupCustomers.push(customer.id);
+      const session = ownerSession(owner);
+
+      const { subscription } = await createWebhookSubscription(session, {
+        url: "https://example.com/i6-webhook",
+        eventTypes: ["quote.accepted"],
+      });
+      cleanupSubscriptions.push(subscription.id);
+
+      const quote = await createQuote(session, {
+        customerId: customer.id,
+        title: "Tilbud til webhook-test",
+        lineItems: [{ description: "Træ", quantity: 1, costPricePerUnit: 100, sellPricePerUnit: 150 }],
+      });
+      cleanupQuotes.push(quote.id);
+      await markQuoteSent(quote.id, "tok-i6-webhook");
+
+      webhookFetchMock.mockResolvedValue({ ok: true, status: 200 });
+      vi.stubGlobal("fetch", webhookFetchStub);
+
+      const { project } = await acceptQuoteByToken("tok-i6-webhook", "Hans Hansen", "10.0.0.42");
+      cleanupProjects.push(project.id);
+
+      // scheduleWebhookEvent's fallback path (after() throws outside a
+      // request scope in this test environment - see lib/data/webhooks.ts)
+      // fires emitWebhookEvent without awaiting it, so the delivery lands
+      // asynchronously after acceptQuoteByToken itself has already returned.
+      await vi.waitFor(() => expect(webhookFetchMock).toHaveBeenCalled(), { timeout: 5000 });
+
+      const [, init] = webhookFetchMock.mock.calls[0];
+      const body = JSON.parse(init.body as string);
+      expect(body.event).toBe("quote.accepted");
+      expect(body.data).not.toHaveProperty("accessToken");
+      expect(body.data).not.toHaveProperty("respondedByIp");
+      expect(body.data.id).toBe(quote.id);
+      expect(body.data.quoteNumber).toBe(quote.quoteNumber);
+      expect(body.data.status).toBe("accepted");
+      expect(body.data.projectId).toBe(project.id);
+      expect(body.data.respondedByName).toBe("Hans Hansen");
     });
 
     it("a project created by accepting a quote can still be deleted, which unlinks the quote", async () => {

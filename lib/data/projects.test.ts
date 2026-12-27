@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach, vi } from "vitest";
 import { and, eq } from "drizzle-orm";
 import {
   createTestUser,
@@ -12,6 +12,7 @@ import {
   deleteAllNotesForProject,
   createTestCustomer,
   deleteTestCustomer,
+  deleteTestWebhookSubscription,
 } from "@/db/test-helpers";
 import {
   projects,
@@ -50,18 +51,34 @@ import {
 } from "./projects";
 import { createExtraWorkCase } from "./extra-work";
 import { createCustomerAddress } from "./customers";
+import { createWebhookSubscription } from "./webhooks";
 import type { AppSession } from "./session";
 
 const cleanupUsers: number[] = [];
 const cleanupProjects: number[] = [];
 const cleanupOrgs: number[] = [];
 const cleanupCustomers: number[] = [];
+const cleanupSubscriptions: number[] = [];
+
+// Same reasoning as lib/data/webhooks.test.ts/lib/data/quotes.test.ts: the
+// Neon HTTP driver issues every DB query via fetch() too, so createProject's
+// own DB work (and the webhook delivery it now triggers) must bypass this
+// mock for anything bound for Neon's API.
+const realFetch = globalThis.fetch;
+const webhookFetchMock = vi.fn();
+function webhookFetchStub(url: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) {
+  if (typeof url === "string" && url.includes("neon.tech")) {
+    return realFetch(url, init);
+  }
+  return webhookFetchMock(url, init);
+}
 
 afterEach(async () => {
   const projectIds = cleanupProjects.splice(0);
   const userIds = cleanupUsers.splice(0);
   const orgIds = cleanupOrgs.splice(0);
   const customerIds = cleanupCustomers.splice(0);
+  for (const id of cleanupSubscriptions.splice(0)) await deleteTestWebhookSubscription(id);
   await Promise.all(projectIds.map(deleteAllAssignmentsForProject));
   await Promise.all(projectIds.map(deleteTestProject));
   // Customers after projects: projects.customerId/customerAddressId reference
@@ -72,6 +89,8 @@ afterEach(async () => {
   // Orgs last: users/projects/customers above still reference their
   // organization_id row until their own deletes above have committed.
   await Promise.all(orgIds.map((id) => db.delete(organizations).where(eq(organizations.id, id))));
+  vi.unstubAllGlobals();
+  webhookFetchMock.mockReset();
 });
 
 function sessionFor(user: { id: number; role: "owner" | "carpenter"; organizationId: number }): AppSession {
@@ -187,6 +206,43 @@ describe("createProject", () => {
 
     expect(project.customerId).toBe(customer.id);
     expect(project.customerAddressId).toBe(address.id);
+  });
+
+  it("I6: fires a project.created webhook whose delivered payload matches the created project", async () => {
+    // Isolated org (own createOrgBFixtures-style setup, not the shared
+    // default org) so no other, concurrently-running test's project.created
+    // emission can land on this subscription too.
+    const [org] = await db.insert(organizations).values({ name: "Org (projects.test I6 webhook)" }).returning();
+    cleanupOrgs.push(org.id);
+    const owner = await createTestUser({ role: "owner", organizationId: org.id });
+    cleanupUsers.push(owner.id);
+    const session = sessionFor(owner);
+
+    const { subscription } = await createWebhookSubscription(session, {
+      url: "https://example.com/i6-webhook",
+      eventTypes: ["project.created"],
+    });
+    cleanupSubscriptions.push(subscription.id);
+
+    webhookFetchMock.mockResolvedValue({ ok: true, status: 200 });
+    vi.stubGlobal("fetch", webhookFetchStub);
+
+    const project = await createProject(session, { name: "Webhook-testprojekt", address: "Webhookvej 1" });
+    cleanupProjects.push(project.id);
+
+    // scheduleWebhookEvent's fallback path (after() throws outside a
+    // request scope in this test environment - see lib/data/webhooks.ts)
+    // fires emitWebhookEvent without awaiting it, so the delivery lands
+    // asynchronously after createProject itself has already returned.
+    await vi.waitFor(() => expect(webhookFetchMock).toHaveBeenCalled(), { timeout: 5000 });
+
+    const [, init] = webhookFetchMock.mock.calls[0];
+    const body = JSON.parse(init.body as string);
+    expect(body.event).toBe("project.created");
+    expect(body.data.id).toBe(project.id);
+    expect(body.data.name).toBe("Webhook-testprojekt");
+    expect(body.data.address).toBe("Webhookvej 1");
+    expect(body.data.organizationId).toBe(org.id);
   });
 });
 

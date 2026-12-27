@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { after } from "next/server";
 import { and, desc, eq, isNull } from "drizzle-orm";
 import { db } from "@/db";
 import { webhookDeliveries, webhookSubscriptions } from "@/db/schema";
@@ -8,6 +9,74 @@ import type { AppSession } from "./session";
 function requireOwner(session: AppSession) {
   if (session.user.role !== "owner") {
     throw new Error("Not authorized");
+  }
+}
+
+// Only these two are actually wireable today - see createProject's and
+// acceptQuoteByToken's own emitWebhookEvent call sites. Kept in sync with
+// components/settings/webhook-subscriptions-panel.tsx's own EVENT_TYPES.
+const KNOWN_EVENT_TYPES = new Set(["quote.accepted", "project.created"]);
+
+const WEBHOOK_URL_INVALID = "Webhook-URL er ugyldig";
+const WEBHOOK_URL_SSRF = "Webhook-URL skal bruge https og må ikke pege på en intern adresse.";
+const WEBHOOK_EVENT_TYPES_REQUIRED = "Vælg mindst én hændelsestype.";
+const WEBHOOK_EVENT_TYPE_INVALID = "Ugyldig hændelsestype.";
+
+/**
+ * A reasonable, non-exhaustive check for a hostname that is itself a
+ * loopback/private/link-local literal - DNS rebinding (a hostname that
+ * *resolves* to one of these at request time) is a known, accepted gap,
+ * not solved here. `new URL(...)`'s own `.hostname` getter already strips
+ * the brackets from an IPv6 literal, so neither branch below needs to.
+ */
+function isPrivateOrLocalHostname(hostname: string): boolean {
+  const lower = hostname.toLowerCase();
+  if (lower === "localhost" || lower === "::1") return true;
+
+  const ipv4 = lower.match(/^(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/);
+  if (ipv4) {
+    const a = Number(ipv4[1]);
+    const b = Number(ipv4[2]);
+    if (a === 127) return true; // 127.0.0.0/8 loopback
+    if (a === 10) return true; // 10.0.0.0/8
+    if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12
+    if (a === 192 && b === 168) return true; // 192.168.0.0/16
+    if (a === 169 && b === 254) return true; // 169.254.0.0/16 link-local
+    return false;
+  }
+
+  if (lower.includes(":")) {
+    const firstGroup = lower.split(":")[0];
+    if (/^f[cd]/.test(firstGroup)) return true; // fc00::/7 unique local
+    if (/^fe[89ab]/.test(firstGroup)) return true; // fe80::/10 link-local
+  }
+  return false;
+}
+
+/**
+ * Rejects anything that isn't https, and anything whose host is a
+ * loopback/private/link-local literal - without this, self-serve signup
+ * (anyone can become the "owner" of their own new organization, see
+ * app/(marketing)/opret-konto/actions.ts) lets any caller register a
+ * webhook URL pointing at internal infrastructure and use the
+ * delivered/failed outcome (and its timing) as an SSRF probe signal.
+ */
+function validateWebhookUrl(rawUrl: string): void {
+  let url: URL;
+  try {
+    url = new URL(rawUrl);
+  } catch {
+    throw new Error(WEBHOOK_URL_INVALID);
+  }
+  if (url.protocol !== "https:" || isPrivateOrLocalHostname(url.hostname)) {
+    throw new Error(WEBHOOK_URL_SSRF);
+  }
+}
+
+function validateWebhookEventTypes(eventTypes: string[]): void {
+  if (eventTypes.length === 0) throw new Error(WEBHOOK_EVENT_TYPES_REQUIRED);
+  for (const eventType of eventTypes) {
+    if (!KNOWN_EVENT_TYPES.has(eventType)) throw new Error(WEBHOOK_EVENT_TYPE_INVALID);
   }
 }
 
@@ -39,6 +108,8 @@ export async function createWebhookSubscription(
   data: { url: string; eventTypes: string[] }
 ): Promise<{ subscription: WebhookSubscription; secret: string }> {
   requireOwner(session);
+  validateWebhookUrl(data.url);
+  validateWebhookEventTypes(data.eventTypes);
   const secret = randomBytes(32).toString("base64url");
   const secretEncrypted = encryptWebhookSecret(secret);
   const [subscription] = await db
@@ -120,5 +191,29 @@ export async function emitWebhookEvent(organizationId: number, eventType: string
     );
   } catch (err) {
     console.error("emitWebhookEvent failed", err);
+  }
+}
+
+/**
+ * Schedules emitWebhookEvent via next/server's after(), which keeps a
+ * serverless function alive until the callback finishes even though the
+ * HTTP response has already been sent - a bare `void emitWebhookEvent(...)`
+ * is not guaranteed to run to completion on Vercel, since the function can
+ * be frozen/killed the moment its response is flushed. Call sites
+ * (createProject, acceptQuoteByToken) call this instead of emitWebhookEvent
+ * directly.
+ *
+ * Confirmed empirically: after() throws synchronously - "`after` was called
+ * outside a request scope" - when there is no incoming request/route/action
+ * around the call, which is exactly the case for every lib/data test that
+ * calls createProject/acceptQuoteByToken directly. Caught here and falls
+ * back to the prior bare fire-and-forget call, so neither call site can
+ * ever fail because of this scheduling itself.
+ */
+export function scheduleWebhookEvent(organizationId: number, eventType: string, payload: unknown): void {
+  try {
+    after(() => emitWebhookEvent(organizationId, eventType, payload));
+  } catch {
+    void emitWebhookEvent(organizationId, eventType, payload);
   }
 }

@@ -56,7 +56,13 @@ const SECTIONS: { key: Section; label: string; icon: string; title: string; desc
     title: "Indlejret kontaktformular",
     description: "Modtag henvendelser direkte fra jeres egen hjemmeside.",
   },
-  { key: "integrationer", label: "Integrationer", icon: "cable", title: "Integrationer", description: "Status på tilkoblede tjenester." },
+  {
+    key: "integrationer",
+    label: "Integrationer",
+    icon: "cable",
+    title: "Integrationer",
+    description: "API-nøgler, webhooks og status på tilkoblede tjenester.",
+  },
 ];
 
 interface CompanySettings {

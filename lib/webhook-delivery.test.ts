@@ -76,16 +76,67 @@ describe("deliverWebhook", () => {
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toBe(subscription.url);
     expect(init.method).toBe("POST");
-    expect(init.body).toBe(JSON.stringify({ id: 42 }));
-    const expectedSignature = createHmac("sha256", "sign-secret").update(JSON.stringify({ id: 42 })).digest("hex");
-    expect(init.headers["X-Simpledesk-Signature"]).toBe(expectedSignature);
+    // redirect: "manual" (I5) stops a delivery being silently redirected to
+    // an unvalidated URL; signal (I2) bounds a hung connection to a fixed
+    // timeout rather than the platform's own execution-duration limit.
+    expect(init.redirect).toBe("manual");
+    expect(init.signal).toBeInstanceOf(AbortSignal);
 
     const deliveries = await db.select().from(webhookDeliveries).where(eq(webhookDeliveries.webhookSubscriptionId, subscription.id));
     expect(deliveries).toHaveLength(1);
     expect(deliveries[0].status).toBe("delivered");
     expect(deliveries[0].attempts).toBe(1);
     expect(deliveries[0].eventType).toBe("quote.accepted");
+    // The DB row's own payload column keeps storing the raw, un-enveloped
+    // payload (the audit trail of "what was this event's data") - only the
+    // POSTed wire body below wraps it in the id/event/createdAt envelope.
     expect(deliveries[0].payload).toEqual({ id: 42 });
+
+    // The envelope (I3): id/createdAt come from the delivery row itself, so
+    // a subscriber can de-duplicate a retried delivery, and `event` lets one
+    // URL subscribed to multiple event types tell them apart.
+    const expectedBody = JSON.stringify({
+      id: deliveries[0].id,
+      event: "quote.accepted",
+      createdAt: deliveries[0].createdAt.toISOString(),
+      data: { id: 42 },
+    });
+    expect(init.body).toBe(expectedBody);
+    const expectedSignature = createHmac("sha256", "sign-secret").update(expectedBody).digest("hex");
+    expect(init.headers["X-Simpledesk-Signature"]).toBe(expectedSignature);
+  });
+
+  it("treats a 3xx redirect response from the target as a failed delivery attempt, not delivered", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const subscription = await insertSubscription(owner.organizationId);
+
+    fetchMock.mockResolvedValue({ ok: false, status: 302 });
+    vi.stubGlobal("fetch", fetchStub);
+
+    await deliverWebhook(subscription, "quote.accepted", { id: 1 });
+
+    expect(fetchMock.mock.calls[0][1].redirect).toBe("manual");
+    const deliveries = await db.select().from(webhookDeliveries).where(eq(webhookDeliveries.webhookSubscriptionId, subscription.id));
+    expect(deliveries[0].status).toBe("failed");
+  });
+
+  it("counts an aborted (timed-out) fetch the same as any other network error, not an uncaught rejection", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const subscription = await insertSubscription(owner.organizationId);
+
+    // Same shape AbortSignal.timeout's own rejection takes (a DOMException
+    // named "TimeoutError") - confirmed empirically against a real hung
+    // connection, see the fix-wave report.
+    fetchMock.mockRejectedValue(new DOMException("The operation was aborted due to timeout", "TimeoutError"));
+    vi.stubGlobal("fetch", fetchStub);
+
+    await expect(deliverWebhook(subscription, "quote.accepted", { id: 1 })).resolves.toBeUndefined();
+
+    const deliveries = await db.select().from(webhookDeliveries).where(eq(webhookDeliveries.webhookSubscriptionId, subscription.id));
+    expect(deliveries[0].status).toBe("failed");
+    expect(deliveries[0].attempts).toBe(3);
   });
 
   it("retries up to 3 total attempts on a non-2xx response, then marks failed", async () => {
