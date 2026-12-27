@@ -2,19 +2,29 @@
 
 import { useEffect } from "react";
 import { saveMyDayEntriesAction } from "@/app/(carpenter)/hjem/actions";
+import { addNoteAction } from "@/app/(carpenter)/mine-projekter/[id]/noter/actions";
+import { uploadPhotoAction } from "@/app/(carpenter)/mine-projekter/[id]/kvalitetssikring/actions";
+import { buildPhotoFormData, type QueuedUploadPhotoPayload } from "@/components/carpenter/offline-photo-gallery";
 import { drainQueue } from "@/lib/offline-queue";
 
 /**
  * The one shared handler map for every queued action type across the app.
  * A single `online` listener (below) drains all of it, so a queued action
  * never depends on the carpenter happening to revisit the specific page
- * that knows how to replay it - Task 4 adds its note/photo-upload entries
- * here too, alongside this one.
+ * that knows how to replay it.
  */
 export const offlineQueueHandlers: Record<string, (payload: unknown) => Promise<void>> = {
   saveMyDayEntries: async (payload) => {
     const { items, date } = payload as { items: Parameters<typeof saveMyDayEntriesAction>[0]; date?: string };
     await saveMyDayEntriesAction(items, date);
+  },
+  addNote: async (payload) => {
+    const { projectId, body } = payload as { projectId: number; body: string };
+    await addNoteAction(projectId, body);
+  },
+  uploadPhoto: async (payload) => {
+    const uploadPayload = payload as QueuedUploadPhotoPayload;
+    await uploadPhotoAction(uploadPayload.projectId, buildPhotoFormData(uploadPayload));
   },
 };
 

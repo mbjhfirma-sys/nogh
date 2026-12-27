@@ -6,6 +6,35 @@ import "fake-indexeddb/auto";
 import { openDB } from "idb";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { callOrQueue, drainQueue, getQueueLength, queueAction } from "./offline-queue";
+// fake-indexeddb clones stored values with the global `structuredClone`
+// (see node_modules/fake-indexeddb/build/esm/lib/cloneValueForInsertion.js).
+// Verified empirically: jsdom's own `File`/`Blob` globals (this project's
+// vitest `environment: "jsdom"`) are NOT recognized by Node's native
+// `structuredClone` - cloning one silently returns `{}` (every property and
+// all bytes gone), both via a bare `structuredClone(file)` call and via the
+// full fake-indexeddb/idb stack. Node's own `File`/`Blob` (from `node:buffer`,
+// also what the global `File`/`Blob` resolve to outside jsdom) round-trip
+// through that exact same stack correctly. This is a jsdom-vs-Node-native-class
+// mismatch specific to this test harness, not a real IndexedDB/Blob
+// limitation - a real browser's `File`/`Blob` are its own engine's native
+// types with no such cross-realm gap. Constructing test files from
+// `node:buffer` here (never jsdom's global `File`) is what actually
+// exercises genuine Blob-preserving storage, rather than silently passing
+// against `{}` or masking the gap with base64.
+import { File } from "node:buffer";
+// Mirror problem on the reconstruction side: jsdom's own `FormData.append()`
+// only recognizes jsdom's own `Blob`/`File` class - given the `node:buffer`
+// File above (the one that actually survives storage), it silently coerces
+// it to the string "[object File]" instead of attaching it as a file part,
+// losing all content. `undici` (already a transitive dependency - it's
+// jsdom's own HTTP/fetch implementation, see node_modules/jsdom's own
+// dependency on it) provides a `FormData` that, like `node:buffer`'s File,
+// is one of Node's own web-platform classes, so the two recognize each
+// other correctly. This pairing is the closest single-realm equivalent this
+// Node+jsdom harness can produce to a real browser, where `File`/`Blob`/
+// `FormData`/IndexedDB are all the same engine's native types with no
+// cross-realm gap at all.
+import { FormData as NodeFormData } from "undici";
 
 // Mirrors the private DB_NAME/STORE_NAME constants in ./offline-queue.ts -
 // only the one test below that opens its own raw connection (to reproduce
@@ -219,6 +248,85 @@ describe("queueAction background sync registration", () => {
     vi.stubGlobal("window", { SyncManager: class {} });
 
     await expect(queueAction("saveMyDayEntries", { items: [] })).resolves.toEqual(expect.any(String));
+  });
+});
+
+describe("notes and photo uploads (Task 4)", () => {
+  it("queues a note action offline and replays it through addNoteAction once online", async () => {
+    const addNoteAction = vi.fn().mockResolvedValue(undefined);
+
+    await queueAction("addNote", { projectId: 42, body: "Husk at bestille skruer" });
+    expect(await getQueueLength()).toBe(1);
+
+    const result = await drainQueue({
+      addNote: async (payload) => {
+        const { projectId, body } = payload as { projectId: number; body: string };
+        await addNoteAction(projectId, body);
+      },
+    });
+
+    expect(addNoteAction).toHaveBeenCalledWith(42, "Husk at bestille skruer");
+    expect(result.succeeded.length).toBe(1);
+    expect(await getQueueLength()).toBe(0);
+  });
+
+  it("queues a photo upload offline, storing the Blob, and replays it as a reconstructed FormData once online", async () => {
+    const uploadPhotoAction = vi.fn().mockResolvedValue(undefined);
+    const file = new File(["fake-image-bytes"], "photo.jpg", { type: "image/jpeg" });
+
+    // The queued payload carries the raw File/Blob plus plain fields - never
+    // a live FormData instance, which isn't structured-clone-able and so
+    // can't be stored in IndexedDB at all.
+    await queueAction("uploadPhoto", { projectId: 7, files: [file], note: "Facade efter reparation", tag: null });
+    expect(await getQueueLength()).toBe(1);
+
+    const result = await drainQueue({
+      uploadPhoto: async (payload) => {
+        const { projectId, files, note, tag } = payload as {
+          projectId: number;
+          files: File[];
+          note: string | null;
+          tag: string | null;
+        };
+        const formData = new NodeFormData();
+        for (const f of files) formData.append("file", f);
+        if (note) formData.append("note", note);
+        if (tag) formData.append("tag", tag);
+        await uploadPhotoAction(projectId, formData);
+      },
+    });
+
+    expect(result.succeeded.length).toBe(1);
+    expect(uploadPhotoAction).toHaveBeenCalledTimes(1);
+    const [calledProjectId, calledFormData] = uploadPhotoAction.mock.calls[0] as [number, NodeFormData];
+    expect(calledProjectId).toBe(7);
+    expect(calledFormData).toBeInstanceOf(NodeFormData);
+    const uploadedFile = calledFormData.get("file") as InstanceType<typeof File>;
+    expect(uploadedFile.name).toBe("photo.jpg");
+    expect(uploadedFile.type).toBe("image/jpeg");
+    expect(await uploadedFile.text()).toBe("fake-image-bytes");
+    expect(calledFormData.get("note")).toBe("Facade efter reparation");
+  });
+
+  it("a queued photo survives being read back from IndexedDB as the same Blob (not corrupted by serialization)", async () => {
+    const originalBytes = "fake-image-bytes-for-corruption-check";
+    const file = new File([originalBytes], "survives.jpg", { type: "image/jpeg" });
+
+    await queueAction("uploadPhoto", { projectId: 9, files: [file], note: null, tag: null });
+
+    let capturedFile: File | null = null;
+    await drainQueue({
+      uploadPhoto: async (payload) => {
+        const { files } = payload as { files: File[] };
+        capturedFile = files[0];
+      },
+    });
+
+    expect(capturedFile).not.toBeNull();
+    expect(capturedFile!.name).toBe("survives.jpg");
+    expect(capturedFile!.type).toBe("image/jpeg");
+    expect(capturedFile!.size).toBe(originalBytes.length);
+    expect(await capturedFile!.text()).toBe(originalBytes);
   });
 });
 
