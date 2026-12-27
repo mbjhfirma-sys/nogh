@@ -29,8 +29,8 @@ export const offlineQueueHandlers: Record<string, (payload: unknown) => Promise<
     await addNoteAction(projectId, body);
   },
   uploadPhoto: async (payload) => {
-    const uploadPayload = payload as QueuedUploadPhotoPayload;
-    await uploadPhotoAction(uploadPayload.projectId, buildPhotoFormData(uploadPayload));
+    const { projectId, file, note, tag } = payload as QueuedUploadPhotoPayload;
+    await uploadPhotoAction(projectId, buildPhotoFormData({ files: [file], note, tag }));
   },
 };
 
