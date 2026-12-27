@@ -26,7 +26,7 @@ export default async function PayrollExportPage({ searchParams }: { searchParams
         </p>
       </div>
 
-      <DateRangePicker basePath="/loeneksport" from={periodStart} to={periodEnd} />
+      <DateRangePicker key={`${periodStart}-${periodEnd}`} basePath="/loeneksport" from={periodStart} to={periodEnd} />
 
       <PayrollReportTable rows={rows} periodStart={periodStart} periodEnd={periodEnd} />
     </div>
