@@ -23,6 +23,11 @@ const OWNER_PREFIXES = [
   // needs its own carve-out in the `!req.auth` check below rather than any
   // entry in this array.
   "/tilbud",
+  // Owner-only invoice dashboard/generation/detail (Task 6). The public,
+  // unauthenticated customer-facing invoice page lives at the distinct
+  // top-level /faktura-svar/[token] path instead (Task 4) - same no-shared-
+  // prefix relationship as /tilbud vs. /tilbud-svar above.
+  "/fakturaer",
 ];
 const CARPENTER_PREFIXES = [
   "/hjem",
