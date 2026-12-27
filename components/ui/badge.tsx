@@ -1,7 +1,7 @@
 import { HTMLAttributes } from "react";
 import { clsx } from "clsx";
 
-type BadgeVariant = "primary" | "neutral" | "error" | "success";
+type BadgeVariant = "primary" | "neutral" | "error" | "success" | "warning";
 
 interface BadgeProps extends HTMLAttributes<HTMLSpanElement> {
   variant?: BadgeVariant;
@@ -12,6 +12,7 @@ const variantClasses: Record<BadgeVariant, string> = {
   neutral: "bg-surface-container-high text-on-surface-variant",
   error: "bg-error-container text-on-error-container",
   success: "bg-[#e6f4ea] text-[#137333]",
+  warning: "bg-[#fef7e0] text-[#b06000]",
 };
 
 export function Badge({ variant = "neutral", className, ...props }: BadgeProps) {

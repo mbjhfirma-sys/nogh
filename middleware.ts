@@ -11,6 +11,7 @@ const OWNER_PREFIXES = [
   "/projekter",
   "/medarbejdere",
   "/timer",
+  "/loeneksport",
   "/materialer",
   "/indstillinger",
   "/beskeder",
