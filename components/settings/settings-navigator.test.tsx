@@ -16,6 +16,13 @@ vi.mock("@/app/(owner)/indstillinger/actions", () => ({
   deleteRoleAction: vi.fn(),
   regeneratePublicFormKeyAction: vi.fn(),
 }));
+vi.mock("@/app/(owner)/indstillinger/integrationer/actions", () => ({
+  createApiKeyAction: vi.fn(),
+  revokeApiKeyAction: vi.fn(),
+  createWebhookSubscriptionAction: vi.fn(),
+  toggleWebhookSubscriptionAction: vi.fn(),
+  listWebhookDeliveriesAction: vi.fn(),
+}));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 
 const baseProps = {
@@ -27,6 +34,8 @@ const baseProps = {
   roles: [],
   publicFormKey: null,
   appUrl: "https://app.example.dk",
+  apiKeys: [],
+  webhookSubscriptions: [],
 };
 
 describe("SettingsNavigator", () => {
