@@ -21,6 +21,7 @@ import type { AppSession } from "./session";
 import { sendEmail } from "@/lib/email";
 import { renderInvoicePdf, type InvoicePdfData } from "@/lib/invoice-pdf";
 import { copenhagenDateString } from "@/lib/time";
+import { addDays } from "@/lib/calendar-week";
 
 // Base URL for the customer-facing link a sent invoice's email includes.
 // Same server-only, no-NEXT_PUBLIC_-prefix convention as lib/data/quotes.ts's
@@ -462,9 +463,13 @@ export async function sendInvoice(session: AppSession, id: number): Promise<Invo
   if (!to) throw new Error("Kunden har ingen e-mailadresse");
 
   const organizationName = await resolveOrganizationName(organizationId);
-  const now = new Date();
-  const issuedAt = copenhagenDateString(now);
-  const dueAt = copenhagenDateString(new Date(now.getTime() + 14 * 24 * 60 * 60 * 1000));
+  const issuedAt = copenhagenDateString(new Date());
+  // Calendar-day addition on the already-resolved date string, not raw
+  // millisecond arithmetic on an instant - the latter is off by a day
+  // whenever the 14-day window crosses a DST transition (see CLAUDE.md's
+  // Timezone Convention: this is the same UTC-vs-Copenhagen-local bug class
+  // that has already produced three real bugs in this repo).
+  const dueAt = addDays(issuedAt, 14);
 
   const pdf = await renderInvoicePdf({
     invoice: { invoiceNumber: invoice.invoiceNumber, issuedAt, dueAt },

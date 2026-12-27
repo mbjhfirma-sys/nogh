@@ -613,6 +613,31 @@ describe("sendInvoice", () => {
     const { sendInvoice } = await importMockedSendInvoice({ ok: true, providerMessageId: "msg-5" });
     await expect(sendInvoice(carpenterSession(owner), invoice.id)).rejects.toThrow("Not authorized");
   });
+
+  it("computes dueAt as 14 calendar days later, not 336 raw hours later, across Denmark's spring DST transition", async () => {
+    const { owner, invoice } = await setupSendableInvoice();
+    const { sendInvoice } = await importMockedSendInvoice({ ok: true, providerMessageId: "msg-dst" });
+
+    const originalTZ = process.env.TZ;
+    process.env.TZ = "UTC";
+    // 2026-03-20 23:30 Copenhagen local time (CET, UTC+1 - the 2026-03-29
+    // spring-forward hasn't happened yet). Raw millisecond arithmetic
+    // (+14*24h on the instant) lands exactly 1 hour past local midnight on
+    // 2026-04-04, because that transition drops an hour from the 14-day
+    // window - the same UTC-vs-Copenhagen-local bug class CLAUDE.md's
+    // Timezone Convention section warns about. addDays on the
+    // already-resolved issuedAt string is immune to this.
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-03-20T22:30:00Z") });
+    try {
+      const updated = await sendInvoice(ownerSession(owner), invoice.id);
+      expect(updated.issuedAt).toBe("2026-03-20");
+      expect(updated.dueAt).toBe("2026-04-03");
+    } finally {
+      vi.useRealTimers();
+      if (originalTZ === undefined) delete process.env.TZ;
+      else process.env.TZ = originalTZ;
+    }
+  });
 });
 
 describe("public token-based access", () => {
@@ -631,6 +656,16 @@ describe("public token-based access", () => {
   it("returns null for an unknown token", async () => {
     const { getInvoiceByToken } = await importMockedSendInvoice({ ok: true, providerMessageId: "msg-7" });
     expect(await getInvoiceByToken("no-such-token")).toBeNull();
+  });
+
+  it("returns null for a draft invoice's token (none exists, but guards the null case explicitly)", async () => {
+    const { owner, customer } = await setup();
+    const invoice = await insertTestInvoice({ organizationId: owner.organizationId, customerId: customer.id, status: "draft" });
+    cleanupInvoices.push(invoice.id);
+    const { getInvoiceByToken } = await importMockedSendInvoice({ ok: true, providerMessageId: "msg-draft-token" });
+
+    expect(invoice.accessToken).toBeNull();
+    expect(await getInvoiceByToken("some-arbitrary-token-matching-nothing")).toBeNull();
   });
 
   it("recordInvoiceView increments viewCount and sets lastViewedAt", async () => {

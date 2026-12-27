@@ -9,7 +9,12 @@ import { generateMetadata, default as PublicInvoicePage } from "./page";
 
 const props = (token: string) => ({ params: Promise.resolve({ token }) });
 
-function baseInvoice(overrides: Partial<{ status: "draft" | "sent" | "paid" | "overdue" | "void" }> = {}) {
+function baseInvoice(
+  overrides: Partial<{
+    status: "draft" | "sent" | "paid" | "overdue" | "void";
+    lineItems: { id: number; description: string; quantity: number; costPricePerUnit?: number; sellPricePerUnit: number }[];
+  }> = {}
+) {
   return {
     id: 1,
     organizationName: "Hansens Snedkeri",
@@ -18,7 +23,7 @@ function baseInvoice(overrides: Partial<{ status: "draft" | "sent" | "paid" | "o
     status: overrides.status ?? "sent",
     issuedAt: "2026-12-01",
     dueAt: "2026-12-15",
-    lineItems: [{ id: 1, description: "Træ", quantity: 2, sellPricePerUnit: 150 }],
+    lineItems: overrides.lineItems ?? [{ id: 1, description: "Træ", quantity: 2, sellPricePerUnit: 150 }],
   } as never;
 }
 
@@ -82,5 +87,18 @@ describe("public invoice page view tracking and rendering", () => {
     render(await PublicInvoicePage(props("tok-status")));
 
     expect(screen.getByText(label)).toBeInTheDocument();
+  });
+
+  it("never renders the cost price - only the sell-side total reaches the customer", async () => {
+    vi.mocked(getInvoiceByToken).mockResolvedValue(
+      baseInvoice({
+        lineItems: [{ id: 1, description: "Terrassebrædder", quantity: 1, costPricePerUnit: 876, sellPricePerUnit: 543 }],
+      })
+    );
+
+    const { container } = render(await PublicInvoicePage(props("tok-cost")));
+
+    expect(container.textContent).toContain("543");
+    expect(container.textContent).not.toContain("876");
   });
 });
