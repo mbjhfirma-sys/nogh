@@ -66,6 +66,43 @@ describe("queueAction / drainQueue / getQueueLength", () => {
   });
 });
 
+describe("queueAction background sync registration", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("does not throw when the Background Sync API is unavailable", async () => {
+    // jsdom (this project's test environment) has neither `navigator.serviceWorker`
+    // nor `window.SyncManager` by default - this is the real default-case
+    // behavior, not a contrived stub.
+    await expect(queueAction("saveMyDayEntries", { items: [] })).resolves.toEqual(expect.any(String));
+  });
+
+  it("registers background sync with the tag public/sw.js listens for, when the API is available", async () => {
+    const register = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", {
+      onLine: true,
+      serviceWorker: { ready: Promise.resolve({ sync: { register } }) },
+    });
+    vi.stubGlobal("window", { SyncManager: class {} });
+
+    await queueAction("saveMyDayEntries", { items: [] });
+
+    expect(register).toHaveBeenCalledWith("sync-offline-queue");
+  });
+
+  it("does not throw when registration itself rejects", async () => {
+    const register = vi.fn().mockRejectedValue(new Error("registration failed"));
+    vi.stubGlobal("navigator", {
+      onLine: true,
+      serviceWorker: { ready: Promise.resolve({ sync: { register } }) },
+    });
+    vi.stubGlobal("window", { SyncManager: class {} });
+
+    await expect(queueAction("saveMyDayEntries", { items: [] })).resolves.toEqual(expect.any(String));
+  });
+});
+
 describe("callOrQueue", () => {
   afterEach(() => {
     vi.unstubAllGlobals();

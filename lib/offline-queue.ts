@@ -3,6 +3,19 @@ import { openDB, type DBSchema, type IDBPDatabase } from "idb";
 const DB_NAME = "offline-queue";
 const STORE_NAME = "offline-queue";
 const DB_VERSION = 1;
+// Matches the tag public/sw.js's "sync" listener checks for - keep these in sync.
+const SYNC_TAG = "sync-offline-queue";
+
+// Background Sync (https://w3c.github.io/ServiceWorker/#sync-manager) isn't
+// part of TypeScript's lib.dom.d.ts (Safari/Firefox never shipped it), so
+// it needs the same local ambient-type treatment components/pwa/install-prompt.tsx
+// gives BeforeInstallPromptEvent for the same reason.
+interface SyncManager {
+  register(tag: string): Promise<void>;
+}
+interface ServiceWorkerRegistrationWithSync extends ServiceWorkerRegistration {
+  sync: SyncManager;
+}
 
 export interface QueuedAction {
   id: string;
@@ -34,6 +47,22 @@ function getDb(): Promise<IDBPDatabase<OfflineQueueSchema>> {
   return dbPromise;
 }
 
+// Best-effort only: the `online` listener in components/pwa/offline-sync.tsx
+// is the primary drain path and works regardless of this. Registration is
+// skipped (not just caught) when the API is absent, and any failure within
+// it (unsupported browser quirks, a rejected `.ready` promise) is swallowed -
+// this must never be the reason queueAction itself throws.
+async function requestBackgroundSync(): Promise<void> {
+  if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return;
+  if (typeof window === "undefined" || !("SyncManager" in window)) return;
+  try {
+    const registration = (await navigator.serviceWorker.ready) as ServiceWorkerRegistrationWithSync;
+    await registration.sync.register(SYNC_TAG);
+  } catch {
+    // Unsupported or registration failed - no-op, see comment above.
+  }
+}
+
 export async function queueAction(type: string, payload: unknown): Promise<string> {
   const db = await getDb();
   const entry: QueuedAction = {
@@ -43,6 +72,7 @@ export async function queueAction(type: string, payload: unknown): Promise<strin
     queuedAt: Date.now(),
   };
   await db.add(STORE_NAME, entry);
+  await requestBackgroundSync();
   return entry.id;
 }
 
