@@ -490,6 +490,13 @@ export const projectNotes = pgTable("project_notes", {
   projectId: integer("project_id").notNull().references(() => projects.id),
   userId: integer("user_id").notNull().references(() => users.id),
   body: text("body").notNull(),
+  // Client-generated (crypto.randomUUID()), set only by a carpenter's
+  // offline-queued save (components/carpenter/offline-note-list.tsx) so a
+  // retried/replayed queue entry can never create a second row for one
+  // carpenter keystroke sequence. Null for every other caller (the owner
+  // side never sets one) - a unique column doesn't conflict on null, so
+  // ordinary non-idempotent inserts are unaffected.
+  idempotencyKey: text("idempotency_key").unique(),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
