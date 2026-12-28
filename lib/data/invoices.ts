@@ -23,6 +23,8 @@ import { sendSms } from "@/lib/sms";
 import { renderInvoicePdf, type InvoicePdfData } from "@/lib/invoice-pdf";
 import { copenhagenDateString } from "@/lib/time";
 import { addDays } from "@/lib/calendar-week";
+import { scheduleWebhookEvent } from "./webhooks";
+import { toApiInvoice } from "./public-api";
 
 // Base URL for the customer-facing link a sent invoice's email includes.
 // Same server-only, no-NEXT_PUBLIC_-prefix convention as lib/data/quotes.ts's
@@ -125,6 +127,9 @@ export async function markInvoicePaid(session: AppSession, id: number) {
     )
     .returning();
   if (!updated) throw new Error("Kan kun markere en faktura som betalt, når den er sendt eller forfalden");
+
+  scheduleWebhookEvent(session.user.organizationId, "invoice.paid", toApiInvoice(updated));
+
   return updated;
 }
 

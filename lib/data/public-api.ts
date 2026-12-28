@@ -1,6 +1,6 @@
 import { desc, eq } from "drizzle-orm";
 import { db } from "@/db";
-import { projects, customers, quotes } from "@/db/schema";
+import { projects, customers, quotes, invoices } from "@/db/schema";
 
 // Every function here is deliberately `(organizationId: number)`, never
 // `(session: AppSession)` - see the design doc's Authentication section. A
@@ -127,4 +127,83 @@ export async function listQuotesForApi(organizationId: number): Promise<ApiQuote
     .from(quotes)
     .where(eq(quotes.organizationId, organizationId))
     .orderBy(desc(quotes.id));
+}
+
+export type ApiInvoice = {
+  id: number;
+  organizationId: number;
+  customerId: number;
+  projectId: number | null;
+  quoteId: number | null;
+  invoiceNumber: string;
+  status: "draft" | "sent" | "paid" | "overdue" | "void";
+  issuedAt: string | null;
+  dueAt: string | null;
+  paidAt: Date | null;
+  viewCount: number;
+  lastViewedAt: Date | null;
+  lastReminderAt: Date | null;
+  reminderCount: number;
+  externalAccountingId: string | null;
+  createdAt: Date;
+};
+
+/**
+ * Shapes a full invoices row down to the ApiInvoice shape, for a caller
+ * (lib/data/invoices.ts's markInvoicePaid, building an invoice.paid webhook
+ * payload) that already has a full row in hand - same role as toApiQuote
+ * just above. Never pass a raw invoices row to a webhook payload instead of
+ * this: it still carries accessToken, a live unauthenticated bearer
+ * credential for the customer-facing invoice link.
+ */
+export function toApiInvoice(row: typeof invoices.$inferSelect): ApiInvoice {
+  return {
+    id: row.id,
+    organizationId: row.organizationId,
+    customerId: row.customerId,
+    projectId: row.projectId,
+    quoteId: row.quoteId,
+    invoiceNumber: row.invoiceNumber,
+    status: row.status,
+    issuedAt: row.issuedAt,
+    dueAt: row.dueAt,
+    paidAt: row.paidAt,
+    viewCount: row.viewCount,
+    lastViewedAt: row.lastViewedAt,
+    lastReminderAt: row.lastReminderAt,
+    reminderCount: row.reminderCount,
+    externalAccountingId: row.externalAccountingId,
+    createdAt: row.createdAt,
+  };
+}
+
+/**
+ * Every column of listInvoices(session)'s own invoices row
+ * (lib/data/invoices.ts) except accessToken - the customer-facing bearer
+ * link for `/faktura-svar/[token]`, same exclusion reasoning as
+ * listQuotesForApi's own accessToken scrub above.
+ */
+export async function listInvoicesForApi(organizationId: number): Promise<ApiInvoice[]> {
+  return db
+    .select({
+      id: invoices.id,
+      organizationId: invoices.organizationId,
+      customerId: invoices.customerId,
+      projectId: invoices.projectId,
+      quoteId: invoices.quoteId,
+      invoiceNumber: invoices.invoiceNumber,
+      status: invoices.status,
+      issuedAt: invoices.issuedAt,
+      dueAt: invoices.dueAt,
+      paidAt: invoices.paidAt,
+      viewCount: invoices.viewCount,
+      lastViewedAt: invoices.lastViewedAt,
+      lastReminderAt: invoices.lastReminderAt,
+      reminderCount: invoices.reminderCount,
+      externalAccountingId: invoices.externalAccountingId,
+      createdAt: invoices.createdAt,
+    })
+    .from(invoices)
+    .where(eq(invoices.organizationId, organizationId))
+    .orderBy(desc(invoices.id));
 }

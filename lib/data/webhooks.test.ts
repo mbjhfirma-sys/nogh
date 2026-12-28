@@ -106,7 +106,7 @@ describe("webhooks data layer", () => {
       const owner = await createTestUser({ role: "owner" });
       cleanupUsers.push(owner.id);
       await expect(
-        createWebhookSubscription(ownerSession(owner), { url: "https://example.com/hooks", eventTypes: ["invoice.paid"] })
+        createWebhookSubscription(ownerSession(owner), { url: "https://example.com/hooks", eventTypes: ["invoice.overdue"] })
       ).rejects.toThrow("hændelsestype");
     });
 
@@ -127,6 +127,17 @@ describe("webhooks data layer", () => {
       });
       cleanupSubscriptions.push(subscription.id);
       expect(subscription.url).toBe("https://example.com/hooks/valid");
+    });
+
+    it("accepts invoice.paid as a known event type", async () => {
+      const owner = await createTestUser({ role: "owner" });
+      cleanupUsers.push(owner.id);
+      const { subscription } = await createWebhookSubscription(ownerSession(owner), {
+        url: "https://example.com/hooks/invoice-paid",
+        eventTypes: ["invoice.paid"],
+      });
+      cleanupSubscriptions.push(subscription.id);
+      expect(subscription.eventTypes).toEqual(["invoice.paid"]);
     });
   });
 

@@ -12,10 +12,10 @@ function requireOwner(session: AppSession) {
   }
 }
 
-// Only these two are actually wireable today - see createProject's and
-// acceptQuoteByToken's own emitWebhookEvent call sites. Kept in sync with
+// See createProject's, acceptQuoteByToken's and markInvoicePaid's own
+// emitWebhookEvent call sites. Kept in sync with
 // components/settings/webhook-subscriptions-panel.tsx's own EVENT_TYPES.
-const KNOWN_EVENT_TYPES = new Set(["quote.accepted", "project.created"]);
+const KNOWN_EVENT_TYPES = new Set(["quote.accepted", "project.created", "invoice.paid"]);
 
 const WEBHOOK_URL_INVALID = "Webhook-URL er ugyldig";
 const WEBHOOK_URL_SSRF = "Webhook-URL skal bruge https og må ikke pege på en intern adresse.";

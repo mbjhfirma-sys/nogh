@@ -34,6 +34,7 @@ interface WebhookDelivery {
 const EVENT_TYPES: { value: string; label: string }[] = [
   { value: "quote.accepted", label: "Tilbud accepteret" },
   { value: "project.created", label: "Projekt oprettet" },
+  { value: "invoice.paid", label: "Faktura betalt" },
 ];
 
 const EVENT_LABELS: Record<string, string> = Object.fromEntries(EVENT_TYPES.map((e) => [e.value, e.label]));
