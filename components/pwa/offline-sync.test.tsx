@@ -80,6 +80,39 @@ describe("OfflineSync", () => {
     expect(await getQueueLength()).toBe(1);
   });
 
+  it("tells the active service worker to clear its shell cache on a detected user switch, alongside clearing the queue", async () => {
+    const postMessage = vi.fn();
+    Object.defineProperty(navigator, "serviceWorker", {
+      value: { controller: { postMessage }, addEventListener: vi.fn(), removeEventListener: vi.fn() },
+      configurable: true,
+    });
+    localStorage.setItem(LAST_USER_ID_KEY, "1");
+    setOnline(false);
+
+    render(<OfflineSync userId="2" />);
+
+    await waitFor(() => expect(postMessage).toHaveBeenCalledWith({ type: "clear-shell-cache" }));
+
+    delete (navigator as { serviceWorker?: unknown }).serviceWorker;
+  });
+
+  it("does not message the service worker when the user did not switch", async () => {
+    const postMessage = vi.fn();
+    Object.defineProperty(navigator, "serviceWorker", {
+      value: { controller: { postMessage }, addEventListener: vi.fn(), removeEventListener: vi.fn() },
+      configurable: true,
+    });
+    localStorage.setItem(LAST_USER_ID_KEY, "2");
+    setOnline(false);
+
+    render(<OfflineSync userId="2" />);
+
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(postMessage).not.toHaveBeenCalled();
+
+    delete (navigator as { serviceWorker?: unknown }).serviceWorker;
+  });
+
   it("does not clear the queue on the very first run (no stored last-user-id yet), and stores the id", async () => {
     await queueAction("addNote", { projectId: 1, body: "First run ever" });
     setOnline(false);

@@ -66,6 +66,12 @@ export function OfflineSync({ userId }: OfflineSyncProps) {
       const lastUserId = localStorage.getItem(LAST_USER_ID_KEY);
       if (lastUserId !== null && lastUserId !== userId) {
         await clearQueue();
+        // public/sw.js's shell cache (added for the offline-cold-start fix)
+        // holds this browser's most recently rendered pages - on a shared
+        // device, a second carpenter logging in must never have the first
+        // carpenter's cached pages served to them offline, same reasoning
+        // as clearing the IndexedDB queue just above.
+        navigator.serviceWorker?.controller?.postMessage({ type: "clear-shell-cache" });
       }
       localStorage.setItem(LAST_USER_ID_KEY, userId);
 
