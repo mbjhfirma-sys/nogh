@@ -19,9 +19,12 @@ import {
 } from "@/db/schema";
 import type { AppSession } from "./session";
 import { sendEmail } from "@/lib/email";
+import { sendSms } from "@/lib/sms";
 import { renderInvoicePdf, type InvoicePdfData } from "@/lib/invoice-pdf";
 import { copenhagenDateString } from "@/lib/time";
 import { addDays } from "@/lib/calendar-week";
+import { scheduleWebhookEvent } from "./webhooks";
+import { toApiInvoice } from "./public-api";
 
 // Base URL for the customer-facing link a sent invoice's email includes.
 // Same server-only, no-NEXT_PUBLIC_-prefix convention as lib/data/quotes.ts's
@@ -32,6 +35,14 @@ function requireOwner(session: AppSession) {
   if (session.user.role !== "owner") {
     throw new Error("Not authorized");
   }
+}
+
+/** Same shape as lib/data/customer-communications.ts's own normalizeDanishPhone
+ * (duplicated locally, not imported, per Global Constraints): GatewayAPI needs
+ * a full MSISDN. */
+function normalizeDanishPhone(to: string): string {
+  const digits = to.replace(/\D/g, "");
+  return digits.length === 8 ? `45${digits}` : digits;
 }
 
 export type Invoice = typeof invoices.$inferSelect;
@@ -116,6 +127,9 @@ export async function markInvoicePaid(session: AppSession, id: number) {
     )
     .returning();
   if (!updated) throw new Error("Kan kun markere en faktura som betalt, når den er sendt eller forfalden");
+
+  scheduleWebhookEvent(session.user.organizationId, "invoice.paid", toApiInvoice(updated));
+
   return updated;
 }
 
@@ -415,6 +429,24 @@ async function resolveInvoiceRecipientEmail(customerId: number, customerEmail: s
   return primaryContact?.email ?? customerEmail;
 }
 
+/** The primary contact's email and phone together, for sendInvoiceReminder:
+ * it needs both (the email recipient, as resolveInvoiceRecipientEmail above
+ * does for sendInvoice; the phone for the additional SMS channel), and
+ * fetching them in one query here - rather than a second, separate
+ * resolveInvoiceRecipientPhone call after the email has already sent and the
+ * invoice's status update has already committed - keeps every DB read this
+ * function depends on before that point of no return, so a transient DB
+ * fault can only ever abort the reminder before anything has been sent or
+ * written, never after. */
+async function resolveInvoicePrimaryContact(customerId: number, organizationId: number): Promise<{ email: string | null; phone: string | null } | null> {
+  const [primaryContact] = await db
+    .select({ email: customerContacts.email, phone: customerContacts.phone })
+    .from(customerContacts)
+    .where(and(eq(customerContacts.customerId, customerId), eq(customerContacts.organizationId, organizationId), eq(customerContacts.isPrimary, true)))
+    .limit(1);
+  return primaryContact ?? null;
+}
+
 function unchangedSinceRead(invoice: Invoice) {
   return and(eq(invoices.id, invoice.id), eq(invoices.organizationId, invoice.organizationId), eq(invoices.status, invoice.status));
 }
@@ -625,12 +657,14 @@ export async function sendInvoiceReminder(session: AppSession, id: number): Prom
   if (invoice.accessToken === null) throw new Error("Fakturaen har intet gyldigt link");
 
   const [customer] = await db
-    .select({ name: customers.name, email: customers.email })
+    .select({ name: customers.name, email: customers.email, phone: customers.phone })
     .from(customers)
     .where(and(eq(customers.id, invoice.customerId), eq(customers.organizationId, organizationId)))
     .limit(1);
-  const to = await resolveInvoiceRecipientEmail(invoice.customerId, customer?.email ?? null, organizationId);
+  const primaryContact = await resolveInvoicePrimaryContact(invoice.customerId, organizationId);
+  const to = primaryContact?.email ?? customer?.email ?? null;
   if (!to) throw new Error("Kunden har ingen e-mailadresse");
+  const phone = primaryContact?.phone ?? customer?.phone ?? null;
 
   const organizationName = await resolveOrganizationName(organizationId);
 
@@ -665,5 +699,33 @@ export async function sendInvoiceReminder(session: AppSession, id: number): Prom
     }),
   ]);
   if (updatedRows.length === 0) throw new Error("Fakturaen blev ændret, mens påmindelsen blev sendt");
+
+  // SMS is additive, never a replacement for the email reminder above (per
+  // the integrations-public-api design doc): no phone on file behaves
+  // exactly as before, and a provider failure here must never fail a
+  // reminder whose email already sent successfully and whose status update
+  // already committed above - phone was already resolved before either of
+  // those happened, so the only things that can still fail here are the SMS
+  // send itself and its own log write, both inside this try.
+  if (phone) {
+    try {
+      const smsResult = await sendSms(normalizeDanishPhone(phone), body);
+      if (smsResult.ok) {
+        await db.insert(customerCommunications).values({
+          organizationId,
+          customerId: invoice.customerId,
+          channel: "sms",
+          subject: null,
+          body,
+          status: "sent",
+          providerMessageId: smsResult.providerMessageId,
+          sentByUserId: session.user.id,
+        });
+      }
+    } catch (err) {
+      console.error("sendInvoiceReminder: SMS reminder failed", err);
+    }
+  }
+
   return updatedRows[0];
 }

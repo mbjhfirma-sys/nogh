@@ -1,20 +1,22 @@
 import { describe, it, expect, afterEach } from "vitest";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
-import { organizations, quotes } from "@/db/schema";
-import { createTestUser, createTestProject, createTestCustomer, deleteTestUser, deleteTestProject, deleteTestCustomer } from "@/db/test-helpers";
+import { organizations, quotes, invoices } from "@/db/schema";
+import { createTestUser, createTestProject, createTestCustomer, deleteTestUser, deleteTestProject, deleteTestCustomer, deleteTestInvoice } from "@/db/test-helpers";
 import { createQuote } from "./quotes";
 import type { AppSession } from "./session";
-import { listProjectsForApi, listCustomersForApi, listQuotesForApi } from "./public-api";
+import { listProjectsForApi, listCustomersForApi, listQuotesForApi, listInvoicesForApi } from "./public-api";
 
 const cleanupQuotes: number[] = [];
 const cleanupProjects: number[] = [];
 const cleanupCustomers: number[] = [];
 const cleanupUsers: number[] = [];
 const cleanupOrgs: number[] = [];
+const cleanupInvoices: number[] = [];
 
 afterEach(async () => {
   for (const id of cleanupQuotes.splice(0)) await db.delete(quotes).where(eq(quotes.id, id));
+  for (const id of cleanupInvoices.splice(0)) await deleteTestInvoice(id);
   for (const id of cleanupProjects.splice(0)) await deleteTestProject(id);
   for (const id of cleanupCustomers.splice(0)) await deleteTestCustomer(id);
   for (const id of cleanupUsers.splice(0)) await deleteTestUser(id);
@@ -23,6 +25,19 @@ afterEach(async () => {
   // "organization boundary" cleanup uses.
   for (const id of cleanupOrgs.splice(0)) await db.delete(organizations).where(eq(organizations.id, id));
 });
+
+async function insertTestInvoice(overrides: { organizationId: number; customerId: number; invoiceNumber?: string }) {
+  const [invoice] = await db
+    .insert(invoices)
+    .values({
+      organizationId: overrides.organizationId,
+      customerId: overrides.customerId,
+      invoiceNumber: overrides.invoiceNumber ?? `F-2026-${Math.floor(Math.random() * 100000)}`,
+      status: "draft",
+    })
+    .returning();
+  return invoice;
+}
 
 function ownerSession(user: { id: number; organizationId: number }): AppSession {
   return { user: { id: user.id, role: "owner", organizationId: user.organizationId } };
@@ -148,5 +163,53 @@ describe("listQuotesForApi", () => {
     expect(result).not.toHaveProperty("respondedByIp");
     expect(JSON.stringify(result)).not.toContain("secret-token-should-never-leak");
     expect(JSON.stringify(result)).not.toContain("203.0.113.5");
+  });
+});
+
+describe("listInvoicesForApi", () => {
+  it("returns only organization A's invoices when called with A's organizationId", async () => {
+    const orgA = await createTestOrg("Org A (public-api.test invoices)");
+    const customerA = await createTestCustomer({ organizationId: orgA.id });
+    cleanupCustomers.push(customerA.id);
+    const invoice = await insertTestInvoice({ organizationId: orgA.id, customerId: customerA.id, invoiceNumber: "F-2026-0001" });
+    cleanupInvoices.push(invoice.id);
+
+    const result = await listInvoicesForApi(orgA.id);
+
+    expect(result).toHaveLength(1);
+    expect(result[0].id).toBe(invoice.id);
+    expect(result[0].invoiceNumber).toBe("F-2026-0001");
+  });
+
+  it("never returns organization B's invoices when called with A's organizationId, even when B has invoices", async () => {
+    const orgA = await createTestOrg("Org A (public-api.test invoices)");
+    const orgB = await createTestOrg("Org B (public-api.test invoices)");
+    const customerA = await createTestCustomer({ organizationId: orgA.id });
+    cleanupCustomers.push(customerA.id);
+    const customerB = await createTestCustomer({ organizationId: orgB.id });
+    cleanupCustomers.push(customerB.id);
+    const invoiceA = await insertTestInvoice({ organizationId: orgA.id, customerId: customerA.id });
+    cleanupInvoices.push(invoiceA.id);
+    const invoiceB = await insertTestInvoice({ organizationId: orgB.id, customerId: customerB.id });
+    cleanupInvoices.push(invoiceB.id);
+
+    const result = await listInvoicesForApi(orgA.id);
+
+    expect(result.find((i) => i.id === invoiceB.id)).toBeUndefined();
+    expect(result.every((i) => i.organizationId === orgA.id)).toBe(true);
+  });
+
+  it("never includes the invoice's accessToken, even when set on the row", async () => {
+    const orgA = await createTestOrg("Org A (public-api.test invoices secrets)");
+    const customerA = await createTestCustomer({ organizationId: orgA.id });
+    cleanupCustomers.push(customerA.id);
+    const invoice = await insertTestInvoice({ organizationId: orgA.id, customerId: customerA.id });
+    cleanupInvoices.push(invoice.id);
+    await db.update(invoices).set({ accessToken: "secret-invoice-token-should-never-leak" }).where(eq(invoices.id, invoice.id));
+
+    const [result] = await listInvoicesForApi(orgA.id);
+
+    expect(result).not.toHaveProperty("accessToken");
+    expect(JSON.stringify(result)).not.toContain("secret-invoice-token-should-never-leak");
   });
 });

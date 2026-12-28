@@ -1,11 +1,12 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { db } from "@/db";
-import { invoices, invoiceLineItems, quotes, quoteLineItems, projects, timeEntries, materialRequests, supplierCatalogItems, organizations, customers, customerCommunications, userCostRates } from "@/db/schema";
+import { invoices, invoiceLineItems, quotes, quoteLineItems, projects, timeEntries, materialRequests, supplierCatalogItems, organizations, customers, customerContacts, customerCommunications, userCostRates } from "@/db/schema";
 import { eq } from "drizzle-orm";
-import { createTestUser, createTestProject, createTestCustomer, deleteTestUser, deleteTestProject, deleteTestCustomer } from "@/db/test-helpers";
+import { createTestUser, createTestProject, createTestCustomer, deleteTestUser, deleteTestProject, deleteTestCustomer, deleteTestWebhookSubscription } from "@/db/test-helpers";
 import { listInvoices, getInvoice, markInvoicePaid, voidInvoice, generateInvoiceFromQuote, generateInvoiceFromProject, getInvoicesNeedingReminder } from "./invoices";
 import { updateBillingRates } from "./settings";
 import { createSupplier, deleteSupplier } from "./suppliers";
+import { createWebhookSubscription } from "./webhooks";
 import { copenhagenDateTimeToUTC, copenhagenDateString } from "@/lib/time";
 import { addDays } from "@/lib/calendar-week";
 import type { AppSession } from "./session";
@@ -19,8 +20,24 @@ const cleanupSuppliers: { session: AppSession; id: number }[] = [];
 const cleanupCatalogItems: number[] = [];
 const cleanupMaterialRequests: number[] = [];
 const cleanupOrgs: number[] = [];
+const cleanupSubscriptions: number[] = [];
+
+// Same reasoning as lib/data/webhooks.test.ts/lib/data/quotes.test.ts: the
+// Neon HTTP driver issues every DB query via fetch() too, so markInvoicePaid's
+// own DB work (and the webhook delivery it now triggers) must bypass this
+// mock for anything bound for Neon's API.
+const realFetch = globalThis.fetch;
+const webhookFetchMock = vi.fn();
+function webhookFetchStub(url: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) {
+  if (typeof url === "string" && url.includes("neon.tech")) {
+    return realFetch(url, init);
+  }
+  return webhookFetchMock(url, init);
+}
 
 afterEach(async () => {
+  vi.unstubAllGlobals();
+  webhookFetchMock.mockReset();
   for (const id of cleanupInvoices.splice(0)) {
     await db.delete(invoiceLineItems).where(eq(invoiceLineItems.invoiceId, id));
     await db.delete(invoices).where(eq(invoices.id, id));
@@ -35,6 +52,7 @@ afterEach(async () => {
   for (const id of cleanupUsers) await db.delete(userCostRates).where(eq(userCostRates.userId, id));
   for (const id of cleanupUsers) await db.delete(timeEntries).where(eq(timeEntries.userId, id));
   for (const id of cleanupProjects.splice(0)) await deleteTestProject(id);
+  for (const id of cleanupSubscriptions.splice(0)) await deleteTestWebhookSubscription(id);
   // sendInvoice logs a customerCommunications row (same as sendQuote) -
   // clear it before the customer/user it references can be deleted below.
   for (const id of cleanupCustomers) await db.delete(customerCommunications).where(eq(customerCommunications.customerId, id));
@@ -212,6 +230,49 @@ describe("markInvoicePaid", () => {
     const invoice = await insertTestInvoice({ organizationId: owner.organizationId, customerId: customer.id, status: "sent" });
     cleanupInvoices.push(invoice.id);
     await expect(markInvoicePaid(carpenterSession(owner), invoice.id)).rejects.toThrow("Not authorized");
+  });
+
+  it("fires an invoice.paid webhook whose delivered payload never leaks accessToken", async () => {
+    const [org] = await db.insert(organizations).values({ name: "Org (invoices.test markInvoicePaid webhook)" }).returning();
+    cleanupOrgs.push(org.id);
+    const owner = await createTestUser({ role: "owner", organizationId: org.id });
+    cleanupUsers.push(owner.id);
+    const customer = await createTestCustomer({ organizationId: org.id });
+    cleanupCustomers.push(customer.id);
+    const session = ownerSession(owner);
+
+    const { subscription } = await createWebhookSubscription(session, {
+      url: "https://example.com/invoice-paid-webhook",
+      eventTypes: ["invoice.paid"],
+    });
+    cleanupSubscriptions.push(subscription.id);
+
+    const invoice = await insertTestInvoice({
+      organizationId: org.id,
+      customerId: customer.id,
+      status: "sent",
+      accessToken: "test-token-should-never-leak",
+    });
+    cleanupInvoices.push(invoice.id);
+
+    webhookFetchMock.mockResolvedValue({ ok: true, status: 200 });
+    vi.stubGlobal("fetch", webhookFetchStub);
+
+    await markInvoicePaid(session, invoice.id);
+
+    // scheduleWebhookEvent's fallback path (after() throws outside a request
+    // scope in this test environment - see lib/data/webhooks.ts) fires
+    // emitWebhookEvent without awaiting it, so the delivery lands
+    // asynchronously after markInvoicePaid itself has already returned.
+    await vi.waitFor(() => expect(webhookFetchMock).toHaveBeenCalled(), { timeout: 5000 });
+
+    const [, init] = webhookFetchMock.mock.calls[0];
+    const body = JSON.parse(init.body as string);
+    expect(body.event).toBe("invoice.paid");
+    expect(body.data.id).toBe(invoice.id);
+    expect(body.data.status).toBe("paid");
+    expect(body.data).not.toHaveProperty("accessToken");
+    expect(JSON.stringify(body.data)).not.toContain("test-token-should-never-leak");
   });
 });
 
@@ -551,13 +612,19 @@ describe("generateInvoiceFromProject", () => {
  * Same vi.resetModules()+vi.doMock pattern as lib/data/quotes.test.ts's own
  * importMockedSendQuote.
  */
-async function importMockedSendInvoice(result: { ok: true; providerMessageId: string } | { ok: false; error: string }) {
+async function importMockedSendInvoice(
+  result: { ok: true; providerMessageId: string } | { ok: false; error: string },
+  smsResult: { ok: true; providerMessageId: string } | { ok: false; error: string } = { ok: false, error: "SMS-afsendelse er ikke konfigureret endnu" }
+) {
   vi.resetModules();
   const sendEmailMock = vi.fn().mockImplementation(async () => result);
+  const sendSmsMock = vi.fn().mockImplementation(async () => smsResult);
   vi.doMock("@/lib/email", () => ({ sendEmail: sendEmailMock }));
+  vi.doMock("@/lib/sms", () => ({ sendSms: sendSmsMock }));
   const mod = await import("./invoices");
   return {
     sendEmailMock,
+    sendSmsMock,
     sendInvoice: mod.sendInvoice,
     sendInvoiceReminder: mod.sendInvoiceReminder,
     getInvoiceByToken: mod.getInvoiceByToken,
@@ -842,6 +909,65 @@ describe("sendInvoiceReminder", () => {
     const { owner, invoice } = await setupOverdueInvoice("sent");
     const { sendInvoiceReminder } = await importMockedSendInvoice({ ok: true, providerMessageId: "msg-reminder-3" });
     await expect(sendInvoiceReminder(carpenterSession(owner), invoice.id)).rejects.toThrow("Not authorized");
+  });
+
+  it("also sends an SMS reminder when the customer has a phone number on file", async () => {
+    const { owner, customer, invoice } = await setupOverdueInvoice("sent");
+    await db.update(customers).set({ phone: "12345678" }).where(eq(customers.id, customer.id));
+    const { sendInvoiceReminder, sendSmsMock } = await importMockedSendInvoice(
+      { ok: true, providerMessageId: "msg-reminder-sms-1" },
+      { ok: true, providerMessageId: "sms-1" }
+    );
+
+    await sendInvoiceReminder(ownerSession(owner), invoice.id);
+
+    expect(sendSmsMock).toHaveBeenCalledTimes(1);
+    expect(sendSmsMock).toHaveBeenCalledWith("4512345678", expect.stringContaining(invoice.invoiceNumber));
+  });
+
+  it("sends the SMS to the primary contact's phone rather than the customer's own, when both are set", async () => {
+    const { owner, customer, invoice } = await setupOverdueInvoice("sent");
+    await db.update(customers).set({ phone: "12345678" }).where(eq(customers.id, customer.id));
+    await db.insert(customerContacts).values({
+      organizationId: owner.organizationId,
+      customerId: customer.id,
+      name: "Primær kontakt",
+      phone: "87654321",
+      isPrimary: true,
+    });
+    const { sendInvoiceReminder, sendSmsMock } = await importMockedSendInvoice(
+      { ok: true, providerMessageId: "msg-reminder-sms-2" },
+      { ok: true, providerMessageId: "sms-2" }
+    );
+
+    await sendInvoiceReminder(ownerSession(owner), invoice.id);
+
+    expect(sendSmsMock).toHaveBeenCalledWith("4587654321", expect.anything());
+  });
+
+  it("does not call sendSms when neither the customer nor its primary contact has a phone number, and the reminder still succeeds", async () => {
+    const { owner, invoice } = await setupOverdueInvoice("sent");
+    const { sendInvoiceReminder, sendEmailMock, sendSmsMock } = await importMockedSendInvoice({ ok: true, providerMessageId: "msg-reminder-sms-3" });
+
+    const updated = await sendInvoiceReminder(ownerSession(owner), invoice.id);
+
+    expect(sendSmsMock).not.toHaveBeenCalled();
+    expect(sendEmailMock).toHaveBeenCalledTimes(1);
+    expect(updated.status).toBe("overdue");
+  });
+
+  it("still succeeds (email reminder unaffected) when the SMS send fails", async () => {
+    const { owner, customer, invoice } = await setupOverdueInvoice("sent");
+    await db.update(customers).set({ phone: "12345678" }).where(eq(customers.id, customer.id));
+    const { sendInvoiceReminder } = await importMockedSendInvoice(
+      { ok: true, providerMessageId: "msg-reminder-sms-4" },
+      { ok: false, error: "SMS'en kunne ikke sendes. Tjek nummeret, og prøv igen." }
+    );
+
+    const updated = await sendInvoiceReminder(ownerSession(owner), invoice.id);
+
+    expect(updated.status).toBe("overdue");
+    expect(updated.reminderCount).toBe(1);
   });
 
   // Previously unreachable in practice: only the cron route called this
