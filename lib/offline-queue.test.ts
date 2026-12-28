@@ -230,6 +230,24 @@ describe("drainQueue concurrency", () => {
   });
 });
 
+describe("queueAction over an insecure context (plain HTTP via a LAN IP)", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("still queues an entry when crypto.randomUUID is unavailable, falling back to crypto.getRandomValues", async () => {
+    // crypto.randomUUID() is secure-context-only; carpenters reach this app
+    // over plain HTTP via a LAN IP on their phones, where it's undefined.
+    vi.stubGlobal("crypto", { getRandomValues: globalThis.crypto.getRandomValues.bind(globalThis.crypto) });
+
+    const id = await queueAction("saveMyDayEntries", { items: [] });
+
+    expect(typeof id).toBe("string");
+    expect(id.length).toBeGreaterThan(0);
+    expect(await getQueueLength()).toBe(1);
+  });
+});
+
 describe("queueAction background sync registration", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
@@ -625,6 +643,51 @@ describe("listQueueEntries / discardQueueEntry / retryQueueEntry (Task 1 of the 
     expect(handler).toHaveBeenCalledWith({ order: 1 });
     const remaining = await listQueueEntries();
     expect(remaining.map((e) => e.payload)).toEqual([{ order: 2 }]);
+  });
+});
+
+describe("same-tab concurrency between drain and manual retry/discard (final-review findings C1/I1/I2)", () => {
+  it("a manual retry racing an in-flight drain of the same entry only calls the handler once, not twice", async () => {
+    const id = await queueAction("saveMyDayEntries", { items: [] });
+    let callCount = 0;
+    let releaseHandler: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      releaseHandler = resolve;
+    });
+    const handler = async () => {
+      callCount += 1;
+      await gate;
+    };
+
+    const drainPromise = drainQueue({ saveMyDayEntries: handler });
+    // Lets drainQueueOnce's cursor read and claim run before the retry races it.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const retryPromise = retryQueueEntry(id, { saveMyDayEntries: handler });
+    releaseHandler();
+    await Promise.all([drainPromise, retryPromise]);
+
+    expect(callCount).toBe(1);
+  });
+
+  it("discarding an entry while its retry is still failing does not resurrect it once the retry's failure write lands", async () => {
+    const id = await queueAction("saveMyDayEntries", { items: [] });
+    let releaseFailure: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      releaseFailure = resolve;
+    });
+
+    const retryPromise = retryQueueEntry(id, {
+      saveMyDayEntries: async () => {
+        await gate;
+        throw new Error("still rejected");
+      },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await discardQueueEntry(id);
+    releaseFailure();
+    await retryPromise;
+
+    expect(await getQueueLength()).toBe(0);
   });
 });
 

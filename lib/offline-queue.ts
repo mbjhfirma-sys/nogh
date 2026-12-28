@@ -1,4 +1,5 @@
 import { openDB, type DBSchema, type IDBPDatabase } from "idb";
+import { generateId } from "./uuid";
 
 const DB_NAME = "offline-queue";
 const STORE_NAME = "offline-queue";
@@ -97,7 +98,7 @@ export async function queueAction(type: string, payload: unknown, options?: { su
     await deleteEntriesBySupersedeKey(db, options.supersedeKey);
   }
   const entry: QueuedAction = {
-    id: crypto.randomUUID(),
+    id: generateId(),
     type,
     payload,
     queuedAt: Date.now(),
@@ -172,6 +173,71 @@ type DrainResult = { succeeded: string[]; failed: { id: string; error: string }[
 // handler map, so sharing the outcome is equivalent to running twice.
 let drainInFlight: Promise<DrainResult> | null = null;
 
+// IDs currently being processed (handler called, resolution not yet
+// written) *within this tab*. Guards against a manual retry
+// (components/pwa/sync-status-badge.tsx, e.g. a double-tap, or a retry
+// racing an in-flight drain re-processing the same entry) double-invoking
+// one entry's handler - found by the final review to duplicate a photo
+// upload. Deliberately in-memory and tab-scoped, not persisted: matches
+// `drainInFlight`'s own same-tab-only scope. A true cross-tab double-send
+// on the exact same entry (two separate open tabs) remains the same
+// pre-existing, accepted limitation the cursor-based reads below already
+// document - safe against losing or misattributing an entry across tabs,
+// not against two tabs both calling one entry's handler.
+const inFlightEntryIds = new Set<string>();
+
+type ProcessOutcome = { outcome: "succeeded" } | { outcome: "failed"; error: string } | { outcome: "skipped" };
+
+async function processEntry(
+  db: IDBPDatabase<OfflineQueueSchema>,
+  key: number,
+  entry: QueuedAction,
+  handler: ((payload: unknown) => Promise<void>) | undefined
+): Promise<ProcessOutcome> {
+  if (inFlightEntryIds.has(entry.id)) return { outcome: "skipped" };
+  if (!handler) {
+    const error = `No handler registered for queued action type "${entry.type}"`;
+    // Without this, an unrecognized-type entry's attempts never increments,
+    // so getQueueStatus reads it back as "pending" forever instead of
+    // "failing" - the same miscategorization the catch branch below guards
+    // against for a handler that throws.
+    await db.put(STORE_NAME, { ...entry, attempts: (entry.attempts ?? 0) + 1 }, key);
+    return { outcome: "failed", error };
+  }
+
+  inFlightEntryIds.add(entry.id);
+  try {
+    await handler(entry.payload);
+    // A no-op if another connection already deleted this exact key (the
+    // same entry, raced from another tab's drain, or discarded by this
+    // tab's own retry/discard panel while this handler call was in
+    // flight) - never a different record, since `key` came from this
+    // entry's own cursor/lookup step.
+    await db.delete(STORE_NAME, key);
+    return { outcome: "succeeded" };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    // Re-reads before writing the incremented attempt count, inside one
+    // readwrite transaction, so a concurrent discard that removed this
+    // entry while the handler was in flight stays removed - `db.put` on a
+    // key that no longer exists would otherwise recreate it from
+    // scratch, resurrecting something the carpenter explicitly deleted.
+    const tx = db.transaction(STORE_NAME, "readwrite");
+    const current = await tx.store.get(key);
+    if (current) {
+      // `?? 0` guards a pre-upgrade entry with no `attempts` field at all:
+      // `undefined + 1` is `NaN`, which would stay `NaN` forever and get
+      // read back by getQueueStatus's own `?? 0` fallback as pending, not
+      // failing - the exact miscategorization this field exists to avoid.
+      await tx.store.put({ ...current, attempts: (current.attempts ?? 0) + 1 }, key);
+    }
+    await tx.done;
+    return { outcome: "failed", error: message };
+  } finally {
+    inFlightEntryIds.delete(entry.id);
+  }
+}
+
 async function drainQueueOnce(handlers: Record<string, (payload: unknown) => Promise<void>>): Promise<DrainResult> {
   const db = await getDb();
 
@@ -199,34 +265,12 @@ async function drainQueueOnce(handlers: Record<string, (payload: unknown) => Pro
   const failed: { id: string; error: string }[] = [];
 
   for (const { key, entry } of pairs) {
-    const handler = handlers[entry.type];
-    if (!handler) {
-      failed.push({ id: entry.id, error: `No handler registered for queued action type "${entry.type}"` });
-      // Without this, an unrecognized-type entry's attempts never increments,
-      // so getQueueStatus reads it back as "pending" forever instead of
-      // "failing" - the same miscategorization the catch branch below guards
-      // against for a handler that throws.
-      await db.put(STORE_NAME, { ...entry, attempts: (entry.attempts ?? 0) + 1 }, key);
-      continue;
-    }
-    try {
-      await handler(entry.payload);
-      // A no-op if another connection's drain already deleted this exact
-      // key (same entry, raced from another tab) - never a different record,
-      // since `key` came from this entry's own cursor step above.
-      await db.delete(STORE_NAME, key);
-      succeeded.push(entry.id);
-    } catch (error) {
-      failed.push({ id: entry.id, error: error instanceof Error ? error.message : String(error) });
-      // Persist the incremented attempt count in place (same key, so this
-      // overwrites rather than duplicates the record) so getQueueStatus can
-      // later tell this entry apart from one still on its first attempt.
-      // `?? 0` guards a pre-upgrade entry with no `attempts` field at all:
-      // `undefined + 1` is `NaN`, which would stay `NaN` forever and get
-      // read back by getQueueStatus's own `?? 0` fallback as pending, not
-      // failing - the exact miscategorization this field exists to avoid.
-      await db.put(STORE_NAME, { ...entry, attempts: (entry.attempts ?? 0) + 1 }, key);
-    }
+    const result = await processEntry(db, key, entry, handlers[entry.type]);
+    if (result.outcome === "succeeded") succeeded.push(entry.id);
+    else if (result.outcome === "failed") failed.push({ id: entry.id, error: result.error });
+    // "skipped" (already being processed by a concurrent manual retry in
+    // this tab) is neither a success nor a failure - the entry is left
+    // exactly as it is for the next drain pass to pick up.
   }
 
   return { succeeded, failed };
@@ -276,11 +320,12 @@ export async function discardQueueEntry(id: string): Promise<void> {
   await db.delete(STORE_NAME, found.key);
 }
 
-// Replays exactly the one entry the carpenter chose to retry - same
-// per-entry success/failure handling as drainQueueOnce (delete on success,
-// persist an incremented `attempts` on failure), but scoped to a single id
-// instead of the whole store, so retrying one stuck entry never re-sends
-// any sibling entry that's unrelated to it.
+// Replays exactly the one entry the carpenter chose to retry - routed
+// through the same processEntry used by drainQueueOnce so a retry racing an
+// in-flight drain (or another retry) of this exact entry can never
+// double-invoke its handler, scoped to a single id instead of the whole
+// store so retrying one stuck entry never re-sends any sibling entry that's
+// unrelated to it.
 export async function retryQueueEntry(
   id: string,
   handlers: Record<string, (payload: unknown) => Promise<void>>
@@ -289,17 +334,10 @@ export async function retryQueueEntry(
   const found = await findEntryById(db, id);
   if (!found) return { ok: false, error: `Queued entry "${id}" not found` };
   const { key, entry } = found;
-  const handler = handlers[entry.type];
-  if (!handler) return { ok: false, error: `No handler registered for queued action type "${entry.type}"` };
-  try {
-    await handler(entry.payload);
-    await db.delete(STORE_NAME, key);
-    return { ok: true };
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    await db.put(STORE_NAME, { ...entry, attempts: (entry.attempts ?? 0) + 1 }, key);
-    return { ok: false, error: message };
-  }
+  const result = await processEntry(db, key, entry, handlers[entry.type]);
+  if (result.outcome === "succeeded") return { ok: true };
+  if (result.outcome === "failed") return { ok: false, error: result.error };
+  return { ok: false, error: "already in progress" };
 }
 
 export async function callOrQueue<T>(

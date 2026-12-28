@@ -2,6 +2,7 @@
 
 import { addNoteAction } from "@/app/(carpenter)/mine-projekter/[id]/noter/actions";
 import { queueAction } from "@/lib/offline-queue";
+import { generateId } from "@/lib/uuid";
 import { NoteList } from "@/components/projects/note-list";
 
 interface Note {
@@ -35,7 +36,7 @@ export function OfflineNoteList({
     // queued fallback below, so a retry of the queued entry can never create
     // a second note for this one attempt even if the live call's insert
     // actually succeeded server-side before the client saw it fail.
-    const idempotencyKey = crypto.randomUUID();
+    const idempotencyKey = generateId();
 
     if (navigator.onLine) {
       try {

@@ -84,4 +84,17 @@ describe("OfflineNoteList", () => {
     expect(queuedPayload.idempotencyKey).toBe(liveIdempotencyKey);
     expect(queuedPayload.idempotencyKey).toEqual(expect.any(String));
   });
+
+  it("still saves a note when online over an insecure context (plain HTTP via a LAN IP, where crypto.randomUUID is undefined)", async () => {
+    vi.stubGlobal("crypto", { getRandomValues: globalThis.crypto.getRandomValues.bind(globalThis.crypto) });
+    setOnline(true);
+    const serverNote = { id: 43, body: "Husk skruer", createdAt: new Date(), userName: "Mads Jensen" };
+    vi.mocked(addNoteAction).mockResolvedValue(serverNote);
+    renderList();
+
+    typeAndSubmit("Husk skruer");
+
+    expect(await screen.findByText("Husk skruer")).toBeInTheDocument();
+    vi.unstubAllGlobals();
+  });
 });
