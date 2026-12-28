@@ -201,4 +201,11 @@ describe("middleware config matcher", () => {
       expect(pattern).not.toContain("login");
     }
   });
+
+  it("excludes offline.html from the matcher, same as manifest.json and sw.js", async () => {
+    const { config } = await import("./middleware");
+    for (const pattern of config.matcher) {
+      expect(pattern).toContain("offline.html");
+    }
+  });
 });

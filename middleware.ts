@@ -138,6 +138,10 @@ export const config = {
   // this, both got redirected to /login (login-page HTML instead of the
   // real manifest JSON / SW script), so beforeinstallprompt could never
   // fire and the SW never registered - the whole PWA-installability
-  // feature was silently non-functional.
-  matcher: ["/((?!api|_next/static|_next/image|favicon.ico|icon.svg|logo.svg|manifest.json|sw.js).*)"],
+  // feature was silently non-functional. offline.html needs the same
+  // exclusion: the SW precaches it on install, which can happen while
+  // logged out (e.g. an update check on /login) - without this, that
+  // fetch gets redirected to /login and the offline fallback itself ends
+  // up precached as the wrong page.
+  matcher: ["/((?!api|_next/static|_next/image|favicon.ico|icon.svg|logo.svg|manifest.json|sw.js|offline.html).*)"],
 };
