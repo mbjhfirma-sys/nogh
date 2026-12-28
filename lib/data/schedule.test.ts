@@ -10,8 +10,9 @@ import {
   moveScheduleEntry,
   deleteScheduleEntry,
   getRecentScheduleActivity,
+  copyPreviousWeekSchedule,
 } from "./schedule";
-import { getProjectAssignees } from "./projects";
+import { getProjectAssignees, removeProjectAssignment } from "./projects";
 import type { AppSession } from "./session";
 
 const cleanupUsers: number[] = [];
@@ -163,6 +164,91 @@ describe("schedule data layer", () => {
   });
 });
 
+describe("copyPreviousWeekSchedule", () => {
+  const cleanupUsers: number[] = [];
+  const cleanupProjects: number[] = [];
+  const cleanupEntryIds: number[] = [];
+
+  afterEach(async () => {
+    for (const id of cleanupEntryIds.splice(0)) await db.delete(scheduleEntries).where(eq(scheduleEntries.id, id));
+    const projectIds = cleanupProjects.splice(0);
+    const userIds = cleanupUsers.splice(0);
+    await Promise.all(projectIds.map(deleteAllAssignmentsForProject));
+    await Promise.all(projectIds.map(deleteTestProject));
+    await Promise.all(userIds.map(deleteTestUser));
+  });
+
+  it("copies last week's entries into the target week, skips ones already there, and grants project access like createScheduleEntry does", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const carpenterA = await createTestUser({ role: "carpenter" });
+    cleanupUsers.push(carpenterA.id);
+    const carpenterB = await createTestUser({ role: "carpenter" });
+    cleanupUsers.push(carpenterB.id);
+    const project = await createTestProject();
+    cleanupProjects.push(project.id);
+
+    const prevEntry1 = await createScheduleEntry(ownerSession(owner), {
+      projectId: project.id,
+      userId: carpenterA.id,
+      date: "2026-10-05",
+      startTime: "07:00",
+      endTime: "15:00",
+    });
+    cleanupEntryIds.push(prevEntry1.id);
+    const prevEntry2 = await createScheduleEntry(ownerSession(owner), {
+      projectId: project.id,
+      userId: carpenterB.id,
+      date: "2026-10-06",
+      startTime: "07:00",
+      endTime: "15:00",
+    });
+    cleanupEntryIds.push(prevEntry2.id);
+
+    // Remove carpenterB's project access up front - copying (via
+    // createScheduleEntry's own ensureProjectAssignment) must never silently
+    // resurrect it, same invariant project-assignments.test.ts's "scheduling
+    // a removed carpenter" case already covers for createScheduleEntry itself.
+    await removeProjectAssignment(ownerSession(owner), project.id, carpenterB.id);
+
+    // Already present in the target week, identical to what copying would
+    // produce for carpenterA - must not be duplicated.
+    const alreadyThere = await createScheduleEntry(ownerSession(owner), {
+      projectId: project.id,
+      userId: carpenterA.id,
+      date: "2026-10-12",
+      startTime: "07:00",
+      endTime: "15:00",
+    });
+    cleanupEntryIds.push(alreadyThere.id);
+
+    const { created } = await copyPreviousWeekSchedule(ownerSession(owner), "2026-10-12");
+    cleanupEntryIds.push(...created.map((e) => e.id));
+
+    // Only carpenterB's entry was actually new - carpenterA's was already there.
+    expect(created).toHaveLength(1);
+    expect(created[0].userId).toBe(carpenterB.id);
+    expect(created[0].date).toBe("2026-10-13");
+
+    const targetWeek = await getWeekSchedule(ownerSession(owner), "2026-10-12");
+    expect(targetWeek.filter((e) => e.userId === carpenterA.id && e.date === "2026-10-12")).toHaveLength(1);
+    expect(targetWeek.some((e) => e.userId === carpenterB.id && e.date === "2026-10-13")).toBe(true);
+
+    // getProjectAssignees excludes soft-removed rows - the copy must leave
+    // carpenterB's removal exactly as-is, never resurrect it.
+    const assignees = await getProjectAssignees(ownerSession(owner), project.id);
+    expect(assignees.some((a) => a.id === carpenterB.id)).toBe(false);
+  });
+
+  it("returns an empty created list and creates nothing when there's nothing to copy", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+
+    const { created } = await copyPreviousWeekSchedule(ownerSession(owner), "2026-11-02");
+    expect(created).toEqual([]);
+  });
+});
+
 describe("organization isolation", () => {
   const cleanupUsers: number[] = [];
   const cleanupProjects: number[] = [];
@@ -280,5 +366,36 @@ describe("organization isolation", () => {
     const [unchanged] = await db.select().from(scheduleEntries).where(eq(scheduleEntries.id, entry.id));
     expect(unchanged.projectId).toBe(project.id);
     expect(unchanged.userId).toBe(carpenter.id);
+  });
+
+  it("copyPreviousWeekSchedule rejects a previous-week entry whose project belongs to another organization, and creates nothing", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const carpenter = await createTestUser({ role: "carpenter" });
+    cleanupUsers.push(carpenter.id);
+
+    const { projectB } = await createOrgBFixtures();
+
+    // Simulates corrupted data - a schedule_entries row stamped with the
+    // caller's own organizationId but pointing at a different organization's
+    // project - bypassing createScheduleEntry's own validation on purpose,
+    // to exercise copyPreviousWeekSchedule's own batched check directly.
+    const [corrupted] = await db
+      .insert(scheduleEntries)
+      .values({
+        organizationId: owner.organizationId,
+        projectId: projectB.id,
+        userId: carpenter.id,
+        date: "2026-10-05",
+        startTime: "07:00",
+        endTime: "15:00",
+      })
+      .returning();
+    cleanupEntryIds.push(corrupted.id);
+
+    await expect(copyPreviousWeekSchedule(ownerSession(owner), "2026-10-12")).rejects.toThrow("Not authorized");
+
+    const nextWeek = await getWeekSchedule(ownerSession(owner), "2026-10-12");
+    expect(nextWeek).toHaveLength(0);
   });
 });
