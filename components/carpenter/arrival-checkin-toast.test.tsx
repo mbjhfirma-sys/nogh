@@ -8,6 +8,9 @@ import { ToastProvider } from "@/components/ui/toast";
 import { ArrivalCheckinToast } from "./arrival-checkin-toast";
 import { saveMyDayEntriesAction } from "@/app/(carpenter)/hjem/actions";
 import { clearQueue, queueAction } from "@/lib/offline-queue";
+import { copenhagenDateString } from "@/lib/time";
+
+const TODAY = copenhagenDateString(new Date());
 
 const refresh = vi.fn();
 vi.mock("next/navigation", () => ({
@@ -24,7 +27,7 @@ const farAway = { lat: 0, lng: 0 };
 function renderToast(overrides: Partial<React.ComponentProps<typeof ArrivalCheckinToast>> = {}) {
   return render(
     <ToastProvider>
-      <ArrivalCheckinToast candidates={[candidate]} savedEntries={[]} date="2026-12-27" {...overrides} />
+      <ArrivalCheckinToast candidates={[candidate]} savedEntries={[]} date={TODAY} {...overrides} />
     </ToastProvider>
   );
 }
@@ -115,7 +118,7 @@ describe("ArrivalCheckinToast", () => {
           { projectId: 2, hours: 3 },
           { projectId: 1, hours: 1 },
         ],
-        "2026-12-27"
+        TODAY
       )
     );
     expect(refresh).toHaveBeenCalled();
@@ -135,8 +138,8 @@ describe("ArrivalCheckinToast", () => {
   it("merges into a still-queued same-day save instead of the stale savedEntries prop, when one exists", async () => {
     await queueAction(
       "saveMyDayEntries",
-      { items: [{ projectId: 5, hours: 2 }], date: "2026-12-27" },
-      { supersedeKey: "saveMyDayEntries:2026-12-27" }
+      { items: [{ projectId: 5, hours: 2 }], date: TODAY },
+      { supersedeKey: `saveMyDayEntries:${TODAY}` }
     );
     stubGeolocation();
     // The stale prop still claims projectId 2 - the queued state (projectId
@@ -152,7 +155,7 @@ describe("ArrivalCheckinToast", () => {
           { projectId: 5, hours: 2 },
           { projectId: 1, hours: 1 },
         ],
-        "2026-12-27"
+        TODAY
       )
     );
   });
@@ -167,5 +170,22 @@ describe("ArrivalCheckinToast", () => {
     });
 
     expect(await screen.findByText(/1 time registreret på Villavej 12/)).toBeInTheDocument();
+  });
+
+  it("declines to check in and shows an error toast when the rendered page is a different calendar day than today (final-review finding C1)", async () => {
+    stubGeolocation();
+    // A service-worker-cached page from a prior day: `date` was baked into
+    // the server-rendered HTML then, not now - writing against it would log
+    // the GPS check-in under the wrong day.
+    renderToast({ date: "2020-01-01" });
+
+    act(() => successCallback(makePosition(candidate)));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Tilføj/ }));
+    });
+
+    expect(saveMyDayEntriesAction).not.toHaveBeenCalled();
+    expect(await screen.findByText(/forældet/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Jeg er ankommet til/)).not.toBeInTheDocument();
   });
 });

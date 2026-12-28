@@ -36,6 +36,15 @@ interface TallyCardProps {
    * usage never passes it) - Mine Timer's past-day edit view passes its
    * specific date explicitly, and every "i dag" label below reflects that. */
   date?: string;
+  /** The day the server rendered this snapshot, "YYYY-MM-DD". Only
+   * meaningful when `date` is omitted (Hjem's implicit-"today" usage): if
+   * the live client date has moved past this - e.g. the service worker
+   * served this page from an overnight-stale offline cache - `savedEntries`
+   * is yesterday's snapshot, and saving would whole-day-replace *today's*
+   * real entries with an edit set built from it. Mine Timer's explicit
+   * past-day view never passes this - it isn't implicitly "today", so
+   * there's no drift to detect. Final-review finding C1. */
+  renderedOn?: string;
 }
 
 const SHORT_DATE = new Intl.DateTimeFormat("da-DK", { day: "numeric", month: "short" });
@@ -77,13 +86,16 @@ export function TallyCard({
   openExtraWorkCases,
   defaultEntry,
   date,
+  renderedOn,
 }: TallyCardProps) {
   const router = useRouter();
   const { showToast } = useToast();
   const [isPending, startTransition] = useTransition();
 
-  const isToday = date == null || date === copenhagenDateString(new Date());
+  const liveToday = copenhagenDateString(new Date());
+  const isToday = date == null || date === liveToday;
   const dayLabel = isToday ? "i dag" : formatShortDate(date);
+  const isStale = date == null && renderedOn != null && renderedOn !== liveToday;
 
   const catalog: CatalogItem[] = [
     ...myProjects.map((p) => ({ key: keyOf(p.id, null), projectId: p.id, extraWorkCaseId: null, name: p.name, sub: "Projekt" })),
@@ -132,7 +144,7 @@ export function TallyCard({
   // saved entry brings total to 0, but that removal still needs to reach
   // the server - disabling Save at that point would strand it as a
   // local-only change that reappears next time the page loads.
-  const canSave = total > 0 || savedRows.length > 0;
+  const canSave = !isStale && (total > 0 || savedRows.length > 0);
 
   function addItem(item: CatalogItem) {
     setRows((prev) => [...prev, { ...item, hours: 1 }]);
@@ -153,6 +165,7 @@ export function TallyCard({
   }
 
   function handleSave() {
+    if (isStale) return;
     const items = rows
       .filter((r) => r.hours > 0)
       .map((r) => (r.extraWorkCaseId != null ? { extraWorkCaseId: r.extraWorkCaseId, hours: r.hours } : { projectId: r.projectId!, hours: r.hours }));
@@ -347,6 +360,12 @@ export function TallyCard({
           <span className="material-symbols-outlined text-[18px]">add</span>
           Vælg projekt eller opgave
         </button>
+      )}
+
+      {isStale && (
+        <p className="font-label-md text-label-md text-error">
+          Siden er forældet - genindlæs appen for at se og gemme dagens timer.
+        </p>
       )}
 
       <button type="button" disabled={!canSave || isPending} onClick={handleSave} className={PRIMARY_BUTTON}>

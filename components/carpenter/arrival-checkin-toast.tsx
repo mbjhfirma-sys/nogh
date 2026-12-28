@@ -7,6 +7,7 @@ import { saveMyDayEntriesAction } from "@/app/(carpenter)/hjem/actions";
 import { callOrQueue, getQueuedPayloadBySupersedeKey } from "@/lib/offline-queue";
 import { findArrivalMatch, type CheckinCandidate } from "@/lib/geolocation-checkin";
 import type { DayEntryInput } from "@/lib/data/time-entries";
+import { copenhagenDateString } from "@/lib/time";
 
 type SavedEntry = { projectId: number | null; extraWorkCaseId: number | null; name: string; hours: number };
 type Match = { projectId: number; projectName: string };
@@ -61,6 +62,16 @@ export function ArrivalCheckinToast({ candidates, savedEntries, date }: ArrivalC
 
   async function handleAccept() {
     const current = match!;
+    // `date` was baked into the server-rendered HTML at render time. A page
+    // served from an overnight-stale offline cache (final-review finding
+    // C1) still carries that old value, which would otherwise log this GPS
+    // check-in under the wrong calendar day - decline rather than guess.
+    if (date !== copenhagenDateString(new Date())) {
+      showToast("Siden er forældet - genindlæs appen for at tjekke ind", "error");
+      dismissedProjectIdRef.current = current.projectId;
+      setMatch(null);
+      return;
+    }
     const supersedeKey = `saveMyDayEntries:${date}`;
     // Merge against the latest not-yet-synced state if one is queued, not the
     // stale server snapshot `savedEntries` was loaded with - otherwise an

@@ -144,6 +144,7 @@ export default async function CarpenterHomePage() {
         myProjects={myProjects}
         openExtraWorkCases={openExtraWorkCases}
         defaultEntry={resolveDefaultDayEntry(status.scheduledProjects)}
+        renderedOn={today}
       />
 
       <GlanceStats

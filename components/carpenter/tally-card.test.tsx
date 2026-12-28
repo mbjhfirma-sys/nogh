@@ -264,4 +264,32 @@ describe("TallyCard", () => {
     expect(screen.getAllByText("4,5t")).toHaveLength(2);
     expect(screen.getByRole("button", { name: "Gem timer for i dag" })).not.toBeDisabled();
   });
+
+  describe("stale cached page (final-review finding C1)", () => {
+    const YESTERDAY = "2020-01-01";
+
+    it("disables Gem timer and warns when renderedOn is a different calendar day than the live client date", () => {
+      renderCard({ defaultEntry: { projectId: 1, hours: 4 }, renderedOn: YESTERDAY });
+      expect(screen.getByRole("button", { name: "Gem timer for i dag" })).toBeDisabled();
+      expect(screen.getByText(/forældet/i)).toBeInTheDocument();
+    });
+
+    it("never calls saveMyDayEntriesAction even if Save is clicked while stale", () => {
+      renderCard({ defaultEntry: { projectId: 1, hours: 4 }, renderedOn: YESTERDAY });
+      fireEvent.click(screen.getByRole("button", { name: "Gem timer for i dag" }));
+      expect(saveMyDayEntriesAction).not.toHaveBeenCalled();
+    });
+
+    it("does not warn when renderedOn matches today", () => {
+      renderCard({ defaultEntry: { projectId: 1, hours: 4 }, renderedOn: TODAY });
+      expect(screen.getByRole("button", { name: "Gem timer for i dag" })).not.toBeDisabled();
+      expect(screen.queryByText(/forældet/i)).not.toBeInTheDocument();
+    });
+
+    it("does not warn when renderedOn is omitted (unknown render time - existing behavior preserved)", () => {
+      renderCard({ defaultEntry: { projectId: 1, hours: 4 } });
+      expect(screen.getByRole("button", { name: "Gem timer for i dag" })).not.toBeDisabled();
+      expect(screen.queryByText(/forældet/i)).not.toBeInTheDocument();
+    });
+  });
 });
