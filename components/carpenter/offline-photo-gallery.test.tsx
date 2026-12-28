@@ -109,4 +109,47 @@ describe("OfflinePhotoGallery", () => {
     const [, formData] = vi.mocked(uploadPhotoAction).mock.calls[0];
     expect((formData as FormData).getAll("file")).toHaveLength(1);
   });
+
+  describe("idempotencyKey (final-review finding I3)", () => {
+    it("gives each queued file its own idempotencyKey", async () => {
+      setOnline(false);
+      render(<OfflinePhotoGallery projectId={10} photos={[]} />);
+      filesToUpload = [new File(["a"], "a.jpg", { type: "image/jpeg" }), new File(["b"], "b.jpg", { type: "image/jpeg" })];
+
+      await triggerUpload(10);
+
+      const entries = await listQueueEntries();
+      const keys = entries.map((e) => (e.payload as { idempotencyKey: string }).idempotencyKey);
+      expect(keys.every((k) => typeof k === "string" && k.length > 0)).toBe(true);
+      expect(new Set(keys).size).toBe(2);
+    });
+
+    it("forwards the same idempotencyKey to uploadPhotoAction on every retry of one entry", async () => {
+      setOnline(false);
+      render(<OfflinePhotoGallery projectId={11} photos={[]} />);
+      filesToUpload = [new File(["a"], "a.jpg", { type: "image/jpeg" })];
+      await triggerUpload(11);
+      const [entry] = await listQueueEntries();
+
+      const handlers = {
+        uploadPhoto: async (payload: unknown) => {
+          const { projectId, file, note, tag, idempotencyKey } = payload as {
+            projectId: number;
+            file: File;
+            note: string | null;
+            tag: string | null;
+            idempotencyKey: string;
+          };
+          await uploadPhotoAction(projectId, buildPhotoFormData({ files: [file], note, tag, idempotencyKey }));
+        },
+      };
+      vi.mocked(uploadPhotoAction).mockRejectedValueOnce(new Error("lost response"));
+      await retryQueueEntry(entry.id, handlers);
+      await retryQueueEntry(entry.id, handlers);
+
+      const keys = vi.mocked(uploadPhotoAction).mock.calls.map(([, formData]) => (formData as FormData).get("idempotencyKey"));
+      expect(keys[0]).toBe(keys[1]);
+      expect(keys[0]).toBeTruthy();
+    });
+  });
 });

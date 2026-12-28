@@ -3,6 +3,7 @@
 import type { ComponentProps } from "react";
 import { uploadPhotoAction } from "@/app/(carpenter)/mine-projekter/[id]/kvalitetssikring/actions";
 import { queueAction } from "@/lib/offline-queue";
+import { generateId } from "@/lib/uuid";
 import { PhotoGallery } from "@/components/projects/photo-gallery";
 
 export interface QueuedUploadPhotoPayload {
@@ -10,6 +11,11 @@ export interface QueuedUploadPhotoPayload {
   file: File;
   note: string | null;
   tag: string | null;
+  // Generated once when the entry is queued (see handleUpload below) and
+  // reused on every retry of this same entry - lets a retry of an upload
+  // whose success response was lost (final-review finding I3) return the
+  // original photo instead of inserting a duplicate.
+  idempotencyKey: string;
 }
 
 /**
@@ -21,11 +27,22 @@ export interface QueuedUploadPhotoPayload {
  * natively, no base64) rather than a live FormData instance, which isn't
  * structured-clone-able and so can't be put into IndexedDB at all.
  */
-export function buildPhotoFormData({ files, note, tag }: { files: File[]; note: string | null; tag: string | null }): FormData {
+export function buildPhotoFormData({
+  files,
+  note,
+  tag,
+  idempotencyKey,
+}: {
+  files: File[];
+  note: string | null;
+  tag: string | null;
+  idempotencyKey?: string;
+}): FormData {
   const formData = new FormData();
   for (const file of files) formData.append("file", file);
   if (note) formData.append("note", note);
   if (tag) formData.append("tag", tag);
+  if (idempotencyKey) formData.append("idempotencyKey", idempotencyKey);
   return formData;
 }
 
@@ -60,7 +77,7 @@ export function OfflinePhotoGallery({
     // entry holds, never a sibling that already succeeded and was removed
     // from the queue by an earlier attempt.
     for (const file of files) {
-      await queueAction("uploadPhoto", { projectId, file, note, tag });
+      await queueAction("uploadPhoto", { projectId, file, note, tag, idempotencyKey: generateId() });
     }
   }
 

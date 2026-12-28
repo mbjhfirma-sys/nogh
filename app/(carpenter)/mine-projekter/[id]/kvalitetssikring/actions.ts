@@ -22,6 +22,10 @@ export async function uploadPhotoAction(projectId: number, formData: FormData) {
   const files = formData.getAll("file").filter((f): f is File => f instanceof File && f.size > 0);
   const note = formData.get("note") as string | null;
   const { taskId, extraWorkCaseId } = parseTag(formData.get("tag") as string | null);
+  // Set only by the carpenter offline-queue path (components/carpenter/offline-photo-gallery.tsx),
+  // which always submits exactly one file per call - a batch upload from
+  // the live multi-file picker never sets this.
+  const idempotencyKey = formData.get("idempotencyKey") as string | null;
 
   if (files.length === 0) {
     throw new Error("Vælg et billede");
@@ -45,7 +49,12 @@ export async function uploadPhotoAction(projectId: number, formData: FormData) {
       access: "public",
       contentType,
     });
-    await createProjectPhoto(session, projectId, { blobUrl: blob.url, note: note || undefined, taskId, extraWorkCaseId });
+    await createProjectPhoto(
+      session,
+      projectId,
+      { blobUrl: blob.url, note: note || undefined, taskId, extraWorkCaseId },
+      idempotencyKey ?? undefined
+    );
   }
 
   revalidatePath(`/mine-projekter/${projectId}/kvalitetssikring`);

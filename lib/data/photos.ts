@@ -55,7 +55,8 @@ export async function listProjectPhotos(session: AppSession, projectId: number, 
 export async function createProjectPhoto(
   session: AppSession,
   projectId: number,
-  data: { blobUrl: string; note?: string; taskId?: number; extraWorkCaseId?: number }
+  data: { blobUrl: string; note?: string; taskId?: number; extraWorkCaseId?: number },
+  idempotencyKey?: string
 ) {
   await getProjectDetail(session, projectId);
 
@@ -90,7 +91,7 @@ export async function createProjectPhoto(
     }
   }
 
-  const [photo] = await db
+  const [inserted] = await db
     .insert(projectPhotos)
     .values({
       organizationId: session.user.organizationId,
@@ -100,9 +101,20 @@ export async function createProjectPhoto(
       note: data.note,
       taskId: data.taskId,
       extraWorkCaseId: data.extraWorkCaseId,
+      idempotencyKey,
     })
+    .onConflictDoNothing({ target: projectPhotos.idempotencyKey })
     .returning();
-  return photo;
+  if (inserted) return inserted;
+  // A conflict only happens when idempotencyKey was set and already
+  // matched an existing row (a retry replaying a queued upload whose
+  // success response was lost - final-review finding I3) - return that
+  // original row instead of silently returning nothing.
+  const [existing] = await db
+    .select()
+    .from(projectPhotos)
+    .where(and(eq(projectPhotos.idempotencyKey, idempotencyKey!), eq(projectPhotos.organizationId, session.user.organizationId)));
+  return existing;
 }
 
 // Checking the item's owning checklist status, not the photo's own - a photo

@@ -36,6 +36,66 @@ function sessionFor(user: { id: number; role: "owner" | "carpenter"; organizatio
   return { user: { id: user.id, role: user.role, organizationId: user.organizationId } };
 }
 
+describe("idempotencyKey (offline-queue photo upload replay, final-review finding I3)", () => {
+  const cleanupUsers: number[] = [];
+  const cleanupProjects: number[] = [];
+
+  afterEach(async () => {
+    const projectIds = cleanupProjects.splice(0);
+    await Promise.all(projectIds.map(deleteAllPhotosForProject));
+    await Promise.all(projectIds.map(deleteTestProject));
+    await Promise.all(cleanupUsers.splice(0).map(deleteTestUser));
+  });
+
+  async function setup() {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const project = await createTestProject({ organizationId: owner.organizationId, name: "Idempotency test project" });
+    cleanupProjects.push(project.id);
+    return { owner, project };
+  }
+
+  it("a fresh idempotencyKey inserts a new photo as usual", async () => {
+    const { owner, project } = await setup();
+
+    const photo = await createProjectPhoto(sessionFor(owner), project.id, { blobUrl: "https://blob.test/a.jpg" }, "photo-key-1");
+
+    const photos = await listProjectPhotos(sessionFor(owner), project.id);
+    expect(photos.map((p) => p.id)).toEqual([photo.id]);
+  });
+
+  it("replaying the same idempotencyKey returns the original photo instead of inserting a second one", async () => {
+    const { owner, project } = await setup();
+
+    const first = await createProjectPhoto(sessionFor(owner), project.id, { blobUrl: "https://blob.test/a.jpg" }, "photo-key-replay");
+    const replayed = await createProjectPhoto(sessionFor(owner), project.id, { blobUrl: "https://blob.test/a.jpg" }, "photo-key-replay");
+
+    expect(replayed.id).toBe(first.id);
+    const photos = await listProjectPhotos(sessionFor(owner), project.id);
+    expect(photos.length).toBe(1);
+  });
+
+  it("omitting idempotencyKey still inserts normally (existing behavior unaffected)", async () => {
+    const { owner, project } = await setup();
+
+    await createProjectPhoto(sessionFor(owner), project.id, { blobUrl: "https://blob.test/a.jpg" });
+    await createProjectPhoto(sessionFor(owner), project.id, { blobUrl: "https://blob.test/b.jpg" });
+
+    const photos = await listProjectPhotos(sessionFor(owner), project.id);
+    expect(photos.length).toBe(2);
+  });
+
+  it("two different idempotencyKeys on the same project both insert, independently", async () => {
+    const { owner, project } = await setup();
+
+    await createProjectPhoto(sessionFor(owner), project.id, { blobUrl: "https://blob.test/a.jpg" }, "photo-key-a");
+    await createProjectPhoto(sessionFor(owner), project.id, { blobUrl: "https://blob.test/b.jpg" }, "photo-key-b");
+
+    const photos = await listProjectPhotos(sessionFor(owner), project.id);
+    expect(photos.length).toBe(2);
+  });
+});
+
 describe("createProjectPhoto", () => {
   it("tags a photo to a task on the same project", async () => {
     const owner = await createTestUser({ role: "owner" });

@@ -472,6 +472,14 @@ export const projectPhotos = pgTable("project_photos", {
   // "before" (deviation) photo it resolves - one-directional by
   // convention, so "is this deviation fixed" is a simple reverse lookup.
   pairedPhotoId: integer("paired_photo_id").references((): AnyPgColumn => projectPhotos.id, { onDelete: "set null" }),
+  // Client-generated (crypto.randomUUID()/lib/uuid.ts's fallback), set only
+  // by the carpenter offline-queue path (components/carpenter/offline-photo-gallery.tsx) -
+  // null for every other caller. A unique column doesn't conflict on null,
+  // so ordinary uploads are unaffected. Lets a retry of a queued upload
+  // whose response was lost after the server already committed (final-
+  // review finding I3) return the original row instead of inserting a
+  // second one - same pattern as projectNotes.idempotencyKey.
+  idempotencyKey: text("idempotency_key").unique(),
 });
 
 export const projectDocuments = pgTable("project_documents", {

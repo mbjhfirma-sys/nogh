@@ -71,6 +71,7 @@ const basePhoto: ProjectPhoto = {
   qaStatus: "ok",
   checklistItemId: 1,
   pairedPhotoId: null,
+  idempotencyKey: null,
 };
 
 beforeEach(() => {
