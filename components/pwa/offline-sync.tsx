@@ -14,6 +14,17 @@ import { clearShellCache } from "@/lib/shell-cache";
 // their own session - see the user-switch check in OfflineSync below.
 const LAST_USER_ID_KEY = "offline-queue-last-user-id";
 
+// A queued action sits at `attempts: 0` ("pending", not "failing") until
+// its first replay attempt. callOrQueue's online-fallback path (a live
+// save that reported navigator.onLine=true but still threw, e.g. a flaky
+// connection) can add one of these at any time, not just on a genuine
+// online/offline transition or page load - without a periodic retry, it
+// would otherwise sit there until the next real connectivity flip or
+// reload, which could be never (final-review finding I4). A real network
+// drain, unlike sync-status-badge.tsx's local IndexedDB-only status poll,
+// so this interval is deliberately longer than that one's 5s.
+export const DRAIN_POLL_INTERVAL_MS = 30000;
+
 /**
  * The one shared handler map for every queued action type across the app.
  * A single `online` listener (below) drains all of it, so a queued action
@@ -94,9 +105,13 @@ export function OfflineSync({ userId }: OfflineSyncProps) {
     // the service worker, same graceful-degradation pattern as the other
     // components in components/pwa/.
     navigator.serviceWorker?.addEventListener("message", handleServiceWorkerMessage);
+    const interval = setInterval(() => {
+      if (navigator.onLine) drain();
+    }, DRAIN_POLL_INTERVAL_MS);
     return () => {
       window.removeEventListener("online", drain);
       navigator.serviceWorker?.removeEventListener("message", handleServiceWorkerMessage);
+      clearInterval(interval);
     };
   }, [userId]);
 

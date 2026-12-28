@@ -6,7 +6,7 @@ import { describe, it, expect, afterEach, vi } from "vitest";
 import { render, cleanup, waitFor } from "@testing-library/react";
 import { clearQueue, getQueueLength, queueAction } from "@/lib/offline-queue";
 import { SHELL_CACHE_NAME } from "@/lib/shell-cache";
-import { OfflineSync } from "./offline-sync";
+import { OfflineSync, DRAIN_POLL_INTERVAL_MS } from "./offline-sync";
 
 const addNoteAction = vi.fn().mockResolvedValue(undefined);
 vi.mock("@/app/(carpenter)/hjem/actions", () => ({
@@ -43,6 +43,30 @@ describe("OfflineSync", () => {
 
     await waitFor(() => expect(addNoteAction).toHaveBeenCalledWith(1, "Husk skruer", undefined));
     await waitFor(async () => expect(await getQueueLength()).toBe(0));
+  });
+
+  it("registers a periodic poll that retries a note queued via the online-fallback path with no further online/offline transition (final-review finding I4)", async () => {
+    const setIntervalSpy = vi.spyOn(window, "setInterval");
+    localStorage.setItem(LAST_USER_ID_KEY, "42");
+    setOnline(true);
+
+    render(<OfflineSync userId="42" />);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    // Queued *after* mount, simulating the online-fallback path (a live
+    // save that reported navigator.onLine=true but still threw) rather
+    // than something already queued before this component ever mounted -
+    // the existing mount-time drain above would otherwise mask this gap.
+    await queueAction("addNote", { projectId: 1, body: "Husk skruer" });
+    expect(addNoteAction).not.toHaveBeenCalled();
+
+    // Invokes the registered interval's own callback directly rather than
+    // waiting out real time or fighting fake timers against fake-indexeddb's
+    // own internal scheduling, which deadlocks the two against each other.
+    const poll = setIntervalSpy.mock.calls.find(([, delay]) => delay === DRAIN_POLL_INTERVAL_MS)?.[0] as (() => void) | undefined;
+    expect(poll).toBeTypeOf("function");
+    poll!();
+
+    await waitFor(() => expect(addNoteAction).toHaveBeenCalledWith(1, "Husk skruer", undefined));
   });
 
   it("does not drain on mount when offline", async () => {
