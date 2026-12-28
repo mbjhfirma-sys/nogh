@@ -6,6 +6,7 @@ import { addNoteAction } from "@/app/(carpenter)/mine-projekter/[id]/noter/actio
 import { uploadPhotoAction } from "@/app/(carpenter)/mine-projekter/[id]/kvalitetssikring/actions";
 import { buildPhotoFormData, type QueuedUploadPhotoPayload } from "@/components/carpenter/offline-photo-gallery";
 import { clearQueue, drainQueue } from "@/lib/offline-queue";
+import { clearShellCache } from "@/lib/shell-cache";
 
 // IndexedDB persists per-browser-origin across logout/login. On a shared
 // device, a second carpenter logging in must never have the first
@@ -65,13 +66,15 @@ export function OfflineSync({ userId }: OfflineSyncProps) {
     async function clearQueueOnUserSwitchThenDrain() {
       const lastUserId = localStorage.getItem(LAST_USER_ID_KEY);
       if (lastUserId !== null && lastUserId !== userId) {
-        await clearQueue();
         // public/sw.js's shell cache (added for the offline-cold-start fix)
-        // holds this browser's most recently rendered pages - on a shared
-        // device, a second carpenter logging in must never have the first
-        // carpenter's cached pages served to them offline, same reasoning
-        // as clearing the IndexedDB queue just above.
-        navigator.serviceWorker?.controller?.postMessage({ type: "clear-shell-cache" });
+        // holds this browser's most recently rendered carpenter pages - on a
+        // shared device, a second carpenter logging in must never have the
+        // first carpenter's cached pages served to them offline, same
+        // reasoning as clearing the IndexedDB queue just above. Awaited
+        // directly via the Cache Storage API rather than posted to the
+        // service worker's controller, which is null on an uncontrolled
+        // page and would silently skip the clear forever.
+        await Promise.all([clearQueue(), clearShellCache()]);
       }
       localStorage.setItem(LAST_USER_ID_KEY, userId);
 

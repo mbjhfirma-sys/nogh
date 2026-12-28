@@ -5,6 +5,7 @@ import "fake-indexeddb/auto";
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { render, cleanup, waitFor } from "@testing-library/react";
 import { clearQueue, getQueueLength, queueAction } from "@/lib/offline-queue";
+import { SHELL_CACHE_NAME } from "@/lib/shell-cache";
 import { OfflineSync } from "./offline-sync";
 
 const addNoteAction = vi.fn().mockResolvedValue(undefined);
@@ -80,37 +81,33 @@ describe("OfflineSync", () => {
     expect(await getQueueLength()).toBe(1);
   });
 
-  it("tells the active service worker to clear its shell cache on a detected user switch, alongside clearing the queue", async () => {
-    const postMessage = vi.fn();
-    Object.defineProperty(navigator, "serviceWorker", {
-      value: { controller: { postMessage }, addEventListener: vi.fn(), removeEventListener: vi.fn() },
-      configurable: true,
-    });
+  it("clears its shell cache directly on a detected user switch, alongside clearing the queue", async () => {
+    const deleteMock = vi.fn().mockResolvedValue(true);
+    Object.defineProperty(globalThis, "caches", { value: { delete: deleteMock }, configurable: true });
     localStorage.setItem(LAST_USER_ID_KEY, "1");
     setOnline(false);
 
     render(<OfflineSync userId="2" />);
 
-    await waitFor(() => expect(postMessage).toHaveBeenCalledWith({ type: "clear-shell-cache" }));
+    await waitFor(() => expect(deleteMock).toHaveBeenCalledWith(SHELL_CACHE_NAME));
 
-    delete (navigator as { serviceWorker?: unknown }).serviceWorker;
+    // @ts-expect-error - cleaning up the test-only stub.
+    delete globalThis.caches;
   });
 
-  it("does not message the service worker when the user did not switch", async () => {
-    const postMessage = vi.fn();
-    Object.defineProperty(navigator, "serviceWorker", {
-      value: { controller: { postMessage }, addEventListener: vi.fn(), removeEventListener: vi.fn() },
-      configurable: true,
-    });
+  it("does not clear the shell cache when the user did not switch", async () => {
+    const deleteMock = vi.fn().mockResolvedValue(true);
+    Object.defineProperty(globalThis, "caches", { value: { delete: deleteMock }, configurable: true });
     localStorage.setItem(LAST_USER_ID_KEY, "2");
     setOnline(false);
 
     render(<OfflineSync userId="2" />);
 
     await new Promise((resolve) => setTimeout(resolve, 10));
-    expect(postMessage).not.toHaveBeenCalled();
+    expect(deleteMock).not.toHaveBeenCalled();
 
-    delete (navigator as { serviceWorker?: unknown }).serviceWorker;
+    // @ts-expect-error - cleaning up the test-only stub.
+    delete globalThis.caches;
   });
 
   it("does not clear the queue on the very first run (no stored last-user-id yet), and stores the id", async () => {

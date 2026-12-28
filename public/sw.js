@@ -4,24 +4,58 @@
 // still open a previously-visited page instead of failing outright.
 //
 // Caching strategy (see docs/superpowers/plans/2026-12-28-mobile-offline-capture-followups.md
-// Task 6 for the full reasoning):
-// - Navigations (full-page loads): network-first, caching each successful,
-//   non-redirected, same-origin response by its URL into SHELL_CACHE; on a
-//   network failure, serve the most recent cached response for that exact
-//   URL, or the precached OFFLINE_URL if nothing was ever cached for it.
-//   A cached navigation response was only ever stored after a real
-//   successful (non-redirected - i.e. never bounced to /login) fetch, so
-//   serving it back offline performs no new authorization decision and
-//   reveals nothing a live request wouldn't already have.
+// Task 6 for the full reasoning, and its final-review fix pass, finding C2,
+// for why navigation caching is scoped to carpenter routes only):
+// - Navigations (full-page loads) to a carpenter route: network-first,
+//   caching each successful, non-redirected, same-origin response by its
+//   URL into SHELL_CACHE; on a network failure, serve the most recent
+//   cached response for that exact URL, or the precached OFFLINE_URL if
+//   nothing was ever cached for it. A cached navigation response was only
+//   ever stored after a real successful (non-redirected - i.e. never
+//   bounced to /login) fetch, so serving it back offline performs no new
+//   authorization decision and reveals nothing a live request wouldn't
+//   already have.
+// - Navigations to any other route (owner pages, /login, marketing pages):
+//   never cached, never served from cache - always a plain network fetch,
+//   the same behavior the browser would have with no service worker at
+//   all. This service worker is registered from the carpenter layout, but
+//   because it's installed at root scope it still receives fetch events
+//   for every route on the origin - without this split, an owner's
+//   authenticated page would get cached under the same shell this file
+//   clears on a *carpenter* user switch, and nothing clears it on a
+//   carpenter-to-owner-and-back switch (OfflineSync, which detects that,
+//   is mounted only in the carpenter layout and never runs for an owner
+//   session) - letting a later offline visitor see a previous owner's
+//   cached page with the server-side auth check bypassed entirely, since
+//   there's no network round trip to redirect when serving from cache.
 // - Other same-origin GET requests (_next/static, icons, manifest, fonts):
-//   stale-while-revalidate into STATIC_CACHE.
+//   stale-while-revalidate into STATIC_CACHE, regardless of route - these
+//   carry no per-user authenticated content, so sharing them between an
+//   owner and a carpenter session is fine.
 // - Non-GET requests and cross-origin requests (Vercel Blob images, Pusher)
 //   are never intercepted - they always go straight to the network.
-const CACHE_VERSION = "v1";
+const CACHE_VERSION = "v2";
 const SHELL_CACHE = `carpenter-shell-${CACHE_VERSION}`;
 const STATIC_CACHE = `static-assets-${CACHE_VERSION}`;
 const OFFLINE_URL = "/offline.html";
 const CURRENT_CACHES = [SHELL_CACHE, STATIC_CACHE];
+
+// Keep in sync with middleware.ts's CARPENTER_PREFIXES by hand - this file
+// is a plain static script (no build step), so it can't import that list.
+const CARPENTER_PREFIXES = [
+  "/hjem",
+  "/mit-kalender",
+  "/mine-projekter",
+  "/mine-timer",
+  "/mine-materialer",
+  "/mine-beskeder",
+  "/mine-kontakter",
+  "/mine-indstillinger",
+];
+
+function isCarpenterRoute(pathname) {
+  return CARPENTER_PREFIXES.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
+}
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -86,23 +120,12 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== self.location.origin) return;
 
   if (request.mode === "navigate") {
-    event.respondWith(networkFirstShell(request));
+    event.respondWith(isCarpenterRoute(url.pathname) ? networkFirstShell(request) : fetch(request));
     return;
   }
 
   if (url.pathname.startsWith("/_next/static/") || STATIC_ASSET_PATTERN.test(url.pathname)) {
     event.respondWith(staleWhileRevalidate(request));
-  }
-});
-
-// Posted by components/pwa/offline-sync.tsx when it detects a different
-// carpenter has logged in on this browser (shared-device case) - clears the
-// shell cache so the new carpenter's offline cold start can never render a
-// page cached under the previous carpenter's session. Mirrors that same
-// component's IndexedDB queue clearing on a user switch.
-self.addEventListener("message", (event) => {
-  if (event.data?.type === "clear-shell-cache") {
-    event.waitUntil(caches.delete(SHELL_CACHE));
   }
 });
 
