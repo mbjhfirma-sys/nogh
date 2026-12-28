@@ -48,6 +48,7 @@ export type Customer = {
   phone: string | null;
   discountPercent: number | null;
   discountNote: string | null;
+  paymentTermsDays: number | null;
   createdAt: Date;
 };
 
@@ -99,6 +100,7 @@ export async function createCustomer(
     phone?: string;
     discountPercent?: number;
     discountNote?: string;
+    paymentTermsDays?: number;
   }
 ): Promise<Customer> {
   requireOwner(session);
@@ -116,6 +118,7 @@ export async function createCustomer(
       phone: data.phone,
       discountPercent: data.discountPercent,
       discountNote: data.discountNote,
+      paymentTermsDays: data.paymentTermsDays,
     })
     .returning();
   return created;
@@ -133,6 +136,7 @@ export async function updateCustomer(
     phone: string | null;
     discountPercent: number | null;
     discountNote: string | null;
+    paymentTermsDays: number | null;
   }>
 ): Promise<Customer> {
   requireOwner(session);

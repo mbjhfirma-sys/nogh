@@ -114,7 +114,14 @@ describe("customers data layer", () => {
     const owner = await createTestUser({ role: "owner" });
     cleanupUsers.push(owner.id);
     const session = ownerSession(owner);
-    const filled = { cvr: "12345678", email: "a@b.dk", phone: "12345678", discountPercent: 10, discountNote: "Fast" };
+    const filled = {
+      cvr: "12345678",
+      email: "a@b.dk",
+      phone: "12345678",
+      discountPercent: 10,
+      discountNote: "Fast",
+      paymentTermsDays: 30,
+    };
     const customer = await createCustomer(session, { type: "business", name: "Ryddes", ...filled });
     cleanupCustomers.push(customer.id);
     const contact = await createCustomerContact(session, customer.id, { name: "Bo", title: "Chef", email: "bo@b.dk" });
@@ -123,7 +130,14 @@ describe("customers data layer", () => {
     await updateCustomer(session, customer.id, { type: "business", cvr: undefined, phone: undefined });
     expect(await getCustomerDetail(session, customer.id)).toMatchObject(filled);
 
-    const cleared = { cvr: null, email: null, phone: null, discountPercent: null, discountNote: null };
+    const cleared = {
+      cvr: null,
+      email: null,
+      phone: null,
+      discountPercent: null,
+      discountNote: null,
+      paymentTermsDays: null,
+    };
     await updateCustomer(session, customer.id, cleared);
     await updateCustomerContact(session, contact.id, { title: null, email: null });
     await updateCustomerAddress(session, address.id, { label: null, ean: null });

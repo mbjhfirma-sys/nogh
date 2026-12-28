@@ -69,6 +69,7 @@ export default async function CustomerDetailPage({ params }: { params: Promise<{
           phone={detail.phone}
           discountPercent={detail.discountPercent}
           discountNote={detail.discountNote}
+          paymentTermsDays={detail.paymentTermsDays}
         />
       </div>
 
@@ -90,6 +91,10 @@ export default async function CustomerDetailPage({ params }: { params: Promise<{
             <div>
               <span className="text-on-surface-variant">Rabat: </span>
               {detail.discountPercent != null ? `${detail.discountPercent}%` : "Ingen rabat"}
+            </div>
+            <div>
+              <span className="text-on-surface-variant">Betalingsbetingelser: </span>
+              {detail.paymentTermsDays ?? 14} dage
             </div>
             {detail.discountNote && (
               <div>

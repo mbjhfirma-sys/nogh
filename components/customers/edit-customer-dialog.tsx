@@ -16,6 +16,7 @@ export function EditCustomerDialog({
   phone,
   discountPercent,
   discountNote,
+  paymentTermsDays,
 }: {
   customerId: number;
   type: "private" | "business";
@@ -25,6 +26,7 @@ export function EditCustomerDialog({
   phone: string | null;
   discountPercent: number | null;
   discountNote: string | null;
+  paymentTermsDays: number | null;
 }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -99,6 +101,18 @@ export function EditCustomerDialog({
                   <label className="block font-label-md text-label-md text-on-surface-variant mb-1">Rabatnote</label>
                   <Input name="discountNote" defaultValue={discountNote ?? ""} />
                 </div>
+              </div>
+              <div>
+                <label className="block font-label-md text-label-md text-on-surface-variant mb-1">
+                  Betalingsbetingelser (dage)
+                </label>
+                <Input
+                  name="paymentTermsDays"
+                  type="number"
+                  min={1}
+                  step="1"
+                  defaultValue={paymentTermsDays ?? ""}
+                />
               </div>
               {error && <p className="font-body-md text-body-md text-error">{error}</p>}
               <div className="flex justify-end gap-2 pt-2">

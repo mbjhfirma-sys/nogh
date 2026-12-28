@@ -36,9 +36,9 @@ export function parseCreateProjectInput(formData: FormData) {
 export const updateProjectSchema = z.object({
   name: z.string().min(1, "Navn er påkrævet"),
   address: z.string().min(1, "Adresse er påkrævet"),
-  description: z.string().optional(),
-  startDate: z.string().optional(),
-  endDate: z.string().optional(),
+  description: z.string().nullable().optional(),
+  startDate: z.string().nullable().optional(),
+  endDate: z.string().nullable().optional(),
   customerId: z.coerce.number().nullable().optional(),
   customerAddressId: z.coerce.number().nullable().optional(),
 });
@@ -58,9 +58,9 @@ export function parseUpdateProjectInput(formData: FormData) {
   return updateProjectSchema.safeParse({
     name: formData.get("name"),
     address: formData.get("address"),
-    description: formData.get("description") || undefined,
-    startDate: formData.get("startDate") || undefined,
-    endDate: formData.get("endDate") || undefined,
+    description: clearableField(formData, "description"),
+    startDate: clearableField(formData, "startDate"),
+    endDate: clearableField(formData, "endDate"),
     customerId: clearableField(formData, "customerId"),
     customerAddressId: clearableField(formData, "customerAddressId"),
   });

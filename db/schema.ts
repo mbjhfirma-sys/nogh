@@ -136,6 +136,9 @@ export const customers = pgTable("customers", {
   // Customer-level discount. Null = no discount. Percent as a real (e.g. 10 = 10%).
   discountPercent: real("discount_percent"),
   discountNote: text("discount_note"),
+  // Net payment days. Null = use the platform default (14, applied where an
+  // invoice's due date is computed - see lib/data/invoices.ts's sendInvoice).
+  paymentTermsDays: integer("payment_terms_days"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 

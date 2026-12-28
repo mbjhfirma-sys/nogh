@@ -150,4 +150,38 @@ describe("parseUpdateProjectInput", () => {
     const result = parseUpdateProjectInput(formDataFrom({ ...base, customerId: "3", customerAddressId: "7" }));
     expect(result.success && result.data).toMatchObject({ customerId: 3, customerAddressId: 7 });
   });
+
+  it("maps a blank description/startDate/endDate to null, so the update clears them", () => {
+    const result = parseUpdateProjectInput(
+      formDataFrom({ ...base, description: "", startDate: "", endDate: "" }),
+    );
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.data.description).toBeNull();
+      expect(result.data.startDate).toBeNull();
+      expect(result.data.endDate).toBeNull();
+    }
+  });
+
+  it("leaves description/startDate/endDate undefined when they aren't submitted at all", () => {
+    const result = parseUpdateProjectInput(formDataFrom(base));
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.data.description).toBeUndefined();
+      expect(result.data.startDate).toBeUndefined();
+      expect(result.data.endDate).toBeUndefined();
+    }
+  });
+
+  it("keeps a non-blank description/startDate/endDate as submitted", () => {
+    const result = parseUpdateProjectInput(
+      formDataFrom({ ...base, description: "Ny beskrivelse", startDate: "2026-01-01", endDate: "2026-06-30" }),
+    );
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.data.description).toBe("Ny beskrivelse");
+      expect(result.data.startDate).toBe("2026-01-01");
+      expect(result.data.endDate).toBe("2026-06-30");
+    }
+  });
 });

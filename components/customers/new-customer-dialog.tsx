@@ -129,6 +129,12 @@ export function NewCustomerDialog() {
                   <Input name="discountNote" />
                 </div>
               </div>
+              <div>
+                <label className="block font-label-md text-label-md text-on-surface-variant mb-1">
+                  Betalingsbetingelser (dage)
+                </label>
+                <Input name="paymentTermsDays" type="number" min={1} step="1" defaultValue={14} />
+              </div>
               {error && <p className="font-body-md text-body-md text-error">{error}</p>}
               <div className="flex justify-end gap-2 pt-2">
                 <Button

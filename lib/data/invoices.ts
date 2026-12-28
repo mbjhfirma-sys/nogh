@@ -455,7 +455,7 @@ export async function sendInvoice(session: AppSession, id: number): Promise<Invo
   if (lineItems.length === 0) throw new Error("Fakturaen har ingen linjer");
 
   const [customer] = await db
-    .select({ name: customers.name, email: customers.email })
+    .select({ name: customers.name, email: customers.email, paymentTermsDays: customers.paymentTermsDays })
     .from(customers)
     .where(and(eq(customers.id, invoice.customerId), eq(customers.organizationId, organizationId)))
     .limit(1);
@@ -468,8 +468,9 @@ export async function sendInvoice(session: AppSession, id: number): Promise<Invo
   // millisecond arithmetic on an instant - the latter is off by a day
   // whenever the 14-day window crosses a DST transition (see CLAUDE.md's
   // Timezone Convention: this is the same UTC-vs-Copenhagen-local bug class
-  // that has already produced three real bugs in this repo).
-  const dueAt = addDays(issuedAt, 14);
+  // that has already produced three real bugs in this repo). 14 is the
+  // platform default, used when the customer has no paymentTermsDays set.
+  const dueAt = addDays(issuedAt, customer?.paymentTermsDays ?? 14);
 
   const pdf = await renderInvoicePdf({
     invoice: { invoiceNumber: invoice.invoiceNumber, issuedAt, dueAt },

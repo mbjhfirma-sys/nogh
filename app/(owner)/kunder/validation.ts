@@ -16,6 +16,7 @@ export const createCustomerSchema = z.object({
     .max(100, "Rabat skal være mellem 0 og 100")
     .optional(),
   discountNote: z.string().trim().optional(),
+  paymentTermsDays: z.coerce.number().int().positive("Betalingsbetingelser skal være et positivt antal dage").optional(),
 });
 
 export function parseCreateCustomerInput(formData: FormData) {
@@ -27,6 +28,7 @@ export function parseCreateCustomerInput(formData: FormData) {
     phone: formData.get("phone") || undefined,
     discountPercent: formData.get("discountPercent") || undefined,
     discountNote: formData.get("discountNote") || undefined,
+    paymentTermsDays: formData.get("paymentTermsDays") || undefined,
   });
 }
 
@@ -36,6 +38,7 @@ export const updateCustomerSchema = createCustomerSchema.extend({
   phone: createCustomerSchema.shape.phone.nullable(),
   discountPercent: createCustomerSchema.shape.discountPercent.nullable(),
   discountNote: createCustomerSchema.shape.discountNote.nullable(),
+  paymentTermsDays: createCustomerSchema.shape.paymentTermsDays.nullable(),
 });
 
 /**
@@ -58,5 +61,6 @@ export function parseUpdateCustomerInput(formData: FormData) {
     phone: clearableField(formData, "phone"),
     discountPercent: clearableField(formData, "discountPercent"),
     discountNote: clearableField(formData, "discountNote"),
+    paymentTermsDays: clearableField(formData, "paymentTermsDays"),
   });
 }

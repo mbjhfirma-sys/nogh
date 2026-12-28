@@ -22,15 +22,28 @@ const WEBHOOK_URL_SSRF = "Webhook-URL skal bruge https og må ikke pege på en i
 const WEBHOOK_EVENT_TYPES_REQUIRED = "Vælg mindst én hændelsestype.";
 const WEBHOOK_EVENT_TYPE_INVALID = "Ugyldig hændelsestype.";
 
+// Matches an IPv4-mapped IPv6 literal and captures the embedded IPv4
+// address in whichever form it comes in: dotted (`::ffff:a.b.c.d`) or the
+// WHATWG URL host serializer's own canonical hex-group form
+// (`::ffff:xxxx:yyyy` - it does not preserve dotted notation), either
+// compressed or the zero-padded full form. Without this, an embedded
+// 169.254.169.254 (the cloud-metadata-endpoint SSRF target) slips past both
+// the plain-IPv4 and the colon-based checks below, since its first
+// colon-group is empty.
+const IPV4_MAPPED_IPV6_DOTTED = /^(?:[0:]*:)?ffff:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/i;
+const IPV4_MAPPED_IPV6_HEX = /^(?:[0:]*:)?ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i;
+
 /**
  * A reasonable, non-exhaustive check for a hostname that is itself a
  * loopback/private/link-local literal - DNS rebinding (a hostname that
  * *resolves* to one of these at request time) is a known, accepted gap,
- * not solved here. `new URL(...)`'s own `.hostname` getter already strips
- * the brackets from an IPv6 literal, so neither branch below needs to.
+ * not solved here. `new URL(...)`'s own `.hostname` getter keeps the
+ * brackets around an IPv6 literal (verified against this runtime's URL
+ * parser, despite what's commonly assumed) - stripped here, up front, so
+ * every check below runs against the bare address either way.
  */
 function isPrivateOrLocalHostname(hostname: string): boolean {
-  const lower = hostname.toLowerCase();
+  const lower = hostname.toLowerCase().replace(/^\[(.*)\]$/, "$1");
   if (lower === "localhost" || lower === "::1") return true;
 
   const ipv4 = lower.match(/^(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/);
@@ -46,6 +59,16 @@ function isPrivateOrLocalHostname(hostname: string): boolean {
   }
 
   if (lower.includes(":")) {
+    const mappedDotted = lower.match(IPV4_MAPPED_IPV6_DOTTED);
+    if (mappedDotted) return isPrivateOrLocalHostname(mappedDotted[1]);
+
+    const mappedHex = lower.match(IPV4_MAPPED_IPV6_HEX);
+    if (mappedHex) {
+      const hi = parseInt(mappedHex[1], 16);
+      const lo = parseInt(mappedHex[2], 16);
+      return isPrivateOrLocalHostname(`${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`);
+    }
+
     const firstGroup = lower.split(":")[0];
     if (/^f[cd]/.test(firstGroup)) return true; // fc00::/7 unique local
     if (/^fe[89ab]/.test(firstGroup)) return true; // fe80::/10 link-local

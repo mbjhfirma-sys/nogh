@@ -764,6 +764,37 @@ describe("updateProject", () => {
       updateProject(sessionFor(owner), project.id, { name: "New Name", address: "" })
     ).rejects.toThrow("Adresse er påkrævet");
   });
+
+  it("clears description/startDate/endDate when explicitly set to null, and leaves them as-is when omitted", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const project = await createTestProject({ name: "Name", address: "Address 1" });
+    cleanupProjects.push(project.id);
+
+    await updateProject(sessionFor(owner), project.id, {
+      name: "Name",
+      address: "Address 1",
+      description: "Some description",
+      startDate: "2026-01-01",
+      endDate: "2026-06-30",
+    });
+
+    const untouched = await updateProject(sessionFor(owner), project.id, { name: "Name", address: "Address 1" });
+    expect(untouched.description).toBe("Some description");
+    expect(untouched.startDate).toBe("2026-01-01");
+    expect(untouched.endDate).toBe("2026-06-30");
+
+    const cleared = await updateProject(sessionFor(owner), project.id, {
+      name: "Name",
+      address: "Address 1",
+      description: null,
+      startDate: null,
+      endDate: null,
+    });
+    expect(cleared.description).toBeNull();
+    expect(cleared.startDate).toBeNull();
+    expect(cleared.endDate).toBeNull();
+  });
 });
 
 describe("updateProjectTarget", () => {

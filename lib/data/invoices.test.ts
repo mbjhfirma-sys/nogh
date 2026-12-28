@@ -622,6 +622,16 @@ describe("sendInvoice", () => {
     await expect(sendInvoice(carpenterSession(owner), invoice.id)).rejects.toThrow("Not authorized");
   });
 
+  it("uses the customer's paymentTermsDays for dueAt when set, falling back to 14 when it's null", async () => {
+    const { owner, customer, invoice } = await setupSendableInvoice();
+    await db.update(customers).set({ paymentTermsDays: 30 }).where(eq(customers.id, customer.id));
+    const { sendInvoice } = await importMockedSendInvoice({ ok: true, providerMessageId: "msg-terms" });
+
+    const updated = await sendInvoice(ownerSession(owner), invoice.id);
+    expect(updated.issuedAt).not.toBeNull();
+    expect(updated.dueAt).toBe(addDays(updated.issuedAt!, 30));
+  });
+
   it("computes dueAt as 14 calendar days later, not 336 raw hours later, across Denmark's spring DST transition", async () => {
     const { owner, invoice } = await setupSendableInvoice();
     const { sendInvoice } = await importMockedSendInvoice({ ok: true, providerMessageId: "msg-dst" });

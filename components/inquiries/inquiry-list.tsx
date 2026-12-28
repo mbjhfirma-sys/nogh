@@ -61,7 +61,7 @@ export function InquiryList({
   const { showToast } = useToast();
   const router = useRouter();
 
-  async function handleStatusChange(inquiryId: number, status: "closed") {
+  async function handleStatusChange(inquiryId: number, status: "closed" | "contacted") {
     setPendingInquiryId(inquiryId);
     try {
       const result = await updateInquiryStatusAction(inquiryId, status);
@@ -69,7 +69,7 @@ export function InquiryList({
         showToast(result.error, "error");
       } else {
         setComposerInquiryId((current) => (current === inquiryId ? null : current));
-        showToast("Henvendelse markeret som lukket");
+        showToast(status === "closed" ? "Henvendelse markeret som lukket" : "Henvendelse genåbnet");
       }
     } finally {
       setPendingInquiryId(null);
@@ -213,6 +213,16 @@ export function InquiryList({
                             ? `Opfølgning: ${formatCopenhagenDayLabel(inquiry.followUpAt)}`
                             : "Ingen opfølgningsdato"}
                         </p>
+                        {!canFollowUp && (
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            disabled={pendingInquiryId === inquiry.id}
+                            onClick={() => handleStatusChange(inquiry.id, "contacted")}
+                          >
+                            Genåbn
+                          </Button>
+                        )}
                         {canFollowUp && (
                           <div className="flex flex-wrap items-center justify-end gap-2">
                             {inquiry.customerId === null && (

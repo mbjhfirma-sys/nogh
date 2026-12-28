@@ -330,6 +330,13 @@
       "when": 1798418208000,
       "tag": "0046_sticky_ultimatum",
       "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1798456714039,
+      "tag": "0047_cloudy_the_phantom",
+      "breakpoints": true
     }
   ]
 }

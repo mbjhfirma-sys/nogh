@@ -86,6 +86,7 @@ const baseCustomer: CustomerDetail = {
   phone: null,
   discountPercent: null,
   discountNote: null,
+  paymentTermsDays: null,
   createdAt: new Date(),
   contacts: [],
   addresses: [],

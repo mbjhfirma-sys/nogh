@@ -21,7 +21,7 @@ vi.mock("@/app/(owner)/henvendelser/actions", () => ({
   linkInquiryToCustomerAction: vi.fn(),
 }));
 
-const testCustomer: Customer = { id: 9, organizationId: 1, type: "private", name: "Mette", cvr: null, email: null, phone: null, discountPercent: null, discountNote: null, createdAt: new Date() };
+const testCustomer: Customer = { id: 9, organizationId: 1, type: "private", name: "Mette", cvr: null, email: null, phone: null, discountPercent: null, discountNote: null, paymentTermsDays: null, createdAt: new Date() };
 
 function renderInquiry(status: CustomerInquiry["status"], overrides: Partial<CustomerInquiry> = {}) {
   const inquiry = {
@@ -66,6 +66,23 @@ describe("InquiryList status buttons", () => {
   it("offers no status buttons on an inquiry that is already closed", () => {
     renderInquiry("closed");
     expect(screen.queryByText("Markér som lukket")).not.toBeInTheDocument();
+  });
+
+  it("offers a Genåbn button on a closed inquiry, reopening it to contacted", async () => {
+    renderInquiry("closed");
+    fireEvent.click(screen.getByText("Genåbn"));
+    await waitFor(() => expect(updateInquiryStatusAction).toHaveBeenCalledWith(5, "contacted"));
+    await waitFor(() => expect(showToast).toHaveBeenCalledWith("Henvendelse genåbnet"));
+  });
+
+  it("offers a Genåbn button on a converted inquiry", () => {
+    renderInquiry("converted", { customerId: 9 });
+    expect(screen.getByText("Genåbn")).toBeInTheDocument();
+  });
+
+  it("offers no Genåbn button on a non-terminal-status inquiry", () => {
+    renderInquiry("contacted");
+    expect(screen.queryByText("Genåbn")).not.toBeInTheDocument();
   });
 
   it("shows the quoted status badge", () => {

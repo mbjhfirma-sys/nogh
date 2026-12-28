@@ -118,6 +118,28 @@ describe("webhooks data layer", () => {
       ).rejects.toThrow();
     });
 
+    it("rejects https://[::ffff:169.254.169.254]/... (an IPv4-mapped IPv6 literal for the cloud-metadata endpoint)", async () => {
+      const owner = await createTestUser({ role: "owner" });
+      cleanupUsers.push(owner.id);
+      await expect(
+        createWebhookSubscription(ownerSession(owner), {
+          url: "https://[::ffff:169.254.169.254]/hooks",
+          eventTypes: ["quote.accepted"],
+        })
+      ).rejects.toThrow();
+    });
+
+    it("accepts a legitimate public IPv6 literal", async () => {
+      const owner = await createTestUser({ role: "owner" });
+      cleanupUsers.push(owner.id);
+      const { subscription } = await createWebhookSubscription(ownerSession(owner), {
+        url: "https://[2001:4860:4860::8888]/hooks",
+        eventTypes: ["quote.accepted"],
+      });
+      cleanupSubscriptions.push(subscription.id);
+      expect(subscription.url).toBe("https://[2001:4860:4860::8888]/hooks");
+    });
+
     it("accepts a valid https URL with a known event type", async () => {
       const owner = await createTestUser({ role: "owner" });
       cleanupUsers.push(owner.id);

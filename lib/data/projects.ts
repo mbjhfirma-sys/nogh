@@ -1243,9 +1243,11 @@ export async function updateProject(
   data: {
     name: string;
     address: string;
-    description?: string;
-    startDate?: string;
-    endDate?: string;
+    // null clears each; undefined leaves it as it is - same convention as
+    // customerId/customerAddressId below.
+    description?: string | null;
+    startDate?: string | null;
+    endDate?: string | null;
     // null unlinks; undefined leaves the current link as it is.
     customerId?: number | null;
     customerAddressId?: number | null;
