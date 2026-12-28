@@ -68,8 +68,13 @@ export async function bulkImportInquiries(
     });
   }
 
-  if (toInsert.length > 0) {
-    await db.insert(customerInquiries).values(toInsert);
+  // Chunked: same reasoning (and 6-bound-params-per-row shape) as
+  // lib/data/catalog-import.ts's own bulkImportCatalogItems - a single
+  // multi-row INSERT here hits Postgres's 65,535-bound-parameter-per-
+  // statement limit at 10,923 rows when every optional column is filled in.
+  const CHUNK_SIZE = 1000;
+  for (let start = 0; start < toInsert.length; start += CHUNK_SIZE) {
+    await db.insert(customerInquiries).values(toInsert.slice(start, start + CHUNK_SIZE));
   }
 
   return { created: toInsert.length, failures };

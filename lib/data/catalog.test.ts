@@ -10,6 +10,7 @@ import {
   deleteCatalogItem,
   effectivePrice,
   findBestPriceAcrossSuppliers,
+  findBestPricesAcrossSuppliers,
 } from "./catalog";
 import { createQuote } from "./quotes";
 import type { AppSession } from "./session";
@@ -209,6 +210,69 @@ describe("findBestPriceAcrossSuppliers", () => {
     cleanupUsers.push(carpenter.id);
 
     await expect(findBestPriceAcrossSuppliers(carpenterSession(carpenter), "X")).rejects.toThrow("Not authorized");
+  });
+});
+
+describe("findBestPricesAcrossSuppliers", () => {
+  it("resolves each name independently in one batched call, and only within the caller's own organization", async () => {
+    const [orgB] = await db.insert(organizations).values({ name: "Org B (catalog.test batched best-price)" }).returning();
+    cleanupOrgs.push(orgB.id);
+
+    const ownerA = await createTestUser({ role: "owner" });
+    cleanupUsers.push(ownerA.id);
+    const ownerB = await createTestUser({ role: "owner", organizationId: orgB.id });
+    cleanupUsers.push(ownerB.id);
+    const supplierA = await createSupplier(ownerSession(ownerA), { name: "Supplier A" });
+    const supplierB = await createSupplier(ownerSession(ownerB), { name: "Supplier B" });
+
+    const suffix = Math.random().toString(36).slice(2, 10);
+    const nameOwnedByA = `Batched-best-price-A-${suffix}`;
+    const nameOwnedByB = `Batched-best-price-B-${suffix}`;
+
+    try {
+      await createCatalogItem(ownerSession(ownerA), { supplierId: supplierA.id, name: nameOwnedByA, unitPrice: 100 });
+      await createCatalogItem(ownerSession(ownerB), { supplierId: supplierB.id, name: nameOwnedByB, unitPrice: 50 });
+
+      const results = await findBestPricesAcrossSuppliers(ownerSession(ownerA), [nameOwnedByA, nameOwnedByB]);
+
+      const matchesForA = results.get(nameOwnedByA)!;
+      expect(matchesForA).toHaveLength(1);
+      expect(matchesForA[0].supplierName).toBe("Supplier A");
+
+      // Org B's own matching item must not leak into org A's batched lookup,
+      // even though both names were searched in the same call.
+      expect(results.get(nameOwnedByB)).toEqual([]);
+    } finally {
+      await deleteSupplier(ownerSession(ownerA), supplierA.id);
+      await deleteSupplier(ownerSession(ownerB), supplierB.id);
+    }
+  });
+
+  it("normalizes by whitespace/case, and resolves two different original search strings that share a normalized key to the same matches", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const supplier = await createSupplier(ownerSession(owner), { name: "Supplier" });
+    const itemName = `Batched-best-price-case-${Math.random().toString(36).slice(2, 10)}`;
+    const differentlyCasedQuery = ` ${itemName.toUpperCase()} `;
+
+    try {
+      await createCatalogItem(ownerSession(owner), { supplierId: supplier.id, name: itemName, unitPrice: 100 });
+
+      const results = await findBestPricesAcrossSuppliers(ownerSession(owner), [itemName, differentlyCasedQuery]);
+
+      expect(results.get(itemName)).toHaveLength(1);
+      expect(results.get(differentlyCasedQuery)).toHaveLength(1);
+      expect(results.get(itemName)![0].catalogItemId).toBe(results.get(differentlyCasedQuery)![0].catalogItemId);
+    } finally {
+      await deleteSupplier(ownerSession(owner), supplier.id);
+    }
+  });
+
+  it("rejects a non-owner session", async () => {
+    const carpenter = await createTestUser({ role: "carpenter" });
+    cleanupUsers.push(carpenter.id);
+
+    await expect(findBestPricesAcrossSuppliers(carpenterSession(carpenter), ["X"])).rejects.toThrow("Not authorized");
   });
 });
 

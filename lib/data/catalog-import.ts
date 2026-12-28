@@ -85,8 +85,13 @@ export async function bulkImportCatalogItems(
     });
   }
 
-  if (toInsert.length > 0) {
-    await db.insert(supplierCatalogItems).values(toInsert);
+  // Chunked: a single multi-row INSERT for this row shape (6 bound params
+  // per row) hits Postgres's 65,535-bound-parameter-per-statement limit at
+  // 10,923 rows - a realistic count for a supplier's full price list CSV.
+  // 1,000 rows/chunk (6,000 params) leaves a wide margin.
+  const CHUNK_SIZE = 1000;
+  for (let start = 0; start < toInsert.length; start += CHUNK_SIZE) {
+    await db.insert(supplierCatalogItems).values(toInsert.slice(start, start + CHUNK_SIZE));
   }
 
   return { created: toInsert.length, failures };
