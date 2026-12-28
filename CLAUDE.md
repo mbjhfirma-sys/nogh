@@ -310,22 +310,22 @@ tightly:
 
 Phases 1–5 above predate this repo's split into a multi-tenant platform (see
 the top of this file) and describe Normann & Hansen's original single-tenant
-tool. The three phases below are this platform's own, built on top of it:
+tool. Everything below is this platform's own, built on top of it, and all
+of it is merged to `main`:
 
 **Organizations foundation — built:** every table gained an `organization_id`
 column and every `lib/data` function an organization-scoped authorization
 check, on top of the owner/carpenter roles from Phase 1 (a cross-tenant
 isolation test suite, `lib/data/cross-tenant-isolation.test.ts`, is this
 migration's backstop); email login replaced username login; a redesigned
-sidebar (`components/sidebar-v2.tsx`) and dashboard landed alongside it. Not
-yet merged to `main` — still its own branch/worktree.
+sidebar (`components/sidebar-v2.tsx`) and dashboard landed alongside it.
 
 **Customers foundation — built:** a customer record (contacts, addresses,
 notes), a `henvendelser` (inquiries) pipeline with follow-up tracking and
 overdue flagging, CVR company lookup (cvrapi.dk) and Excel customer import,
 real email/SMS sending (Resend/GatewayAPI) with delivery-status webhooks, and
 linking a `projects` row to a customer/address. Built on top of organizations
-foundation; not yet merged to `main`.
+foundation.
 
 **Tilbud foundation — built:** the quote ("tilbud") lifecycle — draft → sent →
 accepted/rejected (`quotes.status`), with versioning (`createNewVersion`) and
@@ -337,14 +337,57 @@ attached (`sendQuote`) and overdue follow-up reminders (`sendQuoteFollowUp`,
 at `/tilbud-svar/[token]` (no session — scoped entirely by the `accessToken`
 column's own DB-uniqueness), whose acceptance converts the quote into a real
 project. The owner's quote list highlights quotes overdue for follow-up.
-Built on top of customers foundation; not yet merged to `main`.
+Built on top of customers foundation.
 
-**Not built yet:** payment terms on a customer record (a spec goal, explicitly
-deferred pending the owner's decision on scope); the `xlsx` package's two
-known advisories are unresolved (accept the risk, or swap parsers — owner's
-call); reopening a converted/closed inquiry from the UI; clearing a project's
-description/start/end date (only customer/address clearing was built).
-Otherwise nothing scoped beyond this — future work would need its own spec.
+**Phases A–K — built:** the Byggers.com-parity roadmap (strategy doc:
+`docs/superpowers/specs/2026-12-26-platform-feature-roadmap-design.md`).
+Granular team permissions (role matrix, per-area rights, economy-visibility
+toggle, effective-dated cost rate + overhead); quote upgrades (AI-assisted
+drafting from past line items, view tracking, visual templates, grouped
+line-item sections); leads-pipeline enrichment (win probability, priority,
+expected close date, bulk import, real lead→quote conversion); scheduling's
+proactive conflict warning in the shift create/edit dialog
+(`hasOverlappingEntry`); the QA/photo tab upgrade (AI-derived checklists,
+deviation tagging, before/after pairing, version-locking, e-signature);
+materials supplier-catalog with best-price lookup and purchase orders;
+supplier-invoice AP automation (review-queue CRUD; OCR/auto-match scope per
+its own design doc); invoicing & accounting sync (generate from quote or
+project, PDF/send, reminder escalation via `app/api/cron/invoice-reminders`,
+public token page `/faktura-svar/[token]`); mobile offline-first capture
+(installable PWA, offline queue for hours/notes/photos, GPS-triggered
+arrival check-in, sync-status badge — plus a follow-up pass adding
+retry/discard UI, an offline fallback for notes, and app-shell caching for a
+fully offline cold start); payroll export (`/loeneksport`, normal/overtime
+split, CSV); and integrations (API keys, public REST read API under
+`/api/v1`, outbound webhooks with signed delivery/retry/auto-disable, an
+Integrationer owner UI).
+
+**Not built yet:**
+- Google Calendar two-way sync, a formal Zapier app listing, and Meta Ads
+  lead import — deliberately out of scope: each needs an external developer
+  account/OAuth setup only the owner can create (Google Cloud, a Zapier
+  partner review, a Meta for Developers app). The public API + webhooks
+  already cover most of what Zapier would add.
+- An SMS invoice-reminder channel and an `invoices` endpoint +
+  `invoice.paid` webhook event on the public API — both were scoped for the
+  integrations phase but skipped at build time.
+- Online payments on the customer-facing invoice page — invoicing tracks
+  paid/outstanding/overdue, but there is no payment gateway/checkout flow;
+  deliberately not built (owner's call).
+- A residual SSRF gap in the webhook URL validator
+  (`lib/data/webhooks.ts`'s `isPrivateOrLocalHostname`): an IPv4-mapped
+  IPv6 literal bypasses the private-IP check.
+- Payment terms on a customer record; the `xlsx` package's two known
+  advisories, unresolved; reopening a converted/closed inquiry from the UI;
+  clearing a project's description/start/end date (only customer/address
+  clearing was built).
+- Marketplace, the "Byggepladsen" community/gamification ladder, a website
+  builder, and standalone reviews — deliberately not phased: a different
+  business model (consumer/network-effect platform) than workforce/project
+  management software; revisit only if that strategy changes.
+- Migrating Normann & Hansen's own production data onto this platform —
+  explicitly the last step, only once everything else is built and the
+  owner is satisfied with it.
 
 Scope and design for Phases 1–3 live in
 `docs/superpowers/specs/2026-08-31-normann-hansen-phase1-design.md` and
