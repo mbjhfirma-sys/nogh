@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { db } from "@/db";
-import { invoices, invoiceLineItems, quotes, quoteLineItems, projects, timeEntries, materialRequests, supplierCatalogItems, organizations, customers, customerContacts, customerCommunications, userCostRates } from "@/db/schema";
+import { invoices, invoiceLineItems, quotes, quoteLineItems, projects, timeEntries, materialRequests, supplierCatalogItems, purchaseOrders, purchaseOrderLineItems, organizations, customers, customerContacts, customerCommunications, userCostRates } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { createTestUser, createTestProject, createTestCustomer, deleteTestUser, deleteTestProject, deleteTestCustomer, deleteTestWebhookSubscription } from "@/db/test-helpers";
 import { listInvoices, getInvoice, markInvoicePaid, voidInvoice, generateInvoiceFromQuote, generateInvoiceFromProject, getInvoicesNeedingReminder } from "./invoices";
@@ -19,6 +19,7 @@ const cleanupQuotes: number[] = [];
 const cleanupSuppliers: { session: AppSession; id: number }[] = [];
 const cleanupCatalogItems: number[] = [];
 const cleanupMaterialRequests: number[] = [];
+const cleanupPurchaseOrders: number[] = [];
 const cleanupOrgs: number[] = [];
 const cleanupSubscriptions: number[] = [];
 
@@ -47,6 +48,10 @@ afterEach(async () => {
     await db.delete(quotes).where(eq(quotes.id, id));
   }
   for (const id of cleanupMaterialRequests.splice(0)) await db.delete(materialRequests).where(eq(materialRequests.id, id));
+  // Deleted before cleanupSuppliers below: purchaseOrders.supplierId has no
+  // onDelete action, so deleteSupplier rejects a supplier that still has a
+  // purchase order (see lib/data/suppliers.ts). Cascades to its line items.
+  for (const id of cleanupPurchaseOrders.splice(0)) await db.delete(purchaseOrders).where(eq(purchaseOrders.id, id));
   for (const id of cleanupCatalogItems.splice(0)) await db.delete(supplierCatalogItems).where(eq(supplierCatalogItems.id, id));
   for (const { session, id } of cleanupSuppliers.splice(0)) await deleteSupplier(session, id);
   for (const id of cleanupUsers) await db.delete(userCostRates).where(eq(userCostRates.userId, id));
@@ -496,6 +501,32 @@ describe("generateInvoiceFromProject", () => {
     expect(hoursLines[0].costPricePerUnit).toBe(300);
   });
 
+  it("resolves each billable entry's cost rate against its own carpenter's history, not another carpenter's, when batching lookups across multiple carpenters", async () => {
+    const { owner, project } = await setupProject();
+    await updateBillingRates(ownerSession(owner), { defaultHourlyBillingRate: 450, defaultMaterialMarkupPercent: 10 });
+    const carpenterA = await createTestUser({ role: "carpenter", organizationId: owner.organizationId });
+    cleanupUsers.push(carpenterA.id);
+    const carpenterB = await createTestUser({ role: "carpenter", organizationId: owner.organizationId });
+    cleanupUsers.push(carpenterB.id);
+    await db.insert(userCostRates).values({ userId: carpenterA.id, hourlyCostRate: 250, overheadPercent: 0, effectiveFrom: "2020-01-01" });
+    await db.insert(userCostRates).values({ userId: carpenterB.id, hourlyCostRate: 300, overheadPercent: 0, effectiveFrom: "2020-01-01" });
+    const today = copenhagenDateString(new Date());
+    const startedAtA = copenhagenDateTimeToUTC(today, "07:00");
+    await db.insert(timeEntries).values({ organizationId: owner.organizationId, userId: carpenterA.id, projectId: project.id, type: "work", startedAt: startedAtA, endedAt: new Date(startedAtA.getTime() + 2 * 3600000) });
+    const startedAtB = copenhagenDateTimeToUTC(today, "10:00");
+    await db.insert(timeEntries).values({ organizationId: owner.organizationId, userId: carpenterB.id, projectId: project.id, type: "work", startedAt: startedAtB, endedAt: new Date(startedAtB.getTime() + 3 * 3600000) });
+
+    const result = await generateInvoiceFromProject(ownerSession(owner), project.id);
+    cleanupInvoices.push(result.invoice.id);
+
+    const detail = await getInvoice(ownerSession(owner), result.invoice.id);
+    const hoursLines = detail.lineItems.filter((l) => l.sourceHoursEntryId !== null);
+    expect(hoursLines).toHaveLength(2);
+    const costByQuantity = Object.fromEntries(hoursLines.map((l) => [l.quantity, l.costPricePerUnit]));
+    expect(costByQuantity[2]).toBe(250);
+    expect(costByQuantity[3]).toBe(300);
+  });
+
   it("rolls up hours logged against a descendant Etape when invoicing the top-level project", async () => {
     const { owner, project } = await setupProject();
     await updateBillingRates(ownerSession(owner), { defaultHourlyBillingRate: 450, defaultMaterialMarkupPercent: 10 });
@@ -572,6 +603,59 @@ describe("generateInvoiceFromProject", () => {
     const detail = await getInvoice(ownerSession(owner), result.invoice.id);
     expect(detail.lineItems.filter((l) => l.sourceMaterialId !== null)).toHaveLength(0);
     expect(result.skippedMaterials).toEqual(["Ukendt materiale"]);
+  });
+
+  it("prices multiple material requests independently - via PO line, via catalog item, and unmatched - when batching their lookups in one call", async () => {
+    const { owner, project } = await setupProject();
+    await updateBillingRates(ownerSession(owner), { defaultHourlyBillingRate: 450, defaultMaterialMarkupPercent: 10 });
+    const supplier = await createSupplier(ownerSession(owner), { name: `Test Supplier ${Math.random().toString(36).slice(2, 8)}` });
+    cleanupSuppliers.push({ session: ownerSession(owner), id: supplier.id });
+
+    // Matched via a linked PO line item - its unitPrice must win over the
+    // catalog item's own (999), same as the single-request case.
+    const [catalogItemWithPoLine] = await db
+      .insert(supplierCatalogItems)
+      .values({ organizationId: owner.organizationId, supplierId: supplier.id, name: "Rem med PO-linje", unitPrice: 999 })
+      .returning();
+    cleanupCatalogItems.push(catalogItemWithPoLine.id);
+    const [requestWithPoLine] = await db
+      .insert(materialRequests)
+      .values({ organizationId: owner.organizationId, projectId: project.id, requestedBy: owner.id, item: "Rem med PO-linje", quantity: "3 stk", status: "fulfilled", catalogItemId: catalogItemWithPoLine.id })
+      .returning();
+    cleanupMaterialRequests.push(requestWithPoLine.id);
+    const [po] = await db.insert(purchaseOrders).values({ organizationId: owner.organizationId, projectId: project.id, supplierId: supplier.id, status: "received" }).returning();
+    cleanupPurchaseOrders.push(po.id);
+    await db.insert(purchaseOrderLineItems).values({ organizationId: owner.organizationId, purchaseOrderId: po.id, catalogItemId: catalogItemWithPoLine.id, materialRequestId: requestWithPoLine.id, description: "Rem med PO-linje", quantity: 3, unitPrice: 150, lineTotal: 450 });
+
+    // Matched via its catalog item only - no PO line at all.
+    const [catalogItemOnly] = await db
+      .insert(supplierCatalogItems)
+      .values({ organizationId: owner.organizationId, supplierId: supplier.id, name: "Bræt via katalog", unitPrice: 80 })
+      .returning();
+    cleanupCatalogItems.push(catalogItemOnly.id);
+    const [requestViaCatalog] = await db
+      .insert(materialRequests)
+      .values({ organizationId: owner.organizationId, projectId: project.id, requestedBy: owner.id, item: "Bræt via katalog", quantity: "5 stk", status: "fulfilled", catalogItemId: catalogItemOnly.id })
+      .returning();
+    cleanupMaterialRequests.push(requestViaCatalog.id);
+
+    // Unmatched - neither a PO line nor a catalog item - must be skipped.
+    const [requestUnmatched] = await db
+      .insert(materialRequests)
+      .values({ organizationId: owner.organizationId, projectId: project.id, requestedBy: owner.id, item: "Ukendt materiale 2", quantity: "1 stk", status: "fulfilled" })
+      .returning();
+    cleanupMaterialRequests.push(requestUnmatched.id);
+
+    const result = await generateInvoiceFromProject(ownerSession(owner), project.id);
+    cleanupInvoices.push(result.invoice.id);
+
+    const detail = await getInvoice(ownerSession(owner), result.invoice.id);
+    const materialLines = detail.lineItems.filter((l) => l.sourceMaterialId !== null);
+    expect(materialLines).toHaveLength(2);
+    const byRequestId = Object.fromEntries(materialLines.map((l) => [l.sourceMaterialId, l]));
+    expect(byRequestId[requestWithPoLine.id].costPricePerUnit).toBe(150);
+    expect(byRequestId[requestViaCatalog.id].costPricePerUnit).toBe(80);
+    expect(result.skippedMaterials).toEqual(["Ukendt materiale 2"]);
   });
 
   it("excludes an hours entry already invoiced on a prior generateInvoiceFromProject call", async () => {

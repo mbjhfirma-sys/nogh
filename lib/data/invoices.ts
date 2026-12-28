@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { and, asc, desc, eq, inArray, isNotNull, like, lte, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, like, ne, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   invoices,
@@ -218,21 +218,37 @@ export async function generateInvoiceFromQuote(session: AppSession, quoteId: num
   return created;
 }
 
-/** The entry owner's cost rate effective at the entry's own date - never
- * "today's" rate (unlike settings.ts's getBillingRates, this must stay
- * historically accurate for a project invoiced long after the work was
- * logged), and never the most recently *inserted* row - same
- * effectiveFrom-ordering discipline as lib/data/cost-rates.ts's
- * getCurrentUserCostRate, duplicated here since that function is hardcoded
- * to "today". */
-async function costRateForUserAt(userId: number, dateString: string): Promise<number> {
-  const [row] = await db
-    .select({ hourlyCostRate: userCostRates.hourlyCostRate })
-    .from(userCostRates)
-    .where(and(eq(userCostRates.userId, userId), lte(userCostRates.effectiveFrom, dateString)))
-    .orderBy(desc(userCostRates.effectiveFrom), desc(userCostRates.id))
-    .limit(1);
-  return row?.hourlyCostRate ?? 0;
+/** Loads every cost-rate row on record for the given users in one query and
+ * returns a resolver that picks, per call, the row whose effectiveFrom is
+ * the latest at-or-before a given date - never "today's" rate (unlike
+ * settings.ts's getBillingRates, this must stay historically accurate for a
+ * project invoiced long after the work was logged), and never the most
+ * recently *inserted* row - same effectiveFrom-ordering discipline as
+ * lib/data/cost-rates.ts's getCurrentUserCostRate, duplicated here since
+ * that function is hardcoded to "today". Batches what used to be one query
+ * per billable time entry (lib/data/payroll.ts's getPayrollReport has the
+ * same shape batched the same way, for its own per-user loop). userCostRates
+ * has no organizationId column - userId alone already scopes it, since a
+ * user belongs to exactly one organization. */
+async function costRateResolverForUsers(userIds: number[]): Promise<(userId: number, dateString: string) => number> {
+  const rows = userIds.length > 0
+    ? await db
+        .select({ userId: userCostRates.userId, hourlyCostRate: userCostRates.hourlyCostRate, effectiveFrom: userCostRates.effectiveFrom, id: userCostRates.id })
+        .from(userCostRates)
+        .where(inArray(userCostRates.userId, userIds))
+    : [];
+  const byUser = new Map<number, typeof rows>();
+  for (const row of rows) {
+    const list = byUser.get(row.userId);
+    if (list) list.push(row);
+    else byUser.set(row.userId, [row]);
+  }
+  return (userId: number, dateString: string): number => {
+    const eligible = (byUser.get(userId) ?? []).filter((r) => r.effectiveFrom <= dateString);
+    if (eligible.length === 0) return 0;
+    eligible.sort((a, b) => (a.effectiveFrom !== b.effectiveFrom ? (a.effectiveFrom < b.effectiveFrom ? 1 : -1) : b.id - a.id));
+    return eligible[0].hourlyCostRate;
+  };
 }
 
 /** projectId itself plus its descendants (Etaper, and their Bloker) - the
@@ -323,39 +339,57 @@ export async function generateInvoiceFromProject(
   type NewLine = { description: string; quantity: number; costPricePerUnit: number; sellPricePerUnit: number; sourceHoursEntryId: number | null; sourceMaterialId: number | null };
   const lines: NewLine[] = [];
 
+  const costRateAt = await costRateResolverForUsers([...new Set(billableEntries.map((e) => e.userId))]);
   for (const entry of billableEntries) {
     const hours = (entry.endedAt!.getTime() - entry.startedAt.getTime()) / 3600000;
     const dateString = copenhagenDateString(entry.startedAt);
-    const cost = await costRateForUserAt(entry.userId, dateString);
     lines.push({
       description: `Timer - ${entry.activity ?? "Arbejde"} - ${dateString}`,
       quantity: hours,
-      costPricePerUnit: cost,
+      costPricePerUnit: costRateAt(entry.userId, dateString),
       sellPricePerUnit: org.defaultHourlyBillingRate,
       sourceHoursEntryId: entry.id,
       sourceMaterialId: null,
     });
   }
 
+  // Batches what used to be up to two queries per billable material request
+  // (a PO-line lookup, then - only if that missed - a catalog-item lookup)
+  // into one query per kind for the whole request list. A PO line still
+  // wins over the request's own catalogItemId when both are on record, same
+  // precedence as before.
   const skippedMaterials: string[] = [];
-  for (const request of billableRequests) {
-    let cost: number | null = null;
-
-    const [poLine] = await db
-      .select({ unitPrice: purchaseOrderLineItems.unitPrice })
-      .from(purchaseOrderLineItems)
-      .where(eq(purchaseOrderLineItems.materialRequestId, request.id))
-      .limit(1);
-    if (poLine) {
-      cost = poLine.unitPrice;
-    } else if (request.catalogItemId != null) {
-      const [catalogItem] = await db
-        .select({ unitPrice: supplierCatalogItems.unitPrice })
-        .from(supplierCatalogItems)
-        .where(eq(supplierCatalogItems.id, request.catalogItemId))
-        .limit(1);
-      if (catalogItem) cost = catalogItem.unitPrice;
+  const requestIds = billableRequests.map((r) => r.id);
+  const poLineRows = requestIds.length > 0
+    ? await db
+        .select({ materialRequestId: purchaseOrderLineItems.materialRequestId, unitPrice: purchaseOrderLineItems.unitPrice })
+        .from(purchaseOrderLineItems)
+        .where(and(inArray(purchaseOrderLineItems.materialRequestId, requestIds), eq(purchaseOrderLineItems.organizationId, organizationId)))
+    : [];
+  const costByRequestId = new Map<number, number>();
+  for (const row of poLineRows) {
+    if (row.materialRequestId != null && !costByRequestId.has(row.materialRequestId)) {
+      costByRequestId.set(row.materialRequestId, row.unitPrice);
     }
+  }
+
+  const neededCatalogItemIds = [
+    ...new Set(
+      billableRequests
+        .filter((r) => !costByRequestId.has(r.id) && r.catalogItemId != null)
+        .map((r) => r.catalogItemId!)
+    ),
+  ];
+  const catalogItemRows = neededCatalogItemIds.length > 0
+    ? await db
+        .select({ id: supplierCatalogItems.id, unitPrice: supplierCatalogItems.unitPrice })
+        .from(supplierCatalogItems)
+        .where(and(inArray(supplierCatalogItems.id, neededCatalogItemIds), eq(supplierCatalogItems.organizationId, organizationId)))
+    : [];
+  const costByCatalogItemId = new Map(catalogItemRows.map((r) => [r.id, r.unitPrice]));
+
+  for (const request of billableRequests) {
+    const cost = costByRequestId.get(request.id) ?? (request.catalogItemId != null ? costByCatalogItemId.get(request.catalogItemId) : undefined);
 
     if (cost == null) {
       skippedMaterials.push(request.item);
