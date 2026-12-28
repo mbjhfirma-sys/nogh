@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { db } from "@/db";
-import { invoices, invoiceLineItems, quotes, quoteLineItems, projects, timeEntries, materialRequests, supplierCatalogItems, organizations, customers, customerCommunications, userCostRates } from "@/db/schema";
+import { invoices, invoiceLineItems, quotes, quoteLineItems, projects, timeEntries, materialRequests, supplierCatalogItems, organizations, customers, customerContacts, customerCommunications, userCostRates } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { createTestUser, createTestProject, createTestCustomer, deleteTestUser, deleteTestProject, deleteTestCustomer } from "@/db/test-helpers";
 import { listInvoices, getInvoice, markInvoicePaid, voidInvoice, generateInvoiceFromQuote, generateInvoiceFromProject, getInvoicesNeedingReminder } from "./invoices";
@@ -551,13 +551,19 @@ describe("generateInvoiceFromProject", () => {
  * Same vi.resetModules()+vi.doMock pattern as lib/data/quotes.test.ts's own
  * importMockedSendQuote.
  */
-async function importMockedSendInvoice(result: { ok: true; providerMessageId: string } | { ok: false; error: string }) {
+async function importMockedSendInvoice(
+  result: { ok: true; providerMessageId: string } | { ok: false; error: string },
+  smsResult: { ok: true; providerMessageId: string } | { ok: false; error: string } = { ok: false, error: "SMS-afsendelse er ikke konfigureret endnu" }
+) {
   vi.resetModules();
   const sendEmailMock = vi.fn().mockImplementation(async () => result);
+  const sendSmsMock = vi.fn().mockImplementation(async () => smsResult);
   vi.doMock("@/lib/email", () => ({ sendEmail: sendEmailMock }));
+  vi.doMock("@/lib/sms", () => ({ sendSms: sendSmsMock }));
   const mod = await import("./invoices");
   return {
     sendEmailMock,
+    sendSmsMock,
     sendInvoice: mod.sendInvoice,
     sendInvoiceReminder: mod.sendInvoiceReminder,
     getInvoiceByToken: mod.getInvoiceByToken,
@@ -832,6 +838,65 @@ describe("sendInvoiceReminder", () => {
     const { owner, invoice } = await setupOverdueInvoice("sent");
     const { sendInvoiceReminder } = await importMockedSendInvoice({ ok: true, providerMessageId: "msg-reminder-3" });
     await expect(sendInvoiceReminder(carpenterSession(owner), invoice.id)).rejects.toThrow("Not authorized");
+  });
+
+  it("also sends an SMS reminder when the customer has a phone number on file", async () => {
+    const { owner, customer, invoice } = await setupOverdueInvoice("sent");
+    await db.update(customers).set({ phone: "12345678" }).where(eq(customers.id, customer.id));
+    const { sendInvoiceReminder, sendSmsMock } = await importMockedSendInvoice(
+      { ok: true, providerMessageId: "msg-reminder-sms-1" },
+      { ok: true, providerMessageId: "sms-1" }
+    );
+
+    await sendInvoiceReminder(ownerSession(owner), invoice.id);
+
+    expect(sendSmsMock).toHaveBeenCalledTimes(1);
+    expect(sendSmsMock).toHaveBeenCalledWith("4512345678", expect.stringContaining(invoice.invoiceNumber));
+  });
+
+  it("sends the SMS to the primary contact's phone rather than the customer's own, when both are set", async () => {
+    const { owner, customer, invoice } = await setupOverdueInvoice("sent");
+    await db.update(customers).set({ phone: "12345678" }).where(eq(customers.id, customer.id));
+    await db.insert(customerContacts).values({
+      organizationId: owner.organizationId,
+      customerId: customer.id,
+      name: "Primær kontakt",
+      phone: "87654321",
+      isPrimary: true,
+    });
+    const { sendInvoiceReminder, sendSmsMock } = await importMockedSendInvoice(
+      { ok: true, providerMessageId: "msg-reminder-sms-2" },
+      { ok: true, providerMessageId: "sms-2" }
+    );
+
+    await sendInvoiceReminder(ownerSession(owner), invoice.id);
+
+    expect(sendSmsMock).toHaveBeenCalledWith("4587654321", expect.anything());
+  });
+
+  it("does not call sendSms when neither the customer nor its primary contact has a phone number, and the reminder still succeeds", async () => {
+    const { owner, invoice } = await setupOverdueInvoice("sent");
+    const { sendInvoiceReminder, sendEmailMock, sendSmsMock } = await importMockedSendInvoice({ ok: true, providerMessageId: "msg-reminder-sms-3" });
+
+    const updated = await sendInvoiceReminder(ownerSession(owner), invoice.id);
+
+    expect(sendSmsMock).not.toHaveBeenCalled();
+    expect(sendEmailMock).toHaveBeenCalledTimes(1);
+    expect(updated.status).toBe("overdue");
+  });
+
+  it("still succeeds (email reminder unaffected) when the SMS send fails", async () => {
+    const { owner, customer, invoice } = await setupOverdueInvoice("sent");
+    await db.update(customers).set({ phone: "12345678" }).where(eq(customers.id, customer.id));
+    const { sendInvoiceReminder } = await importMockedSendInvoice(
+      { ok: true, providerMessageId: "msg-reminder-sms-4" },
+      { ok: false, error: "SMS'en kunne ikke sendes. Tjek nummeret, og prøv igen." }
+    );
+
+    const updated = await sendInvoiceReminder(ownerSession(owner), invoice.id);
+
+    expect(updated.status).toBe("overdue");
+    expect(updated.reminderCount).toBe(1);
   });
 
   // Previously unreachable in practice: only the cron route called this
