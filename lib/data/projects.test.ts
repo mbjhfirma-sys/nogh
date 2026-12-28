@@ -1191,6 +1191,14 @@ describe("organization boundary", () => {
     await expect(
       bulkAssignEmployeesToProject(sessionFor(ownerA), projectA.id, [carpenterA.id, ownerB.id])
     ).rejects.toThrow("Not authorized");
+
+    // Validates every id before writing any - a foreign id elsewhere in the
+    // list must not leave the in-organization carpenter partially assigned.
+    const leaked = await db
+      .select()
+      .from(projectAssignments)
+      .where(and(eq(projectAssignments.projectId, projectA.id), eq(projectAssignments.userId, carpenterA.id)));
+    expect(leaked).toHaveLength(0);
   });
 
   it("ensureProjectAssignment refuses another organization's user for an in-organization project", async () => {

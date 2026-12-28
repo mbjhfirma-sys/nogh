@@ -230,6 +230,28 @@ describe("bulkAssignEmployeesToProject / replaceProjectAssignment", () => {
     expect(assignees.map((x) => x.id).sort()).toEqual([a.id, b.id].sort());
   });
 
+  it("bulk-assigns a mix of a brand-new pair and an already-soft-removed pair in the same call, restoring the removed one", async () => {
+    const owner = await createTestUser({ role: "owner" });
+    cleanupUsers.push(owner.id);
+    const removed = await createTestUser({ role: "carpenter" });
+    cleanupUsers.push(removed.id);
+    const fresh = await createTestUser({ role: "carpenter" });
+    cleanupUsers.push(fresh.id);
+    const project = await createTestProject();
+    cleanupProjects.push(project.id);
+    await assignEmployeeToProject(sessionFor(owner), project.id, removed.id);
+    await removeProjectAssignment(sessionFor(owner), project.id, removed.id);
+    // isAssigned (unlike getProjectAssignees) doesn't look at removedAt - it
+    // would still report true for the soft-removed row, so check via the
+    // same currently-assigned view the assertion below uses.
+    expect((await getProjectAssignees(sessionFor(owner), project.id)).some((a) => a.id === removed.id)).toBe(false);
+
+    await bulkAssignEmployeesToProject(sessionFor(owner), project.id, [removed.id, fresh.id]);
+
+    const assignees = await getProjectAssignees(sessionFor(owner), project.id);
+    expect(assignees.map((x) => x.id).sort()).toEqual([removed.id, fresh.id].sort());
+  });
+
   it("replaces one carpenter with another", async () => {
     const owner = await createTestUser({ role: "owner" });
     cleanupUsers.push(owner.id);

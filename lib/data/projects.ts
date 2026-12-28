@@ -1102,10 +1102,49 @@ export async function removeProjectAssignment(session: AppSession, projectId: nu
     );
 }
 
+/**
+ * Batches what used to be one assignEmployeeToProject call (itself 1-2
+ * queries) per userId into a fixed small number of queries regardless of
+ * list size. Deliberately atomic, unlike the old per-item loop: every id is
+ * validated before anything is written, so a foreign-org id anywhere in the
+ * list leaves every other id in the same call untouched too, not just the
+ * one that failed.
+ */
 export async function bulkAssignEmployeesToProject(session: AppSession, projectId: number, userIds: number[]): Promise<void> {
   requireOwner(session);
-  for (const userId of userIds) {
-    await assignEmployeeToProject(session, projectId, userId);
+  if (userIds.length === 0) return;
+  const organizationId = session.user.organizationId;
+  await requireProjectInOrganization(projectId, organizationId);
+
+  const uniqueUserIds = [...new Set(userIds)];
+  const validUsers = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(and(inArray(users.id, uniqueUserIds), eq(users.organizationId, organizationId)));
+  if (validUsers.length !== uniqueUserIds.length) {
+    throw new Error("Not authorized");
+  }
+
+  const existing = await db
+    .select({ id: projectAssignments.id, userId: projectAssignments.userId })
+    .from(projectAssignments)
+    .where(
+      and(
+        eq(projectAssignments.projectId, projectId),
+        inArray(projectAssignments.userId, uniqueUserIds),
+        eq(projectAssignments.organizationId, organizationId)
+      )
+    );
+  const existingIdByUser = new Map(existing.map((e) => [e.userId, e.id]));
+
+  const toUpdateIds = [...existingIdByUser.values()];
+  const toInsertUserIds = uniqueUserIds.filter((id) => !existingIdByUser.has(id));
+
+  if (toUpdateIds.length > 0) {
+    await db.update(projectAssignments).set({ removedAt: null }).where(inArray(projectAssignments.id, toUpdateIds));
+  }
+  if (toInsertUserIds.length > 0) {
+    await db.insert(projectAssignments).values(toInsertUserIds.map((userId) => ({ projectId, userId, organizationId })));
   }
 }
 
