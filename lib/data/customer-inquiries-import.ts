@@ -1,6 +1,18 @@
 import * as XLSX from "xlsx";
-import { createInquiry } from "./customer-inquiries";
+import { db } from "@/db";
+import { customerInquiries } from "@/db/schema";
 import type { AppSession } from "./session";
+
+/** Duplicated locally rather than imported from lib/data/customer-inquiries.ts's
+ * own (unexported) requireOwner, per Global Constraints - run once per bulk
+ * import instead of once per row. Unlike lib/data/catalog-import.ts's own
+ * bulkImportCatalogItems, there's no per-row org-scoped id to check here:
+ * ParsedInquiryRow never carries a customerId. */
+function requireOwner(session: AppSession) {
+  if (session.user.role !== "owner") {
+    throw new Error("Not authorized");
+  }
+}
 
 export type ParsedInquiryRow = {
   subject: string;
@@ -35,19 +47,30 @@ export async function bulkImportInquiries(
   session: AppSession,
   rows: ParsedInquiryRow[]
 ): Promise<{ created: number; failures: { row: number; reason: string }[] }> {
-  let created = 0;
+  requireOwner(session);
+
   const failures: { row: number; reason: string }[] = [];
+  const toInsert: (typeof customerInquiries.$inferInsert)[] = [];
 
   for (let i = 0; i < rows.length; i++) {
     const rowNumber = i + 1;
-    try {
-      if (!rows[i].subject) throw new Error("Emne er påkrævet");
-      await createInquiry(session, rows[i]);
-      created++;
-    } catch (err) {
-      failures.push({ row: rowNumber, reason: err instanceof Error ? err.message : "Kunne ikke oprette henvendelse" });
+    if (!rows[i].subject) {
+      failures.push({ row: rowNumber, reason: "Emne er påkrævet" });
+      continue;
     }
+    toInsert.push({
+      organizationId: session.user.organizationId,
+      contactName: rows[i].contactName,
+      contactEmail: rows[i].contactEmail,
+      contactPhone: rows[i].contactPhone,
+      subject: rows[i].subject,
+      description: rows[i].description,
+    });
   }
 
-  return { created, failures };
+  if (toInsert.length > 0) {
+    await db.insert(customerInquiries).values(toInsert);
+  }
+
+  return { created: toInsert.length, failures };
 }
