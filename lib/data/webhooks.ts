@@ -200,15 +200,15 @@ export async function emitWebhookEvent(organizationId: number, eventType: string
  * HTTP response has already been sent - a bare `void emitWebhookEvent(...)`
  * is not guaranteed to run to completion on Vercel, since the function can
  * be frozen/killed the moment its response is flushed. Call sites
- * (createProject, acceptQuoteByToken) call this instead of emitWebhookEvent
- * directly.
+ * (createProject, acceptQuoteByToken, markInvoicePaid) call this instead of
+ * emitWebhookEvent directly.
  *
  * Confirmed empirically: after() throws synchronously - "`after` was called
  * outside a request scope" - when there is no incoming request/route/action
  * around the call, which is exactly the case for every lib/data test that
- * calls createProject/acceptQuoteByToken directly. Caught here and falls
- * back to the prior bare fire-and-forget call, so neither call site can
- * ever fail because of this scheduling itself.
+ * calls createProject/acceptQuoteByToken/markInvoicePaid directly. Caught
+ * here and falls back to the prior bare fire-and-forget call, so no call
+ * site can ever fail because of this scheduling itself.
  */
 export function scheduleWebhookEvent(organizationId: number, eventType: string, payload: unknown): void {
   try {

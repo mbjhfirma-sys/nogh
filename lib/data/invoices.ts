@@ -429,17 +429,22 @@ async function resolveInvoiceRecipientEmail(customerId: number, customerEmail: s
   return primaryContact?.email ?? customerEmail;
 }
 
-/** The phone number an SMS invoice reminder goes to: the customer's primary
- * contact, falling back to the customer's own phone - same shape as
- * resolveInvoiceRecipientEmail just above, for sendInvoiceReminder's
- * additional SMS channel. */
-async function resolveInvoiceRecipientPhone(customerId: number, customerPhone: string | null, organizationId: number): Promise<string | null> {
+/** The primary contact's email and phone together, for sendInvoiceReminder:
+ * it needs both (the email recipient, as resolveInvoiceRecipientEmail above
+ * does for sendInvoice; the phone for the additional SMS channel), and
+ * fetching them in one query here - rather than a second, separate
+ * resolveInvoiceRecipientPhone call after the email has already sent and the
+ * invoice's status update has already committed - keeps every DB read this
+ * function depends on before that point of no return, so a transient DB
+ * fault can only ever abort the reminder before anything has been sent or
+ * written, never after. */
+async function resolveInvoicePrimaryContact(customerId: number, organizationId: number): Promise<{ email: string | null; phone: string | null } | null> {
   const [primaryContact] = await db
-    .select({ phone: customerContacts.phone })
+    .select({ email: customerContacts.email, phone: customerContacts.phone })
     .from(customerContacts)
     .where(and(eq(customerContacts.customerId, customerId), eq(customerContacts.organizationId, organizationId), eq(customerContacts.isPrimary, true)))
     .limit(1);
-  return primaryContact?.phone ?? customerPhone;
+  return primaryContact ?? null;
 }
 
 function unchangedSinceRead(invoice: Invoice) {
@@ -655,8 +660,10 @@ export async function sendInvoiceReminder(session: AppSession, id: number): Prom
     .from(customers)
     .where(and(eq(customers.id, invoice.customerId), eq(customers.organizationId, organizationId)))
     .limit(1);
-  const to = await resolveInvoiceRecipientEmail(invoice.customerId, customer?.email ?? null, organizationId);
+  const primaryContact = await resolveInvoicePrimaryContact(invoice.customerId, organizationId);
+  const to = primaryContact?.email ?? customer?.email ?? null;
   if (!to) throw new Error("Kunden har ingen e-mailadresse");
+  const phone = primaryContact?.phone ?? customer?.phone ?? null;
 
   const organizationName = await resolveOrganizationName(organizationId);
 
@@ -695,8 +702,10 @@ export async function sendInvoiceReminder(session: AppSession, id: number): Prom
   // SMS is additive, never a replacement for the email reminder above (per
   // the integrations-public-api design doc): no phone on file behaves
   // exactly as before, and a provider failure here must never fail a
-  // reminder whose email already sent successfully.
-  const phone = await resolveInvoiceRecipientPhone(invoice.customerId, customer?.phone ?? null, organizationId);
+  // reminder whose email already sent successfully and whose status update
+  // already committed above - phone was already resolved before either of
+  // those happened, so the only things that can still fail here are the SMS
+  // send itself and its own log write, both inside this try.
   if (phone) {
     try {
       const smsResult = await sendSms(normalizeDanishPhone(phone), body);

@@ -172,7 +172,7 @@ Phase K design doc's Authentication section) — never the existing
 owner-scoped `lib/data` functions reused as-is. `emitWebhookEvent`
 (`lib/data/webhooks.ts`) likewise takes `organizationId` directly: an
 internal fire-and-forget helper, never called from a route or action
-directly, only from `createProject`/`acceptQuoteByToken`.
+directly, only from `createProject`/`acceptQuoteByToken`/`markInvoicePaid`.
 
 ### Routing and auth
 
@@ -359,8 +359,10 @@ arrival check-in, sync-status badge — plus a follow-up pass adding
 retry/discard UI, an offline fallback for notes, and app-shell caching for a
 fully offline cold start); payroll export (`/loeneksport`, normal/overtime
 split, CSV); and integrations (API keys, public REST read API under
-`/api/v1`, outbound webhooks with signed delivery/retry/auto-disable, an
-Integrationer owner UI).
+`/api/v1` for projects/customers/quotes/invoices, outbound webhooks
+(`quote.accepted`/`project.created`/`invoice.paid`) with signed
+delivery/retry/auto-disable, an Integrationer owner UI, and an SMS channel
+on invoice reminders alongside the existing email one).
 
 **Not built yet:**
 - Google Calendar two-way sync, a formal Zapier app listing, and Meta Ads
@@ -368,9 +370,11 @@ Integrationer owner UI).
   account/OAuth setup only the owner can create (Google Cloud, a Zapier
   partner review, a Meta for Developers app). The public API + webhooks
   already cover most of what Zapier would add.
-- An SMS invoice-reminder channel and an `invoices` endpoint +
-  `invoice.paid` webhook event on the public API — both were scoped for the
-  integrations phase but skipped at build time.
+- A computed total/amount on `/api/v1/invoices` and the `invoice.paid`
+  webhook payload — `ApiInvoice` carries every other invoice field but no
+  total, matching `ApiQuote`'s own precedent (amounts live in line items,
+  which neither public-API resource exposes); a consumer has to derive it
+  elsewhere. Additive if ever needed.
 - Online payments on the customer-facing invoice page — invoicing tracks
   paid/outstanding/overdue, but there is no payment gateway/checkout flow;
   deliberately not built (owner's call).
