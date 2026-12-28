@@ -164,6 +164,49 @@ describe("autoDraftPurchaseOrders", () => {
     }
   });
 
+  it("resolves each approved request's own best price independently - across distinct names and an unmatched one - when batching lookups in one call", async () => {
+    const { owner, supplier } = await setup();
+    const supplierB = await createSupplier(ownerSession(owner), { name: "Supplier B" });
+    const project = await createTestProject({ organizationId: owner.organizationId });
+    cleanupProjects.push(project.id);
+
+    const suffix = Math.random().toString(36).slice(2, 10);
+    const itemNameA = `Spunset 95mm (${suffix})`;
+    const itemNameB = `Søm 3x80 (${suffix})`;
+    const itemNameUnmatched = `Helt ukendt vare (${suffix})`;
+
+    // Both suppliers carry item A - only the cheaper one (supplierB, via its
+    // discount) should win its request's best-price match.
+    await createCatalogItem(ownerSession(owner), { supplierId: supplier.id, name: itemNameA, unitPrice: 100 });
+    await createCatalogItem(ownerSession(owner), { supplierId: supplierB.id, name: itemNameA, unitPrice: 60 });
+    await createCatalogItem(ownerSession(owner), { supplierId: supplier.id, name: itemNameB, unitPrice: 50 });
+
+    const requestA = await requestMaterial(ownerSession(owner), project.id, { item: itemNameA, quantity: "10 stk" });
+    await decideMaterialRequest(ownerSession(owner), requestA.id, "approved");
+    const requestB = await requestMaterial(ownerSession(owner), project.id, { item: itemNameB, quantity: "4 kg" });
+    await decideMaterialRequest(ownerSession(owner), requestB.id, "approved");
+    const requestUnmatched = await requestMaterial(ownerSession(owner), project.id, { item: itemNameUnmatched, quantity: "1" });
+    await decideMaterialRequest(ownerSession(owner), requestUnmatched.id, "approved");
+
+    let createdOrderIds: number[] = [];
+    try {
+      const result = await autoDraftPurchaseOrders(ownerSession(owner), project.id);
+      createdOrderIds = result.ordersCreated.map((po) => po.id);
+
+      expect(result.unmatched).toEqual([{ requestId: requestUnmatched.id, item: itemNameUnmatched }]);
+      expect(result.ordersCreated).toHaveLength(2);
+      const orderBySupplier = new Map(result.ordersCreated.map((po) => [po.supplierId, po]));
+      const detailA = await getPurchaseOrder(ownerSession(owner), orderBySupplier.get(supplierB.id)!.id);
+      expect(detailA.lineItems.map((l) => l.unitPrice)).toEqual([60]);
+      const detailB = await getPurchaseOrder(ownerSession(owner), orderBySupplier.get(supplier.id)!.id);
+      expect(detailB.lineItems.map((l) => l.unitPrice)).toEqual([50]);
+    } finally {
+      for (const id of createdOrderIds) await deleteTestPurchaseOrder(id);
+      await deleteSupplier(ownerSession(owner), supplier.id);
+      await deleteSupplier(ownerSession(owner), supplierB.id);
+    }
+  });
+
   it("returns unmatched requests without creating an order for them", async () => {
     const { owner, supplier } = await setup();
     const project = await createTestProject({ organizationId: owner.organizationId });

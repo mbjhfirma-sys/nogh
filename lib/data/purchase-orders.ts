@@ -3,7 +3,7 @@ import { db } from "@/db";
 import { purchaseOrders, purchaseOrderLineItems, suppliers, projects } from "@/db/schema";
 import type { AppSession } from "./session";
 import { listProjectMaterialRequests } from "./materials";
-import { findBestPriceAcrossSuppliers } from "./catalog";
+import { findBestPricesAcrossSuppliers } from "./catalog";
 
 function requireOwner(session: AppSession) {
   if (session.user.role !== "owner") {
@@ -177,17 +177,20 @@ export async function autoDraftPurchaseOrders(session: AppSession, projectId: nu
         )
       : new Set<number | null>();
 
+  const toPrice = approved.filter((r) => !alreadyDrafted.has(r.id));
+  const matchesByItem = await findBestPricesAcrossSuppliers(
+    session,
+    [...new Set(toPrice.map((r) => r.item))]
+  );
+
   const bySupplier = new Map<
     number,
     { description: string; quantity: number; unitPrice: number; catalogItemId: number; materialRequestId: number }[]
   >();
   const unmatched: { requestId: number; item: string }[] = [];
 
-  for (const request of approved) {
-    if (alreadyDrafted.has(request.id)) continue;
-
-    const matches = await findBestPriceAcrossSuppliers(session, request.item);
-    const best = matches[0];
+  for (const request of toPrice) {
+    const best = (matchesByItem.get(request.item) ?? [])[0];
     if (!best) {
       unmatched.push({ requestId: request.id, item: request.item });
       continue;
