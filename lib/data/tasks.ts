@@ -1,4 +1,4 @@
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { tasks } from "@/db/schema";
 import type { AppSession } from "./session";
@@ -57,14 +57,21 @@ export async function updateTaskStatus(
 export async function reorderTasks(session: AppSession, projectId: number, orderedIds: number[]) {
   requireOwner(session);
   await getProjectDetail(session, projectId);
-  await Promise.all(
-    orderedIds.map((id, index) =>
-      db
-        .update(tasks)
-        .set({ position: index })
-        .where(and(eq(tasks.id, id), eq(tasks.organizationId, session.user.organizationId)))
-    )
-  );
+  if (orderedIds.length > 0) {
+    // One UPDATE with a CASE expression instead of one UPDATE per id. The
+    // WHERE clause is deliberately organizationId-only, not projectId-scoped
+    // (same as the old per-id query) - a foreign-org id in orderedIds must
+    // match zero rows and be silently skipped, not throw, since getProjectDetail
+    // above already rejects a foreign projectId before this point.
+    const positionCase = sql.join(
+      orderedIds.map((id, index) => sql`when ${id} then ${index}`),
+      sql` `
+    );
+    await db
+      .update(tasks)
+      .set({ position: sql`case ${tasks.id} ${positionCase} else ${tasks.position} end` })
+      .where(and(inArray(tasks.id, orderedIds), eq(tasks.organizationId, session.user.organizationId)));
+  }
   return db
     .select()
     .from(tasks)
