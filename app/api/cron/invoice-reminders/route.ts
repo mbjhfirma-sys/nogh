@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { organizations, users } from "@/db/schema";
 import { getInvoicesNeedingReminder, sendInvoiceReminder } from "@/lib/data/invoices";
@@ -23,18 +23,19 @@ export async function GET(request: Request): Promise<Response> {
 
   const orgs = await db.select({ id: organizations.id }).from(organizations);
 
-  for (const org of orgs) {
-    // There is only ever one owner per organization (see db/schema.ts's
-    // users.archivedAt comment) - requireOwner only checks session.user.role,
-    // so any owner's id authorizes this org's own reminder run.
-    const [owner] = await db
-      .select({ id: users.id })
-      .from(users)
-      .where(and(eq(users.organizationId, org.id), eq(users.role, "owner")))
-      .limit(1);
-    if (!owner) continue;
+  // One query for every organization's owner instead of one per org in the
+  // loop below. There is only ever one owner per organization (see
+  // db/schema.ts's users.archivedAt comment) - requireOwner only checks
+  // session.user.role, so any owner's id authorizes this org's own
+  // reminder run.
+  const owners = await db.select({ id: users.id, organizationId: users.organizationId }).from(users).where(eq(users.role, "owner"));
+  const ownerIdByOrg = new Map(owners.map((owner) => [owner.organizationId, owner.id]));
 
-    const session: AppSession = { user: { id: owner.id, role: "owner", organizationId: org.id } };
+  for (const org of orgs) {
+    const ownerId = ownerIdByOrg.get(org.id);
+    if (ownerId == null) continue;
+
+    const session: AppSession = { user: { id: ownerId, role: "owner", organizationId: org.id } };
 
     let dueReminders: Awaited<ReturnType<typeof getInvoicesNeedingReminder>> = [];
     try {
