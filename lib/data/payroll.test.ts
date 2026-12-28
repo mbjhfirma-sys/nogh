@@ -156,6 +156,57 @@ describe("getPayrollReport", () => {
     expect(row.totalCost).toBeCloseTo(8 * 200 * 1.2, 5);
   });
 
+  it("resolves each carpenter's own cost rate independently - including one with no rate at all - when batching lookups across multiple carpenters", async () => {
+    const org = await createOrg("Payroll Test Org - multi-carpenter cost");
+    const owner = await createTestUser({ role: "owner", organizationId: org.id });
+    cleanupUsers.push(owner.id);
+    const carpenterA = await createTestUser({ role: "carpenter", organizationId: org.id });
+    cleanupUsers.push(carpenterA.id);
+    const carpenterB = await createTestUser({ role: "carpenter", organizationId: org.id });
+    cleanupUsers.push(carpenterB.id);
+    const carpenterC = await createTestUser({ role: "carpenter", organizationId: org.id });
+    cleanupUsers.push(carpenterC.id);
+    const project = await createTestProject({ organizationId: org.id });
+    cleanupProjects.push(project.id);
+
+    await setUserCostRate(ownerSession(owner), carpenterA.id, { hourlyCostRate: 200, overheadPercent: 0, effectiveFrom: "2026-01-01" });
+    await setUserCostRate(ownerSession(owner), carpenterB.id, { hourlyCostRate: 300, overheadPercent: 10, effectiveFrom: "2026-01-01" });
+    // carpenterC deliberately gets no setUserCostRate call.
+
+    await insertEntry({
+      organizationId: org.id,
+      userId: carpenterA.id,
+      projectId: project.id,
+      startedAt: new Date("2026-12-07T07:00:00Z"),
+      endedAt: new Date("2026-12-07T15:00:00Z"),
+    }); // 8h
+    await insertEntry({
+      organizationId: org.id,
+      userId: carpenterB.id,
+      projectId: project.id,
+      startedAt: new Date("2026-12-07T07:00:00Z"),
+      endedAt: new Date("2026-12-07T11:00:00Z"),
+    }); // 4h
+    await insertEntry({
+      organizationId: org.id,
+      userId: carpenterC.id,
+      projectId: project.id,
+      startedAt: new Date("2026-12-07T07:00:00Z"),
+      endedAt: new Date("2026-12-07T13:00:00Z"),
+    }); // 6h
+
+    const report = await getPayrollReport(ownerSession(owner), "2026-12-07", "2026-12-07");
+    const rowA = report.find((r) => r.userId === carpenterA.id)!;
+    const rowB = report.find((r) => r.userId === carpenterB.id)!;
+    const rowC = report.find((r) => r.userId === carpenterC.id)!;
+    expect(rowA.hourlyCostRate).toBe(200);
+    expect(rowA.totalCost).toBeCloseTo(8 * 200, 5);
+    expect(rowB.hourlyCostRate).toBe(300);
+    expect(rowB.totalCost).toBeCloseTo(4 * 300 * 1.1, 5);
+    expect(rowC.hourlyCostRate).toBeNull();
+    expect(rowC.totalCost).toBeNull();
+  });
+
   it("reports a two-week range's heavy week as overtime even though the light week offsets the average", async () => {
     const org = await createOrg("Payroll Test Org - two-week");
     const owner = await createTestUser({ role: "owner", organizationId: org.id });

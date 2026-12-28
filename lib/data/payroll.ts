@@ -14,20 +14,32 @@ function requireOwner(session: AppSession) {
 }
 
 /**
- * Same shape as lib/data/cost-rates.ts's getCurrentUserCostRate - the row
- * with the latest effectiveFrom that is <= dateString, never the most
- * recently *inserted* row - but parameterized by the given date instead of
- * hardcoding today, since a payroll report resolves rates as of the
- * period's start date, not "now".
+ * Loads every userCostRates row at-or-before periodStart for the given
+ * users in one query and returns a Map of the winner per user - the row
+ * with the latest effectiveFrom that is <= periodStart, never the most
+ * recently *inserted* row - same shape as lib/data/cost-rates.ts's
+ * getCurrentUserCostRate, but resolved as of the period's start date, not
+ * "now". Every user in the report shares the same periodStart, so (unlike
+ * lib/data/invoices.ts's costRateResolverForUsers, which resolves a
+ * different date per entry) one lte-filtered query already returns only
+ * eligible rows - picking the best per user just needs an ORDER BY plus
+ * "first row kept per userId" in JS.
  */
-async function costRateForUserAt(userId: number, dateString: string): Promise<{ hourlyCostRate: number; overheadPercent: number } | null> {
-  const [row] = await db
-    .select({ hourlyCostRate: userCostRates.hourlyCostRate, overheadPercent: userCostRates.overheadPercent })
-    .from(userCostRates)
-    .where(and(eq(userCostRates.userId, userId), lte(userCostRates.effectiveFrom, dateString)))
-    .orderBy(desc(userCostRates.effectiveFrom), desc(userCostRates.id))
-    .limit(1);
-  return row ?? null;
+async function costRatesForUsersAt(userIds: number[], dateString: string): Promise<Map<number, { hourlyCostRate: number; overheadPercent: number }>> {
+  const rows = userIds.length > 0
+    ? await db
+        .select({ userId: userCostRates.userId, hourlyCostRate: userCostRates.hourlyCostRate, overheadPercent: userCostRates.overheadPercent })
+        .from(userCostRates)
+        .where(and(inArray(userCostRates.userId, userIds), lte(userCostRates.effectiveFrom, dateString)))
+        .orderBy(desc(userCostRates.effectiveFrom), desc(userCostRates.id))
+    : [];
+  const byUser = new Map<number, { hourlyCostRate: number; overheadPercent: number }>();
+  for (const row of rows) {
+    if (!byUser.has(row.userId)) {
+      byUser.set(row.userId, { hourlyCostRate: row.hourlyCostRate, overheadPercent: row.overheadPercent });
+    }
+  }
+  return byUser;
 }
 
 /**
@@ -128,12 +140,14 @@ export async function getPayrollReport(session: AppSession, periodStart: string,
     user.entryIds.push(row.entryId);
   }
 
+  const rates = await costRatesForUsersAt([...byUser.keys()], periodStart);
+
   const result: PayrollReportRow[] = [];
   for (const [userId, user] of byUser) {
     const weeks = computeNormalOvertimeSplit(user.weekMinutes, weeklyTargetMinutes);
     const totalNormalMinutes = weeks.reduce((sum, w) => sum + w.normalMinutes, 0);
     const totalOvertimeMinutes = weeks.reduce((sum, w) => sum + w.overtimeMinutes, 0);
-    const rate = await costRateForUserAt(userId, periodStart);
+    const rate = rates.get(userId) ?? null;
     const totalHours = (totalNormalMinutes + totalOvertimeMinutes) / 60;
     const totalCost = rate ? totalHours * rate.hourlyCostRate * (1 + rate.overheadPercent / 100) : null;
     const paidCount = user.entryIds.filter((id) => paidEntryIds.has(id)).length;
