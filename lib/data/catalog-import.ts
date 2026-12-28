@@ -1,6 +1,28 @@
 import * as XLSX from "xlsx";
-import { createCatalogItem } from "./catalog";
+import { and, eq } from "drizzle-orm";
+import { db } from "@/db";
+import { supplierCatalogItems, suppliers } from "@/db/schema";
 import type { AppSession } from "./session";
+
+/** Duplicated locally rather than imported from lib/data/catalog.ts's own
+ * (unexported) requireOwner/requireSupplierInOrg, per Global Constraints -
+ * run once per bulk import instead of once per row (createCatalogItem ran
+ * both checks on every loop iteration, even though supplierId never
+ * changes across the whole import). */
+function requireOwner(session: AppSession) {
+  if (session.user.role !== "owner") {
+    throw new Error("Not authorized");
+  }
+}
+
+async function requireSupplierInOrg(session: AppSession, supplierId: number) {
+  const [supplier] = await db
+    .select({ id: suppliers.id })
+    .from(suppliers)
+    .where(and(eq(suppliers.id, supplierId), eq(suppliers.organizationId, session.user.organizationId)))
+    .limit(1);
+  if (!supplier) throw new Error("Not authorized");
+}
 
 export type ParsedCatalogRow = {
   name: string;
@@ -36,26 +58,36 @@ export async function bulkImportCatalogItems(
   supplierId: number,
   rows: ParsedCatalogRow[]
 ): Promise<{ created: number; failures: { row: number; reason: string }[] }> {
-  let created = 0;
+  requireOwner(session);
+  await requireSupplierInOrg(session, supplierId);
+
   const failures: { row: number; reason: string }[] = [];
+  const toInsert: (typeof supplierCatalogItems.$inferInsert)[] = [];
 
   for (let i = 0; i < rows.length; i++) {
     const rowNumber = i + 1;
-    try {
-      if (!rows[i].name) throw new Error("Navn er påkrævet");
-      if (rows[i].unitPrice === null) throw new Error("Pris er påkrævet og skal være et tal");
-      await createCatalogItem(session, {
-        supplierId,
-        name: rows[i].name,
-        sku: rows[i].sku,
-        unit: rows[i].unit,
-        unitPrice: rows[i].unitPrice as number,
-      });
-      created++;
-    } catch (err) {
-      failures.push({ row: rowNumber, reason: err instanceof Error ? err.message : "Kunne ikke oprette katalogvare" });
+    const name = rows[i].name.trim();
+    if (!name) {
+      failures.push({ row: rowNumber, reason: "Navn er påkrævet" });
+      continue;
     }
+    if (rows[i].unitPrice === null) {
+      failures.push({ row: rowNumber, reason: "Pris er påkrævet og skal være et tal" });
+      continue;
+    }
+    toInsert.push({
+      organizationId: session.user.organizationId,
+      supplierId,
+      name,
+      sku: rows[i].sku?.trim() || null,
+      unit: rows[i].unit?.trim() || null,
+      unitPrice: rows[i].unitPrice as number,
+    });
   }
 
-  return { created, failures };
+  if (toInsert.length > 0) {
+    await db.insert(supplierCatalogItems).values(toInsert);
+  }
+
+  return { created: toInsert.length, failures };
 }
