@@ -337,6 +337,13 @@
       "when": 1798456714039,
       "tag": "0047_cloudy_the_phantom",
       "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1798562101921,
+      "tag": "0048_huge_betty_brant",
+      "breakpoints": true
     }
   ]
 }
