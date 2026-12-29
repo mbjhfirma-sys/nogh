@@ -930,38 +930,55 @@ export const purchaseOrderStatusEnum = pgEnum("purchase_order_status", ["draft",
 // supplierId has no onDelete (NO ACTION/restrict) by design - deleteSupplier
 // in lib/data/suppliers.ts explicitly rejects deleting a supplier that still
 // has purchase orders, rather than letting the DB throw a raw FK violation.
-export const purchaseOrders = pgTable("purchase_orders", {
-  id: serial("id").primaryKey(),
-  organizationId: integer("organization_id").notNull().references(() => organizations.id),
-  projectId: integer("project_id").references(() => projects.id, { onDelete: "set null" }),
-  supplierId: integer("supplier_id").notNull().references(() => suppliers.id),
-  status: purchaseOrderStatusEnum("status").notNull().default("draft"),
-  createdAt: timestamp("created_at").notNull().defaultNow(),
-  sentAt: timestamp("sent_at"),
-  confirmedAt: timestamp("confirmed_at"),
-  receivedAt: timestamp("received_at"),
-});
+export const purchaseOrders = pgTable(
+  "purchase_orders",
+  {
+    id: serial("id").primaryKey(),
+    organizationId: integer("organization_id").notNull().references(() => organizations.id),
+    projectId: integer("project_id").references(() => projects.id, { onDelete: "set null" }),
+    supplierId: integer("supplier_id").notNull().references(() => suppliers.id),
+    status: purchaseOrderStatusEnum("status").notNull().default("draft"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    sentAt: timestamp("sent_at"),
+    confirmedAt: timestamp("confirmed_at"),
+    receivedAt: timestamp("received_at"),
+  },
+  (t) => ({
+    organizationIdProjectIdIdx: index("purchase_orders_organization_id_project_id_idx").on(t.organizationId, t.projectId),
+    organizationIdSupplierIdIdx: index("purchase_orders_organization_id_supplier_id_idx").on(t.organizationId, t.supplierId),
+    projectIdIdx: index("purchase_orders_project_id_idx").on(t.projectId),
+  })
+);
 
 // unitPrice/lineTotal are snapshotted at creation time (copied from the
 // catalog item or typed manually) - never recomputed from the live catalog
 // price afterward, so a later supplier price change doesn't retroactively
 // alter an already-placed order.
-export const purchaseOrderLineItems = pgTable("purchase_order_line_items", {
-  id: serial("id").primaryKey(),
-  organizationId: integer("organization_id").notNull().references(() => organizations.id),
-  purchaseOrderId: integer("purchase_order_id").notNull().references(() => purchaseOrders.id, { onDelete: "cascade" }),
-  catalogItemId: integer("catalog_item_id").references(() => supplierCatalogItems.id, { onDelete: "set null" }),
-  // Set when this line was drafted by autoDraftPurchaseOrders from a
-  // material request - lets a later autoDraft call recognize the request
-  // as already ordered and skip re-drafting it, even across multiple
-  // purchase orders. Set null (not cascaded) if the request is later
-  // deleted, since the order itself is still valid.
-  materialRequestId: integer("material_request_id").references(() => materialRequests.id, { onDelete: "set null" }),
-  description: text("description").notNull(),
-  quantity: real("quantity").notNull(),
-  unitPrice: real("unit_price").notNull(),
-  lineTotal: real("line_total").notNull(),
-});
+export const purchaseOrderLineItems = pgTable(
+  "purchase_order_line_items",
+  {
+    id: serial("id").primaryKey(),
+    organizationId: integer("organization_id").notNull().references(() => organizations.id),
+    purchaseOrderId: integer("purchase_order_id").notNull().references(() => purchaseOrders.id, { onDelete: "cascade" }),
+    catalogItemId: integer("catalog_item_id").references(() => supplierCatalogItems.id, { onDelete: "set null" }),
+    // Set when this line was drafted by autoDraftPurchaseOrders from a
+    // material request - lets a later autoDraft call recognize the request
+    // as already ordered and skip re-drafting it, even across multiple
+    // purchase orders. Set null (not cascaded) if the request is later
+    // deleted, since the order itself is still valid.
+    materialRequestId: integer("material_request_id").references(() => materialRequests.id, { onDelete: "set null" }),
+    description: text("description").notNull(),
+    quantity: real("quantity").notNull(),
+    unitPrice: real("unit_price").notNull(),
+    lineTotal: real("line_total").notNull(),
+  },
+  (t) => ({
+    purchaseOrderIdIdx: index("purchase_order_line_items_purchase_order_id_idx").on(t.purchaseOrderId),
+    materialRequestIdIdx: index("purchase_order_line_items_material_request_id_idx").on(t.materialRequestId),
+    organizationIdIdx: index("purchase_order_line_items_organization_id_idx").on(t.organizationId),
+    catalogItemIdIdx: index("purchase_order_line_items_catalog_item_id_idx").on(t.catalogItemId),
+  })
+);
 
 export const supplierInvoiceStatusEnum = pgEnum("supplier_invoice_status", ["pending_review", "approved", "rejected"]);
 
@@ -973,38 +990,56 @@ export const supplierInvoiceStatusEnum = pgEnum("supplier_invoice_status", ["pen
 // reviewing it. rejectSupplierInvoice is a status change only (see Global
 // Constraints in the design doc) - never a delete, so blobUrl/filename and
 // every extracted field stay intact on a rejected row.
-export const supplierInvoices = pgTable("supplier_invoices", {
-  id: serial("id").primaryKey(),
-  organizationId: integer("organization_id").notNull().references(() => organizations.id),
-  supplierId: integer("supplier_id").references(() => suppliers.id),
-  projectId: integer("project_id").references(() => projects.id, { onDelete: "set null" }),
-  purchaseOrderId: integer("purchase_order_id").references(() => purchaseOrders.id, { onDelete: "set null" }),
-  blobUrl: text("blob_url").notNull(),
-  filename: text("filename").notNull(),
-  invoiceNumber: text("invoice_number"),
-  invoiceDate: date("invoice_date"),
-  extractedTotal: real("extracted_total"),
-  status: supplierInvoiceStatusEnum("status").notNull().default("pending_review"),
-  mismatchFlag: boolean("mismatch_flag").notNull().default(false),
-  duplicateOfId: integer("duplicate_of_id").references((): AnyPgColumn => supplierInvoices.id),
-  extractionFailed: boolean("extraction_failed").notNull().default(false),
-  reviewedBy: integer("reviewed_by").references(() => users.id, { onDelete: "set null" }),
-  reviewedAt: timestamp("reviewed_at"),
-  createdAt: timestamp("created_at").notNull().defaultNow(),
-});
+export const supplierInvoices = pgTable(
+  "supplier_invoices",
+  {
+    id: serial("id").primaryKey(),
+    organizationId: integer("organization_id").notNull().references(() => organizations.id),
+    supplierId: integer("supplier_id").references(() => suppliers.id),
+    projectId: integer("project_id").references(() => projects.id, { onDelete: "set null" }),
+    purchaseOrderId: integer("purchase_order_id").references(() => purchaseOrders.id, { onDelete: "set null" }),
+    blobUrl: text("blob_url").notNull(),
+    filename: text("filename").notNull(),
+    invoiceNumber: text("invoice_number"),
+    invoiceDate: date("invoice_date"),
+    extractedTotal: real("extracted_total"),
+    status: supplierInvoiceStatusEnum("status").notNull().default("pending_review"),
+    mismatchFlag: boolean("mismatch_flag").notNull().default(false),
+    duplicateOfId: integer("duplicate_of_id").references((): AnyPgColumn => supplierInvoices.id),
+    extractionFailed: boolean("extraction_failed").notNull().default(false),
+    reviewedBy: integer("reviewed_by").references(() => users.id, { onDelete: "set null" }),
+    reviewedAt: timestamp("reviewed_at"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => ({
+    organizationIdStatusIdx: index("supplier_invoices_organization_id_status_idx").on(t.organizationId, t.status),
+    organizationIdSupplierIdIdx: index("supplier_invoices_organization_id_supplier_id_idx").on(t.organizationId, t.supplierId),
+    projectIdIdx: index("supplier_invoices_project_id_idx").on(t.projectId),
+    purchaseOrderIdIdx: index("supplier_invoices_purchase_order_id_idx").on(t.purchaseOrderId),
+    duplicateOfIdIdx: index("supplier_invoices_duplicate_of_id_idx").on(t.duplicateOfId),
+    reviewedByIdx: index("supplier_invoices_reviewed_by_idx").on(t.reviewedBy),
+  })
+);
 
 // unitPrice/lineTotal here are extracted-or-manually-corrected values, never
 // snapshotted from a catalog item - a supplier invoice line has no catalog
 // link at all, unlike purchaseOrderLineItems.
-export const supplierInvoiceLineItems = pgTable("supplier_invoice_line_items", {
-  id: serial("id").primaryKey(),
-  organizationId: integer("organization_id").notNull().references(() => organizations.id),
-  supplierInvoiceId: integer("supplier_invoice_id").notNull().references(() => supplierInvoices.id, { onDelete: "cascade" }),
-  description: text("description").notNull(),
-  quantity: real("quantity").notNull(),
-  unitPrice: real("unit_price").notNull(),
-  lineTotal: real("line_total").notNull(),
-});
+export const supplierInvoiceLineItems = pgTable(
+  "supplier_invoice_line_items",
+  {
+    id: serial("id").primaryKey(),
+    organizationId: integer("organization_id").notNull().references(() => organizations.id),
+    supplierInvoiceId: integer("supplier_invoice_id").notNull().references(() => supplierInvoices.id, { onDelete: "cascade" }),
+    description: text("description").notNull(),
+    quantity: real("quantity").notNull(),
+    unitPrice: real("unit_price").notNull(),
+    lineTotal: real("line_total").notNull(),
+  },
+  (t) => ({
+    supplierInvoiceIdIdx: index("supplier_invoice_line_items_supplier_invoice_id_idx").on(t.supplierInvoiceId),
+    organizationIdIdx: index("supplier_invoice_line_items_organization_id_idx").on(t.organizationId),
+  })
+);
 
 export const invoiceStatusEnum = pgEnum("invoice_status", ["draft", "sent", "paid", "overdue", "void"]);
 
