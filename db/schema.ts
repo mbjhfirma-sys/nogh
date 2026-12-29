@@ -305,64 +305,99 @@ export const projects = pgTable(
   (t) => ({
     customerIdIdx: index("projects_customer_id_idx").on(t.customerId),
     customerAddressIdIdx: index("projects_customer_address_id_idx").on(t.customerAddressId),
+    organizationIdStatusIdx: index("projects_organization_id_status_idx").on(t.organizationId, t.status),
+    parentProjectIdIdx: index("projects_parent_project_id_idx").on(t.parentProjectId),
   })
 );
 
-export const projectAssignments = pgTable("project_assignments", {
-  id: serial("id").primaryKey(),
-  organizationId: integer("organization_id").notNull().references(() => organizations.id),
-  projectId: integer("project_id").notNull().references(() => projects.id),
-  userId: integer("user_id").notNull().references(() => users.id),
-  // Null = currently assigned. Set when the owner removes this carpenter from
-  // the project going forward (via the team-management UI) - the row itself
-  // is kept, never hard-deleted, so past access to this project's history
-  // (getProjectDetail's non-owner check deliberately ignores this column) and
-  // any time entries already logged stay intact. Forward-looking gates
-  // (getProjectAssignees, listMyProjects, logging new time) filter it out.
-  // ensureProjectAssignment (the scheduling side effect) never clears this -
-  // only the explicit "Tilføj" action does, so a removed carpenter is never
-  // silently re-added just by being scheduled again.
-  removedAt: timestamp("removed_at"),
-});
+export const projectAssignments = pgTable(
+  "project_assignments",
+  {
+    id: serial("id").primaryKey(),
+    organizationId: integer("organization_id").notNull().references(() => organizations.id),
+    projectId: integer("project_id").notNull().references(() => projects.id),
+    userId: integer("user_id").notNull().references(() => users.id),
+    // Null = currently assigned. Set when the owner removes this carpenter from
+    // the project going forward (via the team-management UI) - the row itself
+    // is kept, never hard-deleted, so past access to this project's history
+    // (getProjectDetail's non-owner check deliberately ignores this column) and
+    // any time entries already logged stay intact. Forward-looking gates
+    // (getProjectAssignees, listMyProjects, logging new time) filter it out.
+    // ensureProjectAssignment (the scheduling side effect) never clears this -
+    // only the explicit "Tilføj" action does, so a removed carpenter is never
+    // silently re-added just by being scheduled again.
+    removedAt: timestamp("removed_at"),
+  },
+  (t) => ({
+    projectIdUserIdIdx: index("project_assignments_project_id_user_id_idx").on(t.projectId, t.userId),
+    userIdRemovedAtIdx: index("project_assignments_user_id_removed_at_idx").on(t.userId, t.removedAt),
+    organizationIdRemovedAtIdx: index("project_assignments_organization_id_removed_at_idx").on(t.organizationId, t.removedAt),
+  })
+);
 
-export const scheduleEntries = pgTable("schedule_entries", {
-  id: serial("id").primaryKey(),
-  organizationId: integer("organization_id").notNull().references(() => organizations.id),
-  projectId: integer("project_id").notNull().references(() => projects.id),
-  userId: integer("user_id").notNull().references(() => users.id),
-  date: date("date").notNull(),
-  startTime: time("start_time").notNull(),
-  endTime: time("end_time").notNull(),
-});
+export const scheduleEntries = pgTable(
+  "schedule_entries",
+  {
+    id: serial("id").primaryKey(),
+    organizationId: integer("organization_id").notNull().references(() => organizations.id),
+    projectId: integer("project_id").notNull().references(() => projects.id),
+    userId: integer("user_id").notNull().references(() => users.id),
+    date: date("date").notNull(),
+    startTime: time("start_time").notNull(),
+    endTime: time("end_time").notNull(),
+  },
+  (t) => ({
+    organizationIdDateIdx: index("schedule_entries_organization_id_date_idx").on(t.organizationId, t.date),
+    userIdDateIdx: index("schedule_entries_user_id_date_idx").on(t.userId, t.date),
+    projectIdIdx: index("schedule_entries_project_id_idx").on(t.projectId),
+  })
+);
 
-export const scheduleActivity = pgTable("schedule_activity", {
-  id: serial("id").primaryKey(),
-  organizationId: integer("organization_id").notNull().references(() => organizations.id),
-  action: scheduleActivityActionEnum("action").notNull(),
-  actorUserId: integer("actor_user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
-  targetUserId: integer("target_user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
-  projectId: integer("project_id").notNull().references(() => projects.id, { onDelete: "cascade" }),
-  date: date("date").notNull(),
-  startTime: time("start_time").notNull(),
-  endTime: time("end_time").notNull(),
-  createdAt: timestamp("created_at").notNull().defaultNow(),
-});
+export const scheduleActivity = pgTable(
+  "schedule_activity",
+  {
+    id: serial("id").primaryKey(),
+    organizationId: integer("organization_id").notNull().references(() => organizations.id),
+    action: scheduleActivityActionEnum("action").notNull(),
+    actorUserId: integer("actor_user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    targetUserId: integer("target_user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    projectId: integer("project_id").notNull().references(() => projects.id, { onDelete: "cascade" }),
+    date: date("date").notNull(),
+    startTime: time("start_time").notNull(),
+    endTime: time("end_time").notNull(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => ({
+    organizationIdCreatedAtIdx: index("schedule_activity_organization_id_created_at_idx").on(t.organizationId, t.createdAt),
+    targetUserIdCreatedAtIdx: index("schedule_activity_target_user_id_created_at_idx").on(t.targetUserId, t.createdAt),
+    actorUserIdIdx: index("schedule_activity_actor_user_id_idx").on(t.actorUserId),
+    projectIdIdx: index("schedule_activity_project_id_idx").on(t.projectId),
+  })
+);
 
 // A separately tracked piece of work (e.g. "Flyt døråbning") that isn't part
 // of the normal Project -> Etape -> Blok production plan. projectId can point
 // at any level of that tree (a whole project, one Etape, or one Blok) - that
 // alone is what "attach to the relevant stage/block where appropriate" means
 // here, no separate stage/block column needed on the case itself.
-export const extraWorkCases = pgTable("extra_work_cases", {
-  id: serial("id").primaryKey(),
-  organizationId: integer("organization_id").notNull().references(() => organizations.id),
-  projectId: integer("project_id").notNull().references(() => projects.id),
-  title: text("title").notNull(),
-  description: text("description"),
-  status: extraWorkStatusEnum("status").notNull().default("open"),
-  createdBy: integer("created_by").notNull().references(() => users.id),
-  createdAt: timestamp("created_at").notNull().defaultNow(),
-});
+export const extraWorkCases = pgTable(
+  "extra_work_cases",
+  {
+    id: serial("id").primaryKey(),
+    organizationId: integer("organization_id").notNull().references(() => organizations.id),
+    projectId: integer("project_id").notNull().references(() => projects.id),
+    title: text("title").notNull(),
+    description: text("description"),
+    status: extraWorkStatusEnum("status").notNull().default("open"),
+    createdBy: integer("created_by").notNull().references(() => users.id),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => ({
+    projectIdIdx: index("extra_work_cases_project_id_idx").on(t.projectId),
+    organizationIdStatusIdx: index("extra_work_cases_organization_id_status_idx").on(t.organizationId, t.status),
+    createdByIdx: index("extra_work_cases_created_by_idx").on(t.createdBy),
+  })
+);
 
 /**
  * Secondary project-tree nodes a case is also relevant to, beyond its own
@@ -386,48 +421,68 @@ export const extraWorkCaseTags = pgTable(
   },
   (t) => ({
     uniq: unique().on(t.extraWorkCaseId, t.projectId),
+    projectIdIdx: index("extra_work_case_tags_project_id_idx").on(t.projectId),
+    organizationIdIdx: index("extra_work_case_tags_organization_id_idx").on(t.organizationId),
   })
 );
 
-export const timeEntries = pgTable("time_entries", {
-  id: serial("id").primaryKey(),
-  organizationId: integer("organization_id").notNull().references(() => organizations.id),
-  userId: integer("user_id").notNull().references(() => users.id),
-  // For a normal entry, whichever project-tree level the work was logged
-  // against (a plain project, an Etape, or a Blok). For an extra-work entry,
-  // the same level the extra-work case itself targets - set server-side from
-  // extraWorkCaseId, never trusted from the caller, so a time entry can never
-  // reference a different project than its own extra-work case.
-  projectId: integer("project_id").notNull().references(() => projects.id),
-  type: timeEntryTypeEnum("type").notNull(),
-  startedAt: timestamp("started_at").notNull(),
-  endedAt: timestamp("ended_at"),
-  activity: text("activity"),
-  approvalStatus: timeEntryApprovalEnum("approval_status").notNull().default("pending"),
-  // NULL = normal production work. Set = this hour was logged against that
-  // extra-work case instead, and is therefore excluded from the future bonus
-  // calculation - see bonusEligible.
-  extraWorkCaseId: integer("extra_work_case_id").references(() => extraWorkCases.id),
-  // Stored, not derived, so the eventual bonus calculation has one simple
-  // reliable field to read - true for all pre-existing entries (extra work
-  // didn't exist as a concept before this column), false whenever
-  // extraWorkCaseId is set. The pairing is enforced together by a CHECK
-  // constraint added by hand in the migration (see drizzle/ - a raw
-  // sql`...` a `pgTable` third argument can express, but simpler to review
-  // as migration SQL directly since drizzle-kit won't regenerate it anyway).
-  bonusEligible: boolean("bonus_eligible").notNull().default(true),
-});
+export const timeEntries = pgTable(
+  "time_entries",
+  {
+    id: serial("id").primaryKey(),
+    organizationId: integer("organization_id").notNull().references(() => organizations.id),
+    userId: integer("user_id").notNull().references(() => users.id),
+    // For a normal entry, whichever project-tree level the work was logged
+    // against (a plain project, an Etape, or a Blok). For an extra-work entry,
+    // the same level the extra-work case itself targets - set server-side from
+    // extraWorkCaseId, never trusted from the caller, so a time entry can never
+    // reference a different project than its own extra-work case.
+    projectId: integer("project_id").notNull().references(() => projects.id),
+    type: timeEntryTypeEnum("type").notNull(),
+    startedAt: timestamp("started_at").notNull(),
+    endedAt: timestamp("ended_at"),
+    activity: text("activity"),
+    approvalStatus: timeEntryApprovalEnum("approval_status").notNull().default("pending"),
+    // NULL = normal production work. Set = this hour was logged against that
+    // extra-work case instead, and is therefore excluded from the future bonus
+    // calculation - see bonusEligible.
+    extraWorkCaseId: integer("extra_work_case_id").references(() => extraWorkCases.id),
+    // Stored, not derived, so the eventual bonus calculation has one simple
+    // reliable field to read - true for all pre-existing entries (extra work
+    // didn't exist as a concept before this column), false whenever
+    // extraWorkCaseId is set. The pairing is enforced together by a CHECK
+    // constraint added by hand in the migration (see drizzle/ - a raw
+    // sql`...` a `pgTable` third argument can express, but simpler to review
+    // as migration SQL directly since drizzle-kit won't regenerate it anyway).
+    bonusEligible: boolean("bonus_eligible").notNull().default(true),
+  },
+  (t) => ({
+    organizationIdStartedAtIdx: index("time_entries_organization_id_started_at_idx").on(t.organizationId, t.startedAt),
+    userIdStartedAtIdx: index("time_entries_user_id_started_at_idx").on(t.userId, t.startedAt),
+    projectIdStartedAtIdx: index("time_entries_project_id_started_at_idx").on(t.projectId, t.startedAt),
+    extraWorkCaseIdIdx: index("time_entries_extra_work_case_id_idx").on(t.extraWorkCaseId),
+  })
+);
 
-export const timeEntryActivity = pgTable("time_entry_activity", {
-  id: serial("id").primaryKey(),
-  organizationId: integer("organization_id").notNull().references(() => organizations.id),
-  action: timeEntryActivityActionEnum("action").notNull(),
-  actorUserId: integer("actor_user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
-  targetUserId: integer("target_user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
-  projectId: integer("project_id").notNull().references(() => projects.id, { onDelete: "cascade" }),
-  date: date("date").notNull(),
-  createdAt: timestamp("created_at").notNull().defaultNow(),
-});
+export const timeEntryActivity = pgTable(
+  "time_entry_activity",
+  {
+    id: serial("id").primaryKey(),
+    organizationId: integer("organization_id").notNull().references(() => organizations.id),
+    action: timeEntryActivityActionEnum("action").notNull(),
+    actorUserId: integer("actor_user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    targetUserId: integer("target_user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    projectId: integer("project_id").notNull().references(() => projects.id, { onDelete: "cascade" }),
+    date: date("date").notNull(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => ({
+    organizationIdCreatedAtIdx: index("time_entry_activity_organization_id_created_at_idx").on(t.organizationId, t.createdAt),
+    actorUserIdIdx: index("time_entry_activity_actor_user_id_idx").on(t.actorUserId),
+    targetUserIdIdx: index("time_entry_activity_target_user_id_idx").on(t.targetUserId),
+    projectIdIdx: index("time_entry_activity_project_id_idx").on(t.projectId),
+  })
+);
 
 export const tasks = pgTable("tasks", {
   id: serial("id").primaryKey(),
