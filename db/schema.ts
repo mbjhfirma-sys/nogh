@@ -1078,6 +1078,11 @@ export const invoices = pgTable(
   },
   (t) => ({
     organizationIdIdx: index("invoices_organization_id_idx").on(t.organizationId),
+    organizationIdStatusIdx: index("invoices_organization_id_status_idx").on(t.organizationId, t.status),
+    organizationIdInvoiceNumberIdx: index("invoices_organization_id_invoice_number_idx").on(t.organizationId, t.invoiceNumber),
+    customerIdIdx: index("invoices_customer_id_idx").on(t.customerId),
+    projectIdIdx: index("invoices_project_id_idx").on(t.projectId),
+    quoteIdIdx: index("invoices_quote_id_idx").on(t.quoteId),
   })
 );
 
@@ -1104,6 +1109,10 @@ export const invoiceLineItems = pgTable(
   },
   (t) => ({
     invoiceIdIdx: index("invoice_line_items_invoice_id_idx").on(t.invoiceId),
+    organizationIdSourceHoursEntryIdIdx: index("invoice_line_items_organization_id_source_hours_entry_id_idx").on(t.organizationId, t.sourceHoursEntryId),
+    organizationIdSourceMaterialIdIdx: index("invoice_line_items_organization_id_source_material_id_idx").on(t.organizationId, t.sourceMaterialId),
+    sourceHoursEntryIdIdx: index("invoice_line_items_source_hours_entry_id_idx").on(t.sourceHoursEntryId),
+    sourceMaterialIdIdx: index("invoice_line_items_source_material_id_idx").on(t.sourceMaterialId),
   })
 );
 
@@ -1116,39 +1125,60 @@ export const invoiceLineItems = pgTable(
 // same as purchaseOrders.supplierId above - so this record of what was
 // exported can't be silently destroyed by deleting the org or the owner
 // who ran it.
-export const payrollExports = pgTable("payroll_exports", {
-  id: serial("id").primaryKey(),
-  organizationId: integer("organization_id").notNull().references(() => organizations.id),
-  periodStart: date("period_start").notNull(),
-  periodEnd: date("period_end").notNull(),
-  exportedAt: timestamp("exported_at").notNull().defaultNow(),
-  exportedBy: integer("exported_by").notNull().references(() => users.id),
-});
+export const payrollExports = pgTable(
+  "payroll_exports",
+  {
+    id: serial("id").primaryKey(),
+    organizationId: integer("organization_id").notNull().references(() => organizations.id),
+    periodStart: date("period_start").notNull(),
+    periodEnd: date("period_end").notNull(),
+    exportedAt: timestamp("exported_at").notNull().defaultNow(),
+    exportedBy: integer("exported_by").notNull().references(() => users.id),
+  },
+  (t) => ({
+    organizationIdIdx: index("payroll_exports_organization_id_idx").on(t.organizationId),
+    exportedByIdx: index("payroll_exports_exported_by_idx").on(t.exportedBy),
+  })
+);
 
 // One row per time entry included in a payroll export - what "Markér som
 // udbetalt" writes to, and what a later export run checks against to warn
 // (not block) on overlap. Both FKs cascade: deleting the export itself, or
 // the underlying time entry it refers to, should take this join row with
 // it rather than leaving it dangling.
-export const payrollExportEntries = pgTable("payroll_export_entries", {
-  id: serial("id").primaryKey(),
-  payrollExportId: integer("payroll_export_id").notNull().references(() => payrollExports.id, { onDelete: "cascade" }),
-  timeEntryId: integer("time_entry_id").notNull().references(() => timeEntries.id, { onDelete: "cascade" }),
-});
+export const payrollExportEntries = pgTable(
+  "payroll_export_entries",
+  {
+    id: serial("id").primaryKey(),
+    payrollExportId: integer("payroll_export_id").notNull().references(() => payrollExports.id, { onDelete: "cascade" }),
+    timeEntryId: integer("time_entry_id").notNull().references(() => timeEntries.id, { onDelete: "cascade" }),
+  },
+  (t) => ({
+    timeEntryIdIdx: index("payroll_export_entries_time_entry_id_idx").on(t.timeEntryId),
+    payrollExportIdIdx: index("payroll_export_entries_payroll_export_id_idx").on(t.payrollExportId),
+  })
+);
 
 // A revocable, owner-generated credential for the public REST API (Phase K).
 // The raw key is shown to the owner once at creation and never stored -
 // only its bcrypt hash (same convention as users.passwordHash) plus an
 // 8-char plaintext prefix for display/identification (see lib/data/api-keys.ts).
-export const apiKeys = pgTable("api_keys", {
-  id: serial("id").primaryKey(),
-  organizationId: integer("organization_id").notNull().references(() => organizations.id),
-  name: text("name").notNull(),
-  keyHash: text("key_hash").notNull(),
-  keyPrefix: text("key_prefix").notNull(),
-  createdAt: timestamp("created_at").notNull().defaultNow(),
-  revokedAt: timestamp("revoked_at"),
-});
+export const apiKeys = pgTable(
+  "api_keys",
+  {
+    id: serial("id").primaryKey(),
+    organizationId: integer("organization_id").notNull().references(() => organizations.id),
+    name: text("name").notNull(),
+    keyHash: text("key_hash").notNull(),
+    keyPrefix: text("key_prefix").notNull(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    revokedAt: timestamp("revoked_at"),
+  },
+  (t) => ({
+    organizationIdIdx: index("api_keys_organization_id_idx").on(t.organizationId),
+    keyPrefixIdx: index("api_keys_key_prefix_idx").on(t.keyPrefix),
+  })
+);
 
 export const webhookDeliveryStatusEnum = pgEnum("webhook_delivery_status", ["pending", "delivered", "failed"]);
 
@@ -1158,27 +1188,39 @@ export const webhookDeliveryStatusEnum = pgEnum("webhook_delivery_status", ["pen
 // sign each outbound delivery's HMAC. Still shown to the owner only once, at
 // creation (lib/data/webhooks.ts never selects secretEncrypted back out for
 // listing).
-export const webhookSubscriptions = pgTable("webhook_subscriptions", {
-  id: serial("id").primaryKey(),
-  organizationId: integer("organization_id").notNull().references(() => organizations.id),
-  url: text("url").notNull(),
-  secretEncrypted: text("secret_encrypted").notNull(),
-  eventTypes: text("event_types").array().notNull(),
-  createdAt: timestamp("created_at").notNull().defaultNow(),
-  disabledAt: timestamp("disabled_at"),
-});
+export const webhookSubscriptions = pgTable(
+  "webhook_subscriptions",
+  {
+    id: serial("id").primaryKey(),
+    organizationId: integer("organization_id").notNull().references(() => organizations.id),
+    url: text("url").notNull(),
+    secretEncrypted: text("secret_encrypted").notNull(),
+    eventTypes: text("event_types").array().notNull(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    disabledAt: timestamp("disabled_at"),
+  },
+  (t) => ({
+    organizationIdDisabledAtIdx: index("webhook_subscriptions_organization_id_disabled_at_idx").on(t.organizationId, t.disabledAt),
+  })
+);
 
 // Join-table convention (see purchaseOrderLineItems): scoped through
 // webhookSubscriptionId only, no denormalized organizationId of its own.
-export const webhookDeliveries = pgTable("webhook_deliveries", {
-  id: serial("id").primaryKey(),
-  webhookSubscriptionId: integer("webhook_subscription_id")
-    .notNull()
-    .references(() => webhookSubscriptions.id, { onDelete: "cascade" }),
-  eventType: text("event_type").notNull(),
-  payload: jsonb("payload").notNull(),
-  status: webhookDeliveryStatusEnum("status").notNull().default("pending"),
-  attempts: integer("attempts").notNull().default(0),
-  lastAttemptAt: timestamp("last_attempt_at"),
-  createdAt: timestamp("created_at").notNull().defaultNow(),
-});
+export const webhookDeliveries = pgTable(
+  "webhook_deliveries",
+  {
+    id: serial("id").primaryKey(),
+    webhookSubscriptionId: integer("webhook_subscription_id")
+      .notNull()
+      .references(() => webhookSubscriptions.id, { onDelete: "cascade" }),
+    eventType: text("event_type").notNull(),
+    payload: jsonb("payload").notNull(),
+    status: webhookDeliveryStatusEnum("status").notNull().default("pending"),
+    attempts: integer("attempts").notNull().default(0),
+    lastAttemptAt: timestamp("last_attempt_at"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => ({
+    webhookSubscriptionIdIdx: index("webhook_deliveries_webhook_subscription_id_idx").on(t.webhookSubscriptionId),
+  })
+);
