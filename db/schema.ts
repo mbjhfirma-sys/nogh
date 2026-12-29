@@ -637,24 +637,38 @@ export const projectNotes = pgTable(
   })
 );
 
-export const messages = pgTable("messages", {
-  id: serial("id").primaryKey(),
-  organizationId: integer("organization_id").notNull().references(() => organizations.id),
-  type: messageTypeEnum("type").notNull(),
-  senderUserId: integer("sender_user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
-  // The other party of a direct message. Null for a broadcast — its recipient is everyone.
-  recipientUserId: integer("recipient_user_id").references(() => users.id, { onDelete: "cascade" }),
-  body: text("body"),
-  createdAt: timestamp("created_at").notNull().defaultNow(),
-});
+export const messages = pgTable(
+  "messages",
+  {
+    id: serial("id").primaryKey(),
+    organizationId: integer("organization_id").notNull().references(() => organizations.id),
+    type: messageTypeEnum("type").notNull(),
+    senderUserId: integer("sender_user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    // The other party of a direct message. Null for a broadcast — its recipient is everyone.
+    recipientUserId: integer("recipient_user_id").references(() => users.id, { onDelete: "cascade" }),
+    body: text("body"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => ({
+    organizationIdTypeIdx: index("messages_organization_id_type_idx").on(t.organizationId, t.type),
+    senderUserIdIdx: index("messages_sender_user_id_idx").on(t.senderUserId),
+    recipientUserIdIdx: index("messages_recipient_user_id_idx").on(t.recipientUserId),
+  })
+);
 
-export const messageAttachments = pgTable("message_attachments", {
-  id: serial("id").primaryKey(),
-  messageId: integer("message_id").notNull().references(() => messages.id, { onDelete: "cascade" }),
-  blobUrl: text("blob_url").notNull(),
-  filename: text("filename").notNull(),
-  contentType: text("content_type").notNull(),
-});
+export const messageAttachments = pgTable(
+  "message_attachments",
+  {
+    id: serial("id").primaryKey(),
+    messageId: integer("message_id").notNull().references(() => messages.id, { onDelete: "cascade" }),
+    blobUrl: text("blob_url").notNull(),
+    filename: text("filename").notNull(),
+    contentType: text("content_type").notNull(),
+  },
+  (t) => ({
+    messageIdIdx: index("message_attachments_message_id_idx").on(t.messageId),
+  })
+);
 
 // Tracks, per viewer and per thread, the last time that thread was opened —
 // used to compute unread counts. One row per (userId, otherUserId) pair;
@@ -662,43 +676,67 @@ export const messageAttachments = pgTable("message_attachments", {
 // (see markThreadRead) rather than a DB unique constraint — Postgres treats
 // every NULL as distinct under a unique index, which would let broadcast
 // rows duplicate.
-export const messageReadCursors = pgTable("message_read_cursors", {
-  id: serial("id").primaryKey(),
-  userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
-  otherUserId: integer("other_user_id").references(() => users.id, { onDelete: "cascade" }),
-  lastReadAt: timestamp("last_read_at").notNull().defaultNow(),
-});
+export const messageReadCursors = pgTable(
+  "message_read_cursors",
+  {
+    id: serial("id").primaryKey(),
+    userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    otherUserId: integer("other_user_id").references(() => users.id, { onDelete: "cascade" }),
+    lastReadAt: timestamp("last_read_at").notNull().defaultNow(),
+  },
+  (t) => ({
+    userIdOtherUserIdIdx: index("message_read_cursors_user_id_other_user_id_idx").on(t.userId, t.otherUserId),
+    otherUserIdIdx: index("message_read_cursors_other_user_id_idx").on(t.otherUserId),
+  })
+);
 
-export const materialRequests = pgTable("material_requests", {
-  id: serial("id").primaryKey(),
-  organizationId: integer("organization_id").notNull().references(() => organizations.id),
-  projectId: integer("project_id").notNull().references(() => projects.id, { onDelete: "cascade" }),
-  requestedBy: integer("requested_by").notNull().references(() => users.id, { onDelete: "cascade" }),
-  item: text("item").notNull(),
-  quantity: text("quantity").notNull(),
-  urgency: materialRequestUrgencyEnum("urgency").notNull().default("normal"),
-  note: text("note"),
-  status: materialRequestStatusEnum("status").notNull().default("pending"),
-  decidedBy: integer("decided_by").references(() => users.id, { onDelete: "set null" }),
-  decidedAt: timestamp("decided_at"),
-  // Durable link to a matched catalog item (Phase F), set by the owner via
-  // setMaterialRequestCatalogItem - null for the original free-text-only
-  // request, which is still the normal case and unaffected by this column.
-  catalogItemId: integer("catalog_item_id").references((): AnyPgColumn => supplierCatalogItems.id, { onDelete: "set null" }),
-  createdAt: timestamp("created_at").notNull().defaultNow(),
-});
+export const materialRequests = pgTable(
+  "material_requests",
+  {
+    id: serial("id").primaryKey(),
+    organizationId: integer("organization_id").notNull().references(() => organizations.id),
+    projectId: integer("project_id").notNull().references(() => projects.id, { onDelete: "cascade" }),
+    requestedBy: integer("requested_by").notNull().references(() => users.id, { onDelete: "cascade" }),
+    item: text("item").notNull(),
+    quantity: text("quantity").notNull(),
+    urgency: materialRequestUrgencyEnum("urgency").notNull().default("normal"),
+    note: text("note"),
+    status: materialRequestStatusEnum("status").notNull().default("pending"),
+    decidedBy: integer("decided_by").references(() => users.id, { onDelete: "set null" }),
+    decidedAt: timestamp("decided_at"),
+    // Durable link to a matched catalog item (Phase F), set by the owner via
+    // setMaterialRequestCatalogItem - null for the original free-text-only
+    // request, which is still the normal case and unaffected by this column.
+    catalogItemId: integer("catalog_item_id").references((): AnyPgColumn => supplierCatalogItems.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => ({
+    organizationIdStatusIdx: index("material_requests_organization_id_status_idx").on(t.organizationId, t.status),
+    projectIdIdx: index("material_requests_project_id_idx").on(t.projectId),
+    requestedByIdx: index("material_requests_requested_by_idx").on(t.requestedBy),
+    organizationIdDecidedAtIdx: index("material_requests_organization_id_decided_at_idx").on(t.organizationId, t.decidedAt),
+    decidedByIdx: index("material_requests_decided_by_idx").on(t.decidedBy),
+    catalogItemIdIdx: index("material_requests_catalog_item_id_idx").on(t.catalogItemId),
+  })
+);
 
 // People carpenters may need to call (e.g. a building caretaker) who aren't
 // app users - no login, no role, just a name/title/phone for the Kontakter
 // page. Owner-managed from Indstillinger.
-export const externalContacts = pgTable("external_contacts", {
-  id: serial("id").primaryKey(),
-  organizationId: integer("organization_id").notNull().references(() => organizations.id),
-  name: text("name").notNull(),
-  title: text("title"),
-  phone: text("phone"),
-  createdAt: timestamp("created_at").notNull().defaultNow(),
-});
+export const externalContacts = pgTable(
+  "external_contacts",
+  {
+    id: serial("id").primaryKey(),
+    organizationId: integer("organization_id").notNull().references(() => organizations.id),
+    name: text("name").notNull(),
+    title: text("title"),
+    phone: text("phone"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => ({
+    organizationIdIdx: index("external_contacts_organization_id_idx").on(t.organizationId),
+  })
+);
 
 // A priced quote ("tilbud") for a customer, with its own versioned line
 // items. Sent to the customer via a one-time accessToken link that lets them
