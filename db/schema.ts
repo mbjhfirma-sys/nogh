@@ -783,6 +783,10 @@ export const quotes = pgTable(
   (t) => ({
     customerIdIdx: index("quotes_customer_id_idx").on(t.customerId),
     organizationIdIdx: index("quotes_organization_id_idx").on(t.organizationId),
+    organizationIdStatusIdx: index("quotes_organization_id_status_idx").on(t.organizationId, t.status),
+    organizationIdQuoteNumberIdx: index("quotes_organization_id_quote_number_idx").on(t.organizationId, t.quoteNumber),
+    projectIdIdx: index("quotes_project_id_idx").on(t.projectId),
+    customerAddressIdIdx: index("quotes_customer_address_id_idx").on(t.customerAddressId),
   })
 );
 
@@ -814,6 +818,8 @@ export const quoteLineItems = pgTable(
   },
   (t) => ({
     quoteIdIdx: index("quote_line_items_quote_id_idx").on(t.quoteId),
+    organizationIdIdx: index("quote_line_items_organization_id_idx").on(t.organizationId),
+    catalogItemIdIdx: index("quote_line_items_catalog_item_id_idx").on(t.catalogItemId),
   })
 );
 
@@ -861,44 +867,63 @@ export const rolePermissions = pgTable(
 // never corrupt "the current rate", which is resolved by effectiveFrom <=
 // today, not by insertion order (see lib/data/cost-rates.ts). Organization
 // scope is inherited through userId -> users.organizationId.
-export const userCostRates = pgTable("user_cost_rates", {
-  id: serial("id").primaryKey(),
-  userId: integer("user_id").notNull().references(() => users.id),
-  hourlyCostRate: real("hourly_cost_rate").notNull(),
-  overheadPercent: real("overhead_percent").notNull(),
-  effectiveFrom: date("effective_from").notNull(),
-  createdAt: timestamp("created_at").notNull().defaultNow(),
-});
+export const userCostRates = pgTable(
+  "user_cost_rates",
+  {
+    id: serial("id").primaryKey(),
+    userId: integer("user_id").notNull().references(() => users.id),
+    hourlyCostRate: real("hourly_cost_rate").notNull(),
+    overheadPercent: real("overhead_percent").notNull(),
+    effectiveFrom: date("effective_from").notNull(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => ({
+    userIdEffectiveFromIdx: index("user_cost_rates_user_id_effective_from_idx").on(t.userId, t.effectiveFrom),
+  })
+);
 
 // A material supplier the owner buys from (Phase F). discountPercent is a
 // relationship-level negotiated term applied to every one of this
 // supplier's catalog items when computing an effective price (see
 // lib/data/catalog.ts's effectivePrice) - not a per-item property.
-export const suppliers = pgTable("suppliers", {
-  id: serial("id").primaryKey(),
-  organizationId: integer("organization_id").notNull().references(() => organizations.id),
-  name: text("name").notNull(),
-  contactEmail: text("contact_email"),
-  contactPhone: text("contact_phone"),
-  discountPercent: real("discount_percent").notNull().default(0),
-  notes: text("notes"),
-  createdAt: timestamp("created_at").notNull().defaultNow(),
-});
+export const suppliers = pgTable(
+  "suppliers",
+  {
+    id: serial("id").primaryKey(),
+    organizationId: integer("organization_id").notNull().references(() => organizations.id),
+    name: text("name").notNull(),
+    contactEmail: text("contact_email"),
+    contactPhone: text("contact_phone"),
+    discountPercent: real("discount_percent").notNull().default(0),
+    notes: text("notes"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => ({
+    organizationIdIdx: index("suppliers_organization_id_idx").on(t.organizationId),
+  })
+);
 
 // One supplier's priced catalog, imported in bulk (lib/data/catalog-import.ts)
 // or added one at a time. unitPrice is the supplier's raw listed price -
 // lib/data/catalog.ts's effectivePrice applies the owning supplier's
 // discountPercent on top when surfacing a price to the owner.
-export const supplierCatalogItems = pgTable("supplier_catalog_items", {
-  id: serial("id").primaryKey(),
-  organizationId: integer("organization_id").notNull().references(() => organizations.id),
-  supplierId: integer("supplier_id").notNull().references(() => suppliers.id, { onDelete: "cascade" }),
-  name: text("name").notNull(),
-  sku: text("sku"),
-  unit: text("unit"),
-  unitPrice: real("unit_price").notNull(),
-  importedAt: timestamp("imported_at").notNull().defaultNow(),
-});
+export const supplierCatalogItems = pgTable(
+  "supplier_catalog_items",
+  {
+    id: serial("id").primaryKey(),
+    organizationId: integer("organization_id").notNull().references(() => organizations.id),
+    supplierId: integer("supplier_id").notNull().references(() => suppliers.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    sku: text("sku"),
+    unit: text("unit"),
+    unitPrice: real("unit_price").notNull(),
+    importedAt: timestamp("imported_at").notNull().defaultNow(),
+  },
+  (t) => ({
+    supplierIdIdx: index("supplier_catalog_items_supplier_id_idx").on(t.supplierId),
+    organizationIdIdx: index("supplier_catalog_items_organization_id_idx").on(t.organizationId),
+  })
+);
 
 export const purchaseOrderStatusEnum = pgEnum("purchase_order_status", ["draft", "sent", "confirmed", "received"]);
 
