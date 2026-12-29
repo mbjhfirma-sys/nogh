@@ -484,108 +484,158 @@ export const timeEntryActivity = pgTable(
   })
 );
 
-export const tasks = pgTable("tasks", {
-  id: serial("id").primaryKey(),
-  organizationId: integer("organization_id").notNull().references(() => organizations.id),
-  projectId: integer("project_id").notNull().references(() => projects.id),
-  title: text("title").notNull(),
-  status: taskStatusEnum("status").notNull().default("not_started"),
-  position: integer("position").notNull().default(0),
-  assignedTo: integer("assigned_to").references(() => users.id),
-});
+export const tasks = pgTable(
+  "tasks",
+  {
+    id: serial("id").primaryKey(),
+    organizationId: integer("organization_id").notNull().references(() => organizations.id),
+    projectId: integer("project_id").notNull().references(() => projects.id),
+    title: text("title").notNull(),
+    status: taskStatusEnum("status").notNull().default("not_started"),
+    position: integer("position").notNull().default(0),
+    assignedTo: integer("assigned_to").references(() => users.id),
+  },
+  (t) => ({
+    projectIdIdx: index("tasks_project_id_idx").on(t.projectId),
+    organizationIdIdx: index("tasks_organization_id_idx").on(t.organizationId),
+    assignedToIdx: index("tasks_assigned_to_idx").on(t.assignedTo),
+  })
+);
 
 // A versioned, sendable QA report for a project - same shape as quotes'
 // own versioning + token-based customer response (accessToken/sentAt/
 // signedAt+signedByName+signedByIp mirror quotes' respondedAt/
 // respondedByName/respondedByIp), since a QA report is the same kind of
 // document sent to a customer who responds via an opaque link.
-export const qaChecklists = pgTable("qa_checklists", {
-  id: serial("id").primaryKey(),
-  organizationId: integer("organization_id").notNull().references(() => organizations.id),
-  projectId: integer("project_id").notNull().references(() => projects.id),
-  version: integer("version").notNull().default(1),
-  status: qaChecklistStatusEnum("status").notNull().default("draft"),
-  accessToken: text("access_token").unique(),
-  sentAt: timestamp("sent_at"),
-  signedAt: timestamp("signed_at"),
-  signedByName: text("signed_by_name"),
-  signedByIp: text("signed_by_ip"),
-  createdAt: timestamp("created_at").notNull().defaultNow(),
-});
+export const qaChecklists = pgTable(
+  "qa_checklists",
+  {
+    id: serial("id").primaryKey(),
+    organizationId: integer("organization_id").notNull().references(() => organizations.id),
+    projectId: integer("project_id").notNull().references(() => projects.id),
+    version: integer("version").notNull().default(1),
+    status: qaChecklistStatusEnum("status").notNull().default("draft"),
+    accessToken: text("access_token").unique(),
+    sentAt: timestamp("sent_at"),
+    signedAt: timestamp("signed_at"),
+    signedByName: text("signed_by_name"),
+    signedByIp: text("signed_by_ip"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => ({
+    projectIdIdx: index("qa_checklists_project_id_idx").on(t.projectId),
+    organizationIdIdx: index("qa_checklists_organization_id_idx").on(t.organizationId),
+  })
+);
 
-export const qaChecklistItems = pgTable("qa_checklist_items", {
-  id: serial("id").primaryKey(),
-  organizationId: integer("organization_id").notNull().references(() => organizations.id),
-  checklistId: integer("checklist_id").notNull().references(() => qaChecklists.id),
-  description: text("description").notNull(),
-  position: integer("position").notNull().default(0),
-  createdAt: timestamp("created_at").notNull().defaultNow(),
-});
+export const qaChecklistItems = pgTable(
+  "qa_checklist_items",
+  {
+    id: serial("id").primaryKey(),
+    organizationId: integer("organization_id").notNull().references(() => organizations.id),
+    checklistId: integer("checklist_id").notNull().references(() => qaChecklists.id),
+    description: text("description").notNull(),
+    position: integer("position").notNull().default(0),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => ({
+    checklistIdIdx: index("qa_checklist_items_checklist_id_idx").on(t.checklistId),
+    organizationIdIdx: index("qa_checklist_items_organization_id_idx").on(t.organizationId),
+  })
+);
 
-export const projectPhotos = pgTable("project_photos", {
-  id: serial("id").primaryKey(),
-  organizationId: integer("organization_id").notNull().references(() => organizations.id),
-  projectId: integer("project_id").notNull().references(() => projects.id),
-  userId: integer("user_id").notNull().references(() => users.id),
-  blobUrl: text("blob_url").notNull(),
-  note: text("note"),
-  createdAt: timestamp("created_at").notNull().defaultNow(),
-  // At most one of these two is set - a photo may optionally be tagged to
-  // the specific task or extra-work case it documents, within whichever
-  // project-tree node (project/Etape/Blok) it's already scoped to via
-  // projectId above. Enforced together by a hand-written CHECK constraint
-  // (see drizzle/ - same convention as time_entries.bonusEligible). SET NULL
-  // on delete: a photo must never be silently destroyed just because the
-  // task or case it was tagged to was removed.
-  taskId: integer("task_id").references(() => tasks.id, { onDelete: "set null" }),
-  extraWorkCaseId: integer("extra_work_case_id").references(() => extraWorkCases.id, { onDelete: "set null" }),
-  // QA review fields, independent of taskId/extraWorkCaseId above (those
-  // answer "what does this photo document"; these answer "what did QA
-  // review find") - a photo can carry both a task tag and a QA tag at
-  // once, so these are deliberately left out of that pair's CHECK
-  // constraint. All three default to null/untagged for every photo
-  // uploaded before this phase.
-  qaStatus: photoQaStatusEnum("qa_status"),
-  checklistItemId: integer("checklist_item_id").references((): AnyPgColumn => qaChecklistItems.id, { onDelete: "set null" }),
-  // Set only on the later "after" (repair) photo, pointing back at the
-  // "before" (deviation) photo it resolves - one-directional by
-  // convention, so "is this deviation fixed" is a simple reverse lookup.
-  pairedPhotoId: integer("paired_photo_id").references((): AnyPgColumn => projectPhotos.id, { onDelete: "set null" }),
-  // Client-generated (crypto.randomUUID()/lib/uuid.ts's fallback), set only
-  // by the carpenter offline-queue path (components/carpenter/offline-photo-gallery.tsx) -
-  // null for every other caller. A unique column doesn't conflict on null,
-  // so ordinary uploads are unaffected. Lets a retry of a queued upload
-  // whose response was lost after the server already committed (final-
-  // review finding I3) return the original row instead of inserting a
-  // second one - same pattern as projectNotes.idempotencyKey.
-  idempotencyKey: text("idempotency_key").unique(),
-});
+export const projectPhotos = pgTable(
+  "project_photos",
+  {
+    id: serial("id").primaryKey(),
+    organizationId: integer("organization_id").notNull().references(() => organizations.id),
+    projectId: integer("project_id").notNull().references(() => projects.id),
+    userId: integer("user_id").notNull().references(() => users.id),
+    blobUrl: text("blob_url").notNull(),
+    note: text("note"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    // At most one of these two is set - a photo may optionally be tagged to
+    // the specific task or extra-work case it documents, within whichever
+    // project-tree node (project/Etape/Blok) it's already scoped to via
+    // projectId above. Enforced together by a hand-written CHECK constraint
+    // (see drizzle/ - same convention as time_entries.bonusEligible). SET NULL
+    // on delete: a photo must never be silently destroyed just because the
+    // task or case it was tagged to was removed.
+    taskId: integer("task_id").references(() => tasks.id, { onDelete: "set null" }),
+    extraWorkCaseId: integer("extra_work_case_id").references(() => extraWorkCases.id, { onDelete: "set null" }),
+    // QA review fields, independent of taskId/extraWorkCaseId above (those
+    // answer "what does this photo document"; these answer "what did QA
+    // review find") - a photo can carry both a task tag and a QA tag at
+    // once, so these are deliberately left out of that pair's CHECK
+    // constraint. All three default to null/untagged for every photo
+    // uploaded before this phase.
+    qaStatus: photoQaStatusEnum("qa_status"),
+    checklistItemId: integer("checklist_item_id").references((): AnyPgColumn => qaChecklistItems.id, { onDelete: "set null" }),
+    // Set only on the later "after" (repair) photo, pointing back at the
+    // "before" (deviation) photo it resolves - one-directional by
+    // convention, so "is this deviation fixed" is a simple reverse lookup.
+    pairedPhotoId: integer("paired_photo_id").references((): AnyPgColumn => projectPhotos.id, { onDelete: "set null" }),
+    // Client-generated (crypto.randomUUID()/lib/uuid.ts's fallback), set only
+    // by the carpenter offline-queue path (components/carpenter/offline-photo-gallery.tsx) -
+    // null for every other caller. A unique column doesn't conflict on null,
+    // so ordinary uploads are unaffected. Lets a retry of a queued upload
+    // whose response was lost after the server already committed (final-
+    // review finding I3) return the original row instead of inserting a
+    // second one - same pattern as projectNotes.idempotencyKey.
+    idempotencyKey: text("idempotency_key").unique(),
+  },
+  (t) => ({
+    projectIdCreatedAtIdx: index("project_photos_project_id_created_at_idx").on(t.projectId, t.createdAt),
+    organizationIdIdx: index("project_photos_organization_id_idx").on(t.organizationId),
+    checklistItemIdIdx: index("project_photos_checklist_item_id_idx").on(t.checklistItemId),
+    userIdIdx: index("project_photos_user_id_idx").on(t.userId),
+    taskIdIdx: index("project_photos_task_id_idx").on(t.taskId),
+    extraWorkCaseIdIdx: index("project_photos_extra_work_case_id_idx").on(t.extraWorkCaseId),
+    pairedPhotoIdIdx: index("project_photos_paired_photo_id_idx").on(t.pairedPhotoId),
+  })
+);
 
-export const projectDocuments = pgTable("project_documents", {
-  id: serial("id").primaryKey(),
-  organizationId: integer("organization_id").notNull().references(() => organizations.id),
-  projectId: integer("project_id").notNull().references(() => projects.id),
-  uploadedBy: integer("uploaded_by").notNull().references(() => users.id),
-  blobUrl: text("blob_url").notNull(),
-  filename: text("filename").notNull(),
-  createdAt: timestamp("created_at").notNull().defaultNow(),
-});
+export const projectDocuments = pgTable(
+  "project_documents",
+  {
+    id: serial("id").primaryKey(),
+    organizationId: integer("organization_id").notNull().references(() => organizations.id),
+    projectId: integer("project_id").notNull().references(() => projects.id),
+    uploadedBy: integer("uploaded_by").notNull().references(() => users.id),
+    blobUrl: text("blob_url").notNull(),
+    filename: text("filename").notNull(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => ({
+    projectIdCreatedAtIdx: index("project_documents_project_id_created_at_idx").on(t.projectId, t.createdAt),
+    organizationIdIdx: index("project_documents_organization_id_idx").on(t.organizationId),
+    uploadedByIdx: index("project_documents_uploaded_by_idx").on(t.uploadedBy),
+  })
+);
 
-export const projectNotes = pgTable("project_notes", {
-  id: serial("id").primaryKey(),
-  organizationId: integer("organization_id").notNull().references(() => organizations.id),
-  projectId: integer("project_id").notNull().references(() => projects.id),
-  userId: integer("user_id").notNull().references(() => users.id),
-  body: text("body").notNull(),
-  // Client-generated (crypto.randomUUID()), set only by a carpenter's
-  // offline-queued save (components/carpenter/offline-note-list.tsx) so a
-  // retried/replayed queue entry can never create a second row for one
-  // carpenter keystroke sequence. Null for every other caller (the owner
-  // side never sets one) - a unique column doesn't conflict on null, so
-  // ordinary non-idempotent inserts are unaffected.
-  idempotencyKey: text("idempotency_key").unique(),
-  createdAt: timestamp("created_at").notNull().defaultNow(),
-});
+export const projectNotes = pgTable(
+  "project_notes",
+  {
+    id: serial("id").primaryKey(),
+    organizationId: integer("organization_id").notNull().references(() => organizations.id),
+    projectId: integer("project_id").notNull().references(() => projects.id),
+    userId: integer("user_id").notNull().references(() => users.id),
+    body: text("body").notNull(),
+    // Client-generated (crypto.randomUUID()), set only by a carpenter's
+    // offline-queued save (components/carpenter/offline-note-list.tsx) so a
+    // retried/replayed queue entry can never create a second row for one
+    // carpenter keystroke sequence. Null for every other caller (the owner
+    // side never sets one) - a unique column doesn't conflict on null, so
+    // ordinary non-idempotent inserts are unaffected.
+    idempotencyKey: text("idempotency_key").unique(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => ({
+    projectIdCreatedAtIdx: index("project_notes_project_id_created_at_idx").on(t.projectId, t.createdAt),
+    organizationIdIdx: index("project_notes_organization_id_idx").on(t.organizationId),
+    userIdIdx: index("project_notes_user_id_idx").on(t.userId),
+  })
+);
 
 export const messages = pgTable("messages", {
   id: serial("id").primaryKey(),
