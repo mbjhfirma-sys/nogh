@@ -48,33 +48,39 @@ export const photoQaStatusEnum = pgEnum("photo_qa_status", ["ok", "deviation", "
 // joins - see CLAUDE.md) pointing back here. Columns and defaults mirror the
 // single-row company_settings table this replaces (see the migration that
 // backfills from it).
-export const organizations = pgTable("organizations", {
-  id: serial("id").primaryKey(),
-  name: text("name").notNull(),
-  slug: text("slug").notNull().unique().default(sql`gen_random_uuid()`),
-  cvr: text("cvr"),
-  address: text("address"),
-  logoUrl: text("logo_url"),
-  // 37 = the real work week (Mon-Thu 07:00-15:00 + Fri 07:00-12:00).
-  weeklyHoursTarget: integer("weekly_hours_target").notNull().default(37),
-  // Kroner paid per potential-bonus hour on the Project/Etape/Blok time-target
-  // feature (see lib/time-balance.ts computeBonusAmount) - a real, not an
-  // integer, since a per-hour rate is a normal place for a non-whole number.
-  bonusRatePerHour: real("bonus_rate_per_hour").notNull().default(25),
-  // Opaque token for the embeddable public contact-form endpoint (Phase C) -
-  // same shape as quotes.accessToken: null until the owner first opens the
-  // embed-code panel, regenerable to invalidate a previously embedded copy.
-  publicFormKey: text("public_form_key").unique(),
-  // Customer-facing billing rates for generateInvoiceFromProject (Phase H) -
-  // null until the owner sets both in Indstillinger; generating an invoice
-  // from a project (rather than from an already-priced quote) is refused
-  // until then rather than inventing a rate. Distinct from userCostRates,
-  // which is the firm's internal pay-the-carpenter cost, never shown to a
-  // customer. See lib/data/invoices.ts.
-  defaultHourlyBillingRate: real("default_hourly_billing_rate"),
-  defaultMaterialMarkupPercent: real("default_material_markup_percent"),
-  createdAt: timestamp("created_at").notNull().defaultNow(),
-});
+export const organizations = pgTable(
+  "organizations",
+  {
+    id: serial("id").primaryKey(),
+    name: text("name").notNull(),
+    slug: text("slug").notNull().unique().default(sql`gen_random_uuid()`),
+    cvr: text("cvr"),
+    address: text("address"),
+    logoUrl: text("logo_url"),
+    // 37 = the real work week (Mon-Thu 07:00-15:00 + Fri 07:00-12:00).
+    weeklyHoursTarget: integer("weekly_hours_target").notNull().default(37),
+    // Kroner paid per potential-bonus hour on the Project/Etape/Blok time-target
+    // feature (see lib/time-balance.ts computeBonusAmount) - a real, not an
+    // integer, since a per-hour rate is a normal place for a non-whole number.
+    bonusRatePerHour: real("bonus_rate_per_hour").notNull().default(25),
+    // Opaque token for the embeddable public contact-form endpoint (Phase C) -
+    // same shape as quotes.accessToken: null until the owner first opens the
+    // embed-code panel, regenerable to invalidate a previously embedded copy.
+    publicFormKey: text("public_form_key").unique(),
+    // Customer-facing billing rates for generateInvoiceFromProject (Phase H) -
+    // null until the owner sets both in Indstillinger; generating an invoice
+    // from a project (rather than from an already-priced quote) is refused
+    // until then rather than inventing a rate. Distinct from userCostRates,
+    // which is the firm's internal pay-the-carpenter cost, never shown to a
+    // customer. See lib/data/invoices.ts.
+    defaultHourlyBillingRate: real("default_hourly_billing_rate"),
+    defaultMaterialMarkupPercent: real("default_material_markup_percent"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => ({
+    cvrIdx: index("organizations_cvr_idx").on(t.cvr),
+  })
+);
 
 export const users = pgTable(
   "users",
@@ -119,28 +125,36 @@ export const users = pgTable(
   },
   (t) => ({
     uniq: unique().on(t.organizationId, t.username),
+    organizationIdRoleIdx: index("users_organization_id_role_idx").on(t.organizationId, t.role),
+    customRoleIdIdx: index("users_custom_role_id_idx").on(t.customRoleId),
   })
 );
 
 // Customers (CRM). A customer is a private person or a business the firm works
 // for; contacts, addresses, notes, inquiries and communications all hang off
 // one customer. Defined before projects so projects can point at them.
-export const customers = pgTable("customers", {
-  id: serial("id").primaryKey(),
-  organizationId: integer("organization_id").notNull().references(() => organizations.id),
-  type: customerTypeEnum("type").notNull(),
-  name: text("name").notNull(),
-  cvr: text("cvr"),
-  email: text("email"),
-  phone: text("phone"),
-  // Customer-level discount. Null = no discount. Percent as a real (e.g. 10 = 10%).
-  discountPercent: real("discount_percent"),
-  discountNote: text("discount_note"),
-  // Net payment days. Null = use the platform default (14, applied where an
-  // invoice's due date is computed - see lib/data/invoices.ts's sendInvoice).
-  paymentTermsDays: integer("payment_terms_days"),
-  createdAt: timestamp("created_at").notNull().defaultNow(),
-});
+export const customers = pgTable(
+  "customers",
+  {
+    id: serial("id").primaryKey(),
+    organizationId: integer("organization_id").notNull().references(() => organizations.id),
+    type: customerTypeEnum("type").notNull(),
+    name: text("name").notNull(),
+    cvr: text("cvr"),
+    email: text("email"),
+    phone: text("phone"),
+    // Customer-level discount. Null = no discount. Percent as a real (e.g. 10 = 10%).
+    discountPercent: real("discount_percent"),
+    discountNote: text("discount_note"),
+    // Net payment days. Null = use the platform default (14, applied where an
+    // invoice's due date is computed - see lib/data/invoices.ts's sendInvoice).
+    paymentTermsDays: integer("payment_terms_days"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => ({
+    organizationIdIdx: index("customers_organization_id_idx").on(t.organizationId),
+  })
+);
 
 export const customerContacts = pgTable(
   "customer_contacts",
@@ -157,6 +171,7 @@ export const customerContacts = pgTable(
   },
   (t) => ({
     customerIdIdx: index("customer_contacts_customer_id_idx").on(t.customerId),
+    organizationIdIdx: index("customer_contacts_organization_id_idx").on(t.organizationId),
   })
 );
 
@@ -180,6 +195,7 @@ export const customerAddresses = pgTable(
   },
   (t) => ({
     customerIdIdx: index("customer_addresses_customer_id_idx").on(t.customerId),
+    organizationIdIdx: index("customer_addresses_organization_id_idx").on(t.organizationId),
   })
 );
 
@@ -195,6 +211,8 @@ export const customerNotes = pgTable(
   },
   (t) => ({
     customerIdIdx: index("customer_notes_customer_id_idx").on(t.customerId),
+    organizationIdIdx: index("customer_notes_organization_id_idx").on(t.organizationId),
+    userIdIdx: index("customer_notes_user_id_idx").on(t.userId),
   })
 );
 
@@ -226,6 +244,7 @@ export const customerInquiries = pgTable(
   },
   (t) => ({
     customerIdIdx: index("customer_inquiries_customer_id_idx").on(t.customerId),
+    convertedQuoteIdIdx: index("customer_inquiries_converted_quote_id_idx").on(t.convertedQuoteId),
   })
 );
 
@@ -248,6 +267,8 @@ export const customerCommunications = pgTable(
   },
   (t) => ({
     customerIdIdx: index("customer_communications_customer_id_idx").on(t.customerId),
+    organizationIdIdx: index("customer_communications_organization_id_idx").on(t.organizationId),
+    sentByUserIdIdx: index("customer_communications_sent_by_user_id_idx").on(t.sentByUserId),
   })
 );
 
