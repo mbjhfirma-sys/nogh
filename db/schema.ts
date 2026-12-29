@@ -245,6 +245,7 @@ export const customerInquiries = pgTable(
   (t) => ({
     customerIdIdx: index("customer_inquiries_customer_id_idx").on(t.customerId),
     convertedQuoteIdIdx: index("customer_inquiries_converted_quote_id_idx").on(t.convertedQuoteId),
+    organizationIdIdx: index("customer_inquiries_organization_id_idx").on(t.organizationId),
   })
 );
 
@@ -782,7 +783,9 @@ export const quotes = pgTable(
   },
   (t) => ({
     customerIdIdx: index("quotes_customer_id_idx").on(t.customerId),
-    organizationIdIdx: index("quotes_organization_id_idx").on(t.organizationId),
+    // No standalone organization_id index: organizationIdStatusIdx below
+    // (leading column organization_id) already covers every organization_id-
+    // only lookup via the standard btree leftmost-prefix rule.
     organizationIdStatusIdx: index("quotes_organization_id_status_idx").on(t.organizationId, t.status),
     organizationIdQuoteNumberIdx: index("quotes_organization_id_quote_number_idx").on(t.organizationId, t.quoteNumber),
     projectIdIdx: index("quotes_project_id_idx").on(t.projectId),
@@ -1077,7 +1080,9 @@ export const invoices = pgTable(
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
   (t) => ({
-    organizationIdIdx: index("invoices_organization_id_idx").on(t.organizationId),
+    // No standalone organization_id index: organizationIdStatusIdx below
+    // (leading column organization_id) already covers every organization_id-
+    // only lookup via the standard btree leftmost-prefix rule.
     organizationIdStatusIdx: index("invoices_organization_id_status_idx").on(t.organizationId, t.status),
     organizationIdInvoiceNumberIdx: index("invoices_organization_id_invoice_number_idx").on(t.organizationId, t.invoiceNumber),
     customerIdIdx: index("invoices_customer_id_idx").on(t.customerId),
